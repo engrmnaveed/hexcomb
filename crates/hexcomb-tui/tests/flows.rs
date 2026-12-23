@@ -479,7 +479,19 @@ fn commit_one_change_out_of_two() {
     assert_eq!(git(&d.home, &["show", "--format=%s", "--numstat"]), "Plant seven\n\n1\t1\tsrc/tree.rs\n");
     assert!(git(&d.home, &["show", "HEAD:src/tree.rs"]).contains("plant(7)"));
     assert!(fs::read_to_string(d.home.join("src/tree.rs")).unwrap().contains("plant(9)"), "the other change is still in the folder");
-    assert!(d.app.commit_at(0).unwrap().subject == "Plant seven", "the log shows it at once");
+    assert_eq!(d.app.commit_at(0).unwrap().subject, "Plant seven", "the log shows it at once");
+}
+
+#[test]
+fn your_own_commit_comes_first_when_an_agent_commits_in_the_same_second() {
+    let mut d = Desk::new();
+    let same = format!("@{} +0000", git(&d.home, &["show", "-s", "--format=%ct", "main"]).trim());
+    let amend = ["commit", "-q", "--amend", "--no-edit"];
+    assert!(Command::new("git").arg("-C").arg(d.agent("a")).args(amend).env("GIT_COMMITTER_DATE", same).status().unwrap().success());
+    assert_eq!(git(&d.home, &["show", "-s", "--format=%ct", "main"]), git(&d.home, &["show", "-s", "--format=%ct", "agent/a"]));
+    d.look();
+    assert_eq!(d.app.commit_at(0).unwrap().subject, "Add a log");
+    assert_eq!(d.app.commit_at(1).unwrap().subject, "Plant more");
 }
 
 #[cfg(unix)]

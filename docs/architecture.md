@@ -76,16 +76,16 @@ GPUI, the Rust interface library behind Zed, is the leading choice. Lenz, Kyde a
 
 Tests build a project of each size, open it in the real app and measure the whole process.
 
-| Situation | Limit | Measured on December 24, 2026 |
-|---|---|---|
-| A typical project: 1,000 files, 3,000 commits, one file open | 50 MB | 20 MB |
-| A huge project: 50,000 files, 300,000 commits, ten files open, one search done | 150 MB | 78 MB |
+| Situation | Limit | Mac | Linux |
+|---|---|---|---|
+| A typical project: 1,000 files, 3,000 commits, one file open | 50 MB | 20 MB | 15 MB |
+| A huge project: 50,000 files, 300,000 commits, ten files open, one search done | 150 MB | 80 MB | 67 MB |
 
-In the huge project, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took 23 milliseconds.
+These were measured on December 24, 2026. In the huge project on the Mac, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took between 23 and 85 milliseconds, depending on how busy the Mac was.
 
-**How far to trust this:** these numbers come from a fast Apple M5 Pro Mac that was busy with other work, and from generated projects. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on Linux or on a 4 GB machine yet.
+**How far to trust this:** the projects are generated. The Mac is a fast Apple M5 Pro that was busy with other work, and the Linux machine is one of GitHub's test servers. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on a 4 GB machine yet.
 
-The memory limits run on Linux for every change once the project is on GitHub. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
+The memory limits run on Linux for every change. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
 
 ### Language servers are the real risk
 

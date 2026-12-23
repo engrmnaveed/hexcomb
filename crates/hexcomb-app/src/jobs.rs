@@ -427,7 +427,8 @@ fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Res
             seen,
         }))
     };
-    let tips = refs.iter().map(|r| r.target).chain(head.commit).collect();
+    // Git keeps times in whole seconds, so commits by several agents can tie. The current branch comes first then.
+    let tips = head.commit.into_iter().chain(refs.iter().map(|r| r.target)).collect();
     if let Some(h) = words(r.history(tips, stop, |h| send(pack(h))))? {
         send(pack(h))
     }
