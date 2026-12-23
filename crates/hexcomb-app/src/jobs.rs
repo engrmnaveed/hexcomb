@@ -1,0 +1,703 @@
+//! Slow work, done away from the screen. A small, fixed number of threads each take one kind of job.
+use crate::disk;
+use hexcomb_diff::{Change, changes};
+use hexcomb_git::{FileChange, Filter, Graph, Head, History, Id, Kind, Ref, RefKind, Repo, Status, Track, Worktree};
+use hexcomb_review::{Print, prints};
+use hexcomb_search::{Hit, Names, Query, Total};
+use hexcomb_text::{Colours, Language, Text, colour};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+};
+
+/// What a comparison is about, so an answer finds the tab that asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A commit against its first parent.
+    Commit { id: Id },
+    /// Someone's work against the point where it started. The new side is a folder, or a commit if there is none.
+    Review { branch: String, folder: Option<PathBuf>, base: Option<Id> },
+    /// The working folder against the last commit.
+    Work,
+}
+
+#[derive(Clone, Debug)]
+pub enum Job {
+    History,
+    /// Looks at what changed outside Hexcomb. `seen` is the state of the branches that is already on screen.
+    Pulse {
+        seen: u64,
+        status: bool,
+        review: bool,
+    },
+    Search(Arc<History>, Filter),
+    Files,
+    Ignored,
+    Details {
+        id: Id,
+        parent: Option<Id>,
+    },
+    Compare {
+        source: Source,
+        file: FileChange,
+    },
+    Find {
+        query: Query,
+        run: u64,
+    },
+    Colour {
+        tab: u64,
+        version: u64,
+        text: String,
+        language: Language,
+    },
+    Act(Act),
+}
+
+/// A change to the repository, always started by the user.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Stage {
+        paths: Vec<String>,
+        on: bool,
+    },
+    StageText {
+        path: String,
+        mode: u32,
+        text: String,
+    },
+    Commit {
+        message: String,
+        amend: bool,
+        push: Option<String>,
+    },
+    Rollback {
+        tracked: Vec<String>,
+        new: Vec<String>,
+        keep: PathBuf,
+    },
+    Switch {
+        name: String,
+        remote: bool,
+    },
+    NewBranch {
+        name: String,
+        at: Id,
+    },
+    /// Works out what merging would do, without doing it.
+    CheckMerge {
+        branch: String,
+        tip: Id,
+        into: String,
+        folder: PathBuf,
+        onto: Id,
+        loose: usize,
+        left: usize,
+    },
+    Merge {
+        branch: String,
+        into: String,
+        folder: PathBuf,
+    },
+    Push {
+        branch: String,
+        folder: PathBuf,
+    },
+    Fetch,
+    Update,
+}
+
+impl Act {
+    pub fn doing(&self) -> String {
+        match self {
+            Act::Stage { .. } | Act::StageText { .. } => String::new(),
+            Act::Commit { push: Some(_), .. } => "Committing and pushing…".into(),
+            Act::Commit { .. } => "Committing…".into(),
+            Act::Rollback { .. } => "Rolling back…".into(),
+            Act::Switch { name, .. } => format!("Switching to {name}…"),
+            Act::NewBranch { name, .. } => format!("Creating {name}…"),
+            Act::CheckMerge { branch, .. } => format!("Checking {branch}…"),
+            Act::Merge { branch, .. } => format!("Merging {branch}…"),
+            Act::Push { branch, .. } => format!("Pushing {branch}…"),
+            Act::Fetch => "Fetching…".into(),
+            Act::Update => "Updating…".into(),
+        }
+    }
+}
+
+/// Someone's work: a worktree, or a branch without one, compared with where it started.
+#[derive(Clone, Debug)]
+pub struct Work {
+    pub branch: String,
+    pub folder: Option<PathBuf>,
+    pub tip: Option<Id>,
+    pub base: Option<Id>,
+    pub main: bool,
+    pub commits: usize,
+    /// Files with changes that are not committed yet.
+    pub loose: usize,
+    pub files: Vec<(FileChange, Vec<Print>)>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Compared {
+    pub old: Text,
+    pub new: Text,
+    pub changes: Vec<Change>,
+    pub prints: Vec<Print>,
+    /// For the working folder: which changes are ticked for the next commit.
+    pub staged: Vec<bool>,
+    /// The version ready to commit also has something the file no longer has.
+    pub mixed: bool,
+    /// Why there are no lines to show, if so.
+    pub why: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Loaded {
+    pub history: Arc<History>,
+    pub graph: Graph,
+    pub mine: Vec<bool>,
+    pub refs: Vec<Ref>,
+    pub head: Head,
+    pub seen: u64,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    History(Result<Loaded, String>),
+    Tracking(Vec<Track>),
+    Moved,
+    Status(Result<Vec<Status>, String>),
+    /// The branch finished work goes into, and all the work there is.
+    Review(Result<(Option<String>, Vec<Work>), String>),
+    Pulsed {
+        millis: u64,
+    },
+    Found(Filter, Result<Graph, String>),
+    Files(Names),
+    Ignored(Vec<String>),
+    Details(Id, Result<Vec<FileChange>, String>),
+    Compared(Source, FileChange, Box<Compared>),
+    /// Colours for the old and new side of a comparison.
+    Painted(Source, String, Option<Colours>, Option<Colours>),
+    Hits(u64, Vec<Hit>),
+    Searched(u64, Result<Total, String>),
+    Coloured {
+        tab: u64,
+        version: u64,
+        colours: Colours,
+    },
+    Done(Act, Result<String, String>),
+    MergeChecked(Act, Vec<String>),
+}
+
+/// What jobs work on, and what they remember between runs.
+pub struct Bench {
+    pub root: PathBuf,
+    pub repo: Option<Repo>,
+    /// Fingerprints of files that have not changed since the last look.
+    known: HashMap<(PathBuf, String), (u64, Vec<Print>)>,
+}
+
+fn words<T>(r: hexcomb_git::Result<T>) -> Result<T, String> {
+    r.map_err(|e| e.0)
+}
+
+fn state(refs: &[Ref], head: &Head) -> u64 {
+    let mut h = DefaultHasher::new();
+    for r in refs {
+        (&r.name, r.target.as_slice()).hash(&mut h)
+    }
+    (&head.branch, head.commit.map(|c| c.to_string())).hash(&mut h);
+    h.finish()
+}
+
+impl Bench {
+    pub fn new(root: PathBuf, repo: Option<Repo>) -> Self {
+        Bench { root, repo, known: HashMap::new() }
+    }
+
+    pub fn run(&mut self, job: Job, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) {
+        match job {
+            Job::Files => return send(Event::Files(hexcomb_search::files(&self.root, stop))),
+            Job::Find { query, run } => {
+                let r = hexcomb_search::text(&self.root, &query, MOST_HITS, stop, |h| send(Event::Hits(run, h)));
+                if !stop.load(Relaxed) {
+                    send(Event::Searched(run, r))
+                }
+                return;
+            }
+            Job::Colour { tab, version, text, language } => {
+                if let Some(colours) = colour(&text, language, None) {
+                    send(Event::Coloured { tab, version, colours })
+                }
+                return;
+            }
+            _ => {}
+        }
+        let Some(repo) = self.repo.clone() else { return };
+        match job {
+            Job::History => {
+                let r = history(&repo, stop, send);
+                if let Err(e) = r {
+                    send(Event::History(Err(e)))
+                }
+                if !stop.load(Relaxed)
+                    && let Ok(t) = repo.tracking()
+                {
+                    send(Event::Tracking(t))
+                }
+            }
+            Job::Pulse { seen, status, review } => {
+                let started = std::time::Instant::now();
+                let r = repo.reader();
+                if seen != 0 && r.refs().is_ok_and(|refs| state(&refs, &r.head()) != seen) {
+                    send(Event::Moved)
+                }
+                if status {
+                    send(Event::Status(words(repo.status(repo.root()))))
+                }
+                if review {
+                    send(Event::Review(self.review(&repo)))
+                }
+                send(Event::Pulsed { millis: started.elapsed().as_millis() as u64 })
+            }
+            Job::Search(h, f) => {
+                let r = words(repo.search_history(&f)).map(|ids| {
+                    let mut rows: Vec<u32> = ids
+                        .iter()
+                        .filter_map(|i| h.row(*i))
+                        .chain((f.text.len() >= 4).then(|| h.row_by_prefix(&f.text)).flatten())
+                        .map(|r| r as u32)
+                        .collect();
+                    rows.sort_unstable();
+                    rows.dedup();
+                    Graph::new(&h, Some(rows))
+                });
+                if !stop.load(Relaxed) {
+                    send(Event::Found(f, r))
+                }
+            }
+            Job::Ignored => send(Event::Ignored(repo.ignored())),
+            Job::Details { id, parent } => send(Event::Details(id, words(repo.commit_files(id, parent)))),
+            Job::Compare { source, file } => {
+                let c = compare(&repo, &source, &file);
+                let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
+                send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
+                if let Some(l) = Language::of(&file.path) {
+                    let [a, b] = sides.map(|t| colour(&t, l, None));
+                    send(Event::Painted(source, file.path, a, b))
+                }
+            }
+            Job::Act(act) => {
+                let r = act_on(&repo, &act, send);
+                if let Some(r) = r {
+                    send(Event::Done(act, r))
+                }
+            }
+            Job::Files | Job::Find { .. } | Job::Colour { .. } => {}
+        }
+    }
+
+    /// Everything that might need a look: worktrees first, then recent branches that have none.
+    fn review(&mut self, repo: &Repo) -> Result<(Option<String>, Vec<Work>), String> {
+        let trees = words(repo.worktrees())?;
+        let refs = words(repo.reader().refs())?;
+        let into = repo.default_branch();
+        let target = into.as_ref().and_then(|b| refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b)).map(|r| r.target);
+        let mut out = vec![];
+        let mut used = HashMap::new();
+        for t in &trees {
+            out.push(self.work(repo, Some(t), t.head.branch.clone(), t.head.commit, target, &into, &mut used));
+        }
+        let reader = repo.reader();
+        let taken = |n: &str| trees.iter().any(|t| t.head.branch.as_deref() == Some(n));
+        let mut loose: Vec<(i64, &Ref)> = refs
+            .iter()
+            .filter(|r| r.kind == RefKind::Local && Some(&r.name) != into.as_ref() && !taken(&r.name))
+            .filter_map(|r| Some((reader.commit(r.target).ok()?.committed, r)))
+            .collect();
+        loose.sort_by_key(|l| std::cmp::Reverse(l.0));
+        for (_, r) in loose.into_iter().take(MOST_BRANCHES) {
+            let w = self.work(repo, None, Some(r.name.clone()), Some(r.target), target, &into, &mut used);
+            if w.commits > 0 && !w.files.is_empty() {
+                out.push(w)
+            }
+        }
+        self.known = used;
+        Ok((into, out))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn work(
+        &mut self,
+        repo: &Repo,
+        tree: Option<&Worktree>,
+        branch: Option<String>,
+        tip: Option<Id>,
+        target: Option<Id>,
+        into: &Option<String>,
+        used: &mut HashMap<(PathBuf, String), (u64, Vec<Print>)>,
+    ) -> Work {
+        let folder = tree.map(|t| t.path.clone());
+        let home = branch.is_some() && branch == *into;
+        let base = match (tip, target) {
+            (Some(a), Some(b)) if !home => repo.common_ancestor(a, b).or(Some(a)),
+            _ => tip,
+        };
+        let mut w = Work {
+            branch: branch.unwrap_or_else(|| tip.map_or("no branch".into(), |t| t.to_string()[..8].to_string())),
+            folder: folder.clone(),
+            tip,
+            base,
+            main: tree.is_some_and(|t| t.main),
+            commits: 0,
+            loose: 0,
+            files: vec![],
+            problem: None,
+        };
+        let Some(base) = base else { return w };
+        let files = match &folder {
+            Some(f) => repo.changed_since(f, base),
+            None => tip.map_or(Ok(vec![]), |t| repo.commit_files(t, Some(base))),
+        };
+        match files {
+            Ok(files) => {
+                let at = folder.unwrap_or_default();
+                for f in files {
+                    let mut h = DefaultHasher::new();
+                    (
+                        f.old.map(|i| i.to_string()),
+                        f.new.map(|i| i.to_string()),
+                        &f.was,
+                        f.old_mode,
+                        f.new_mode,
+                        if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
+                    )
+                        .hash(&mut h);
+                    let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
+                    let p = match self.known.get(&key) {
+                        Some((k, p)) if *k == now => p.clone(),
+                        _ => {
+                            let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
+                            compare(repo, &source, &f).prints
+                        }
+                    };
+                    used.insert(key, (now, p.clone()));
+                    w.files.push((f, p));
+                }
+            }
+            Err(e) => w.problem = Some(e.0),
+        }
+        if let Some(t) = tip
+            && t != base
+        {
+            w.commits = repo.distance(base, t)
+        }
+        if let Some(t) = tree {
+            w.loose = repo.status(&t.path).map_or(0, |s| s.len())
+        }
+        w
+    }
+}
+
+/// The most results a search in files keeps.
+pub const MOST_HITS: usize = 5000;
+const MOST_BRANCHES: usize = 30;
+
+fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Result<(), String> {
+    let r = repo.reader();
+    let (refs, head) = (words(r.refs())?, r.head());
+    let seen = state(&refs, &head);
+    let pack = |h: History| {
+        let graph = Graph::new(&h, None);
+        Event::History(Ok(Loaded {
+            mine: head.commit.map_or(vec![], |c| h.reachable(c)),
+            graph,
+            history: Arc::new(h),
+            refs: refs.clone(),
+            head: head.clone(),
+            seen,
+        }))
+    };
+    let tips = refs.iter().map(|r| r.target).chain(head.commit).collect();
+    if let Some(h) = words(r.history(tips, stop, |h| send(pack(h))))? {
+        send(pack(h))
+    }
+    Ok(())
+}
+
+/// Puts the two versions of a file side by side.
+fn compare(repo: &Repo, source: &Source, f: &FileChange) -> Compared {
+    let mut c = Compared::default();
+    let r = repo.reader();
+    let folder = match source {
+        Source::Review { folder, .. } => folder.clone(),
+        Source::Work => Some(repo.root().to_path_buf()),
+        Source::Commit { .. } => None,
+    };
+    let old = f.old.map_or(Ok(vec![]), |i| stored(&r, i, f.old_mode));
+    let new = match (f.new, f.kind, &folder) {
+        (_, Kind::Deleted, _) => Ok(vec![]),
+        (Some(i), _, _) => stored(&r, i, f.new_mode),
+        (None, _, Some(d)) => on_disk(&d.join(&f.path)),
+        _ => Ok(vec![]),
+    };
+    let mark = |what: &[u8]| vec![Print::of(&f.path, &[what])];
+    let (old, mut new) = match (old, new) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            c.prints = mark(format!("{:?}{:?}", f.new, folder.map(|d| disk::stamp(&d.join(&f.path)))).as_bytes());
+            c.why = Some(e);
+            return c;
+        }
+    };
+    if disk::is_binary(&old) || disk::is_binary(&new) {
+        c.prints = mark(&new);
+        c.why = Some(format!("This is a binary file. It went from {} to {}.", size(old.len()), size(new.len())));
+        return c;
+    }
+    // Files checked out with Windows line endings are stored without them. That isn't a change.
+    if f.new.is_none() && !old.is_empty() && !old.contains(&b'\r') && new.contains(&b'\r') {
+        let mut t = String::from_utf8_lossy(&new).replace("\r\n", "\n").into_bytes();
+        std::mem::swap(&mut new, &mut t);
+    }
+    (c.old, c.new) = (Text::new(String::from_utf8_lossy(&old)), Text::new(String::from_utf8_lossy(&new)));
+    c.changes = changes(&c.old, &c.new);
+    c.prints = prints(&f.path, &c.old, &c.new, &c.changes);
+    if c.changes.is_empty() {
+        c.why = Some(match (&f.was, f.kind) {
+            (Some(w), _) => format!("Renamed from {w}, with nothing else changed."),
+            (_, Kind::Added | Kind::New) => "A new, empty file.".into(),
+            (_, Kind::Deleted) => "An empty file that was deleted.".into(),
+            _ if f.old_mode != f.new_mode => {
+                format!("Only the file's permissions changed, from {:o} to {:o}.", f.old_mode & 0o777, f.new_mode & 0o777)
+            }
+            _ => "There is nothing left to compare.".into(),
+        });
+        c.prints = mark(format!("{:?}{}{}", f.was, f.old_mode, f.new_mode).as_bytes());
+    }
+    if *source == Source::Work {
+        // Which of these changes are already in the version that would be committed?
+        let ready = repo.status(repo.root()).ok().and_then(|s| s.into_iter().find(|s| s.path == f.path)).filter(|s| s.staged);
+        let (texts, gone) = match &ready {
+            None => (c.old.clone(), false),
+            Some(s) => (
+                Text::new(s.index.and_then(|i| r.blob(i).ok()).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned())),
+                s.index.is_none(),
+            ),
+        };
+        let ready = changes(&c.old, &texts);
+        let same = |a: &Change| ready.iter().any(|b| a.old == b.old && c.new.slice(a.new.clone()) == texts.slice(b.new.clone()));
+        c.staged = c.changes.iter().map(same).collect();
+        c.mixed = !gone && ready.len() != c.staged.iter().filter(|s| **s).count();
+    }
+    c
+}
+
+fn size(n: usize) -> String {
+    if n < 1024 {
+        format!("{n} bytes")
+    } else if n < 1 << 20 {
+        format!("{} KB", n >> 10)
+    } else {
+        format!("{:.1} MB", n as f64 / 1048576.0)
+    }
+}
+
+fn stored(r: &hexcomb_git::Reader, id: Id, mode: u32) -> Result<Vec<u8>, String> {
+    // A submodule is stored as the id of a commit in another repository.
+    if mode == 0o160000 {
+        return Ok(format!("Submodule at commit {id}\n").into_bytes());
+    }
+    words(r.blob(id))
+}
+
+fn on_disk(p: &Path) -> Result<Vec<u8>, String> {
+    let m = match std::fs::symlink_metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    if m.is_symlink() {
+        return std::fs::read_link(p).map(|t| t.to_string_lossy().into_owned().into_bytes()).map_err(|e| e.to_string());
+    }
+    if m.is_dir() {
+        return Ok(b"A folder with its own repository\n".to_vec());
+    }
+    if !m.is_file() {
+        return Err("This is not a regular file".into());
+    }
+    if m.len() > hexcomb_git::LARGEST_FILE {
+        return Err("This file is too large to show".into());
+    }
+    std::fs::read(p).map_err(|e| e.to_string())
+}
+
+fn act_on(repo: &Repo, act: &Act, send: &(dyn Fn(Event) + Sync)) -> Option<Result<String, String>> {
+    let root = repo.root();
+    Some(words(match act {
+        Act::Stage { paths, on } => if *on { repo.stage(root, paths) } else { repo.unstage(root, paths) }.map(|()| String::new()),
+        Act::StageText { path, mode, text } => repo.stage_text(root, path, *mode, text).map(|()| String::new()),
+        Act::Commit { message, amend, push } => repo.commit(root, message, *amend).and_then(|said| match push {
+            Some(b) => repo
+                .push(root, b)
+                .map(|_| "Committed and pushed".into())
+                .map_err(|e| hexcomb_git::Error(format!("The commit was made, but pushing it failed.\n\n{e}"))),
+            None => Ok(said),
+        }),
+        Act::Rollback { tracked, new, keep } => {
+            let all: Vec<String> = tracked.iter().chain(new).cloned().collect();
+            let copied = disk::keep_copies(root, keep, &all, false)
+                .map_err(|e| hexcomb_git::Error(format!("Nothing was rolled back, because the safety copies could not be made: {e}")));
+            copied
+                .and_then(|()| if tracked.is_empty() { Ok(()) } else { repo.restore(root, tracked) })
+                .and_then(|()| {
+                    if new.is_empty() {
+                        return Ok(());
+                    }
+                    let staged: Vec<String> =
+                        repo.status(root)?.into_iter().filter(|s| s.staged && new.contains(&s.path)).map(|s| s.path).collect();
+                    if !staged.is_empty() {
+                        repo.unstage(root, &staged)?
+                    }
+                    for p in new {
+                        std::fs::remove_file(root.join(p))
+                            .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+                            .map_err(|e| hexcomb_git::Error(format!("{p}: {e}")))?
+                    }
+                    Ok(())
+                })
+                .map(|()| format!("Rolled back. Copies are in {}", keep.display()))
+        }
+        Act::Switch { name, remote } => {
+            if *remote { repo.switch_to_remote(name) } else { repo.switch(name) }.map(|()| format!("Switched to {name}"))
+        }
+        Act::NewBranch { name, at } => repo.new_branch(name, *at).map(|()| format!("Created {name} and switched to it")),
+        Act::CheckMerge { tip, onto, .. } => match repo.conflicts(*onto, *tip) {
+            Ok(c) => {
+                send(Event::MergeChecked(act.clone(), c));
+                return None;
+            }
+            Err(e) => Err(e),
+        },
+        Act::Merge { branch, into, folder } => repo.merge(folder, branch).map(|_| format!("Merged {branch} into {into}")),
+        Act::Push { branch, folder } => repo.push(folder, branch).map(|_| format!("Pushed {branch}")),
+        Act::Fetch => repo.fetch().map(|_| "Fetched the latest from all remotes".into()),
+        Act::Update => repo
+            .update(root)
+            .map(|s| if s.contains("Already up to date") { "Already up to date".into() } else { "Updated to the latest".into() }),
+    }))
+}
+
+// ---- Threads ---------------------------------------------------------------------------------------------------------
+
+/// One thread and the jobs waiting for it.
+#[derive(Default)]
+struct Lane {
+    state: Mutex<Waiting>,
+    wake: Condvar,
+}
+#[derive(Default)]
+struct Waiting {
+    jobs: VecDeque<(Job, Arc<AtomicBool>)>,
+    running: Option<(Option<u8>, Arc<AtomicBool>)>,
+    closed: bool,
+}
+
+/// Hands jobs to threads. Newer questions replace older ones of the same kind.
+pub struct Runner {
+    lanes: Vec<Arc<Lane>>,
+}
+
+const LANES: usize = 6;
+
+fn lane(j: &Job) -> usize {
+    match j {
+        Job::History | Job::Search(..) => 0,
+        Job::Details { .. } | Job::Compare { .. } => 1,
+        Job::Pulse { .. } | Job::Ignored => 2,
+        Job::Find { .. } | Job::Files => 3,
+        Job::Colour { .. } => 4,
+        Job::Act(_) => 5,
+    }
+}
+/// Jobs with the same number replace each other. The rest all run.
+fn replaces(j: &Job) -> Option<u8> {
+    match j {
+        Job::History => Some(0),
+        Job::Search(..) => Some(1),
+        Job::Details { .. } => Some(2),
+        Job::Compare { .. } => Some(3),
+        Job::Find { .. } => Some(4),
+        Job::Files => Some(5),
+        Job::Pulse { .. } => Some(6),
+        Job::Ignored | Job::Colour { .. } | Job::Act(_) => None,
+    }
+}
+
+impl Runner {
+    pub fn new(root: PathBuf, repo: Option<Repo>, send: impl Fn(Event) + Send + Sync + Clone + 'static) -> Self {
+        let lanes: Vec<Arc<Lane>> = (0..LANES).map(|_| Arc::default()).collect();
+        for l in &lanes {
+            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone()));
+            std::thread::spawn(move || {
+                while let Some((job, stop)) = l.next() {
+                    bench.run(job, &stop, &send)
+                }
+            });
+        }
+        Runner { lanes }
+    }
+    pub fn submit(&self, job: Job) {
+        let l = &self.lanes[lane(&job)];
+        let mut w = l.state.lock().unwrap();
+        let kind = replaces(&job);
+        if kind.is_some() {
+            w.jobs.retain(|(j, _)| replaces(j) != kind);
+            if let Some((k, stop)) = &w.running
+                && *k == kind
+            {
+                stop.store(true, Relaxed)
+            }
+        }
+        w.jobs.push_back((job, Arc::default()));
+        l.wake.notify_one();
+    }
+}
+impl Drop for Runner {
+    fn drop(&mut self) {
+        for l in &self.lanes {
+            let mut w = l.state.lock().unwrap();
+            w.closed = true;
+            w.jobs.clear();
+            if let Some((_, s)) = &w.running {
+                s.store(true, Relaxed)
+            }
+            l.wake.notify_one();
+        }
+    }
+}
+impl Lane {
+    fn next(&self) -> Option<(Job, Arc<AtomicBool>)> {
+        let mut w = self.state.lock().unwrap();
+        w.running = None;
+        loop {
+            if w.closed {
+                return None;
+            }
+            if let Some((j, s)) = w.jobs.pop_front() {
+                w.running = Some((replaces(&j), s.clone()));
+                return Some((j, s));
+            }
+            w = self.wake.wait(w).unwrap();
+        }
+    }
+}

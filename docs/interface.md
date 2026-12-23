@@ -1,0 +1,127 @@
+# Hexcomb interface
+
+*December 24, 2026. Everything on this page works today unless it says otherwise.*
+
+## The idea in short
+
+Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute, and never need a mouse.
+
+1. **Look and behave like JetBrains.** The same windows in the same places, with the same names and habits.
+2. **Everything works from the keyboard.** Two modes make that easy to learn: one to move around, one for the menu.
+3. **The screen shows the keys.** It only shows keys that your terminal can deliver.
+4. **Esc always steps out.** Nobody should ever feel stuck.
+
+![Reviewing a change](images/main.png)
+
+*A made-up project.*
+
+## The layout
+
+| JetBrains | Hexcomb |
+|---|---|
+| Windows on the left share one place: Project (1) and Commit (0) | The same, plus **Review (2)**, which is Hexcomb's own |
+| Editor with tabs in the middle | The same. Comparisons open here too |
+| Git window along the bottom (9) | The same four parts: branches, log with graph, changed files, commit details |
+| Icon strip on the left edge | The same, with each window's number. A dot means something is waiting there |
+| Main menu behind the ☰ button | The same. Opening it replaces the top bar with the menus |
+| Path and position along the bottom | The same, plus the keys that are useful right now |
+
+**On a smaller terminal,** Hexcomb shows fewer windows at once instead of squeezing them all in. The one you are using is always visible, and moving towards a hidden one brings it back.
+
+## Navigation mode
+
+Press **Ctrl+N**. The current window gets a bright frame and everything else dims.
+
+![Navigation mode pointing at the log](images/navigation.png)
+
+| Key | What it does |
+|---|---|
+| Arrows, Tab | Point at another window |
+| Enter | Go into it and leave the mode |
+| Esc | Leave the mode and stay where you were |
+| 1, 2, 0, 9 | Go straight to Project, Review, Commit or Git |
+| E | Go to the editor |
+| M | Open the menu |
+| / and F | Find a file by name, or text in files |
+| A | Find any action by name |
+| R | Recent files |
+| . | Actions for this window |
+| Z, X | Fill the screen with this area, or hide the window |
+| + and - | Make it bigger or smaller |
+| ? and Q | Show all keys, or quit |
+
+## The menu
+
+Press **Ctrl+N, then M**, which works everywhere. **Ctrl+M**, **F10** and **Alt+\\** open it directly where the terminal allows.
+
+![The Git menu with a submenu open](images/menu.png)
+
+Left and Right move between menus, Up and Down between items. Right opens a submenu and Left closes it. A letter jumps to the next item that starts with it. A newly opened menu has nothing highlighted, so Left and Right move freely without falling into a submenu.
+
+Every action is in the menu with its shortcut beside it, so the menu also teaches the shortcuts. Dimmed items can't be used right now, and choosing one says why.
+
+## Reviewing
+
+1. **F8** opens the next change that needs a look, wherever it is.
+2. **Space** marks it as reviewed and goes on to the next one. Pressing it again on a reviewed change takes the mark away.
+3. **C** adds a comment to the line. It stays with that line as the file changes. If the line disappears, the comment moves to the top.
+4. **Shift+F10** in the Review window offers the rest: mark a whole file, copy all comments for an agent, or merge the work.
+
+Merging first checks for conflicts, and warns about changes that are not reviewed or not committed.
+
+## Committing
+
+![The Commit window](images/commit.png)
+
+**Space** ticks a file. To commit only part of one, press **Enter** to compare it, then **Space** on each change. **Tab** goes on to the message and the buttons.
+
+## Inside any window
+
+- **Typing letters** in a list jumps to a match, as in JetBrains. Up and Down then go to the next one.
+- **Enter** goes one step deeper: from a commit, to its files, to the differences in a file.
+- **Esc** steps out one level at a time: it clears the search, then leaves full screen, then returns to the editor, then opens navigation mode.
+
+## Why most actions have several keys
+
+No simple key is free everywhere. We checked the default shortcuts of JetBrains IDEs, Apple Terminal, kitty, Ghostty, WezTerm, Alacritty, Windows Terminal, GNOME Terminal and zellij, and tested what each key really sends.
+
+| Key | What we found | Our choice |
+|---|---|---|
+| **Ctrl+N** | Arrives in every terminal, and is not among the default shortcuts of any of those terminal apps. JetBrains uses it for Go to Class on Windows and Linux. zellij keeps it for itself | First choice for navigation |
+| **F6** | Arrives in every terminal and is not among their default shortcuts either. JetBrains uses it for moving code, which Hexcomb doesn't do | Second key for navigation |
+| **Cmd+N** | Opens a new window in Mac terminals | Can't be used |
+| **Ctrl+M** | Older terminals send the same signal as for Enter, so no app can tell them apart | Menu, in newer terminals |
+| **Cmd+M** | Minimises the window on a Mac | Can't be used |
+| **F10** | The usual menu key, but GNOME Terminal keeps it for its own menu, and many Macs need the Fn key | Menu |
+| **Alt+\\** | JetBrains' own key for this menu. On a Mac, Option types a character instead | Menu |
+| **Alt+1 to Alt+9** | JetBrains' keys for its windows. GNOME Terminal uses them for its tabs, and Mac terminals type characters | Kept, and the plain numbers work in navigation mode |
+
+Two rules follow from this, and tests check both:
+
+- No key has two meanings in the same place.
+- The whole path from review to merge works with only the keys that an old Mac terminal can send.
+
+Hexcomb checks the terminal when it starts. **F1** lists the keys that will arrive.
+
+### Choosing your own keys
+
+Create `~/.config/hexcomb/keys.json` and give any action a list of keys. Actions have the same names as in the menu:
+
+```json
+{
+  "Navigation Mode": ["Ctrl+G", "F6"],
+  "Next Change to Review": ["F8", "F9"]
+}
+```
+
+## What differs from JetBrains
+
+- **F8** goes to the next change to review. JetBrains uses it for debugging, which Hexcomb doesn't have.
+- **Ctrl+P** finds a file, because Ctrl+Shift+N doesn't reach apps in older terminals.
+- The complete JetBrains keymap and the Eclipse keymap are not here yet.
+- We follow the layout and the habits, not the brand. Hexcomb has its own name, colours, icons and code. The honey colour marks whatever needs your attention.
+
+## Still to settle
+
+- How it feels to people who use JetBrains every day. This matters most.
+- A light theme, and Markdown preview next to the text.

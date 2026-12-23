@@ -1,0 +1,31 @@
+//! Everything Hexcomb knows and does, without any screen.
+//!
+//! Keys and answers from background jobs go in. The state of every window comes out, for an interface to draw.
+//! Nothing here, or below, may depend on a terminal or graphics library.
+mod app;
+mod commit;
+pub mod disk;
+pub mod jobs;
+pub mod keys;
+mod layout;
+mod log;
+pub mod menu;
+mod picking;
+mod popups;
+mod project;
+mod questions;
+mod review;
+mod tabs;
+
+pub use app::*;
+pub use commit::*;
+pub use layout::*;
+pub use popups::*;
+pub use review::*;
+pub use tabs::*;
+
+pub use hexcomb_diff as diff;
+pub use hexcomb_git as git;
+pub use hexcomb_review as notes;
+pub use hexcomb_search as search;
+pub use hexcomb_text as text;

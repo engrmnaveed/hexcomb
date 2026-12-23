@@ -1,0 +1,335 @@
+//! Remembers what has been reviewed, and the comments made along the way.
+//!
+//! A mark belongs to the content of a change, not to its line number. If an agent edits something that was
+//! already reviewed, the mark no longer fits and that change comes back. Nothing is ever stored inside the project.
+use hexcomb_diff::Change;
+use hexcomb_text::Text;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write as _,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// The fingerprint of one change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Print([u8; 16]);
+
+impl Print {
+    /// The fingerprint of something that has no lines to compare, such as an image or a rename.
+    pub fn of(path: &str, what: &[&[u8]]) -> Self {
+        let mut h = Sha256::new();
+        for part in [path.as_bytes()].iter().chain(what) {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part);
+        }
+        Print(h.finalize()[..16].try_into().unwrap())
+    }
+
+    fn hex(&self) -> String {
+        self.0.iter().fold(String::with_capacity(32), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    }
+}
+
+/// Fingerprints every change in a file. Two identical changes in one file still get different ones.
+pub fn prints(path: &str, old: &Text, new: &Text, changes: &[Change]) -> Vec<Print> {
+    let mut seen: HashMap<(&str, &str), u32> = HashMap::new();
+    changes
+        .iter()
+        .map(|c| {
+            let (a, b) = (old.slice(c.old.clone()), new.slice(c.new.clone()));
+            let n = seen.entry((a, b)).or_default();
+            *n += 1;
+            Print::of(path, &[a.as_bytes(), b.as_bytes(), &n.to_le_bytes()])
+        })
+        .collect()
+}
+
+/// A note on one line of a change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: u64,
+    pub branch: String,
+    pub path: String,
+    /// True if it is about a line that was removed.
+    #[serde(default)]
+    pub old: bool,
+    /// Counted from 1, when the comment was written.
+    pub line: u32,
+    /// The line itself, to find it again after the file changes.
+    pub code: String,
+    pub text: String,
+    pub time: i64,
+}
+
+impl Comment {
+    /// Where the commented line is now, counted from 0. `None` if it no longer exists.
+    pub fn place(&self, now: &Text) -> Option<usize> {
+        let at = self.line as usize - 1;
+        (0..now.lines()).filter(|i| now.line(*i) == self.code).min_by_key(|i| i.abs_diff(at))
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Saved {
+    /// Which project this is, so a person can recognise the file.
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    trusted: bool,
+    /// Fingerprints and the day each was marked, counted from 1970.
+    #[serde(default)]
+    reviewed: BTreeMap<String, u32>,
+    #[serde(default)]
+    comments: Vec<Comment>,
+    /// A commit message that was started but not used yet.
+    #[serde(default)]
+    draft: String,
+}
+
+/// Marks and comments for one project, shared by all its worktrees.
+#[derive(Debug, Default)]
+pub struct Notes {
+    file: PathBuf,
+    saved: Saved,
+}
+
+/// Marks this old are dropped, so the file can't grow for ever.
+const KEEP_DAYS: u32 = 400;
+
+/// Where Hexcomb keeps its own files, outside every project.
+pub fn state_folder() -> Option<PathBuf> {
+    let set = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(d) = set("HEXCOMB_STATE_DIR") {
+        return Some(d);
+    }
+    if cfg!(target_os = "macos") {
+        return Some(set("HOME")?.join("Library/Application Support/Hexcomb"));
+    }
+    if cfg!(windows) {
+        return Some(set("LOCALAPPDATA")?.join("Hexcomb"));
+    }
+    Some(set("XDG_STATE_HOME").or_else(|| Some(set("HOME")?.join(".local/state")))?.join("hexcomb"))
+}
+
+impl Notes {
+    /// Opens the notes for a project. A damaged file is kept aside, never overwritten.
+    pub fn open(folder: &Path, project: &Path) -> Self {
+        let name = project.to_string_lossy();
+        let file = folder.join(format!("{}.json", Print::of(&name, &[]).hex()));
+        let mut n = Notes { saved: read(&file).unwrap_or_default(), file };
+        n.saved.project = name.into_owned();
+        n
+    }
+
+    /// Makes a change and saves it. The file is read again first, so two open windows don't undo each other's work.
+    fn update(&mut self, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
+        if let Some(s) = read(&self.file) {
+            self.saved = Saved { project: std::mem::take(&mut self.saved.project), ..s };
+        }
+        change(&mut self.saved);
+        let folder = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
+        std::fs::create_dir_all(folder)?;
+        save(&self.file, serde_json::to_string_pretty(&self.saved)?.as_bytes())
+    }
+
+    pub fn trusted(&self) -> bool {
+        self.saved.trusted
+    }
+
+    pub fn trust(&mut self, yes: bool) -> io::Result<()> {
+        self.update(|s| s.trusted = yes)
+    }
+
+    pub fn reviewed(&self, p: &Print) -> bool {
+        self.saved.reviewed.contains_key(&p.hex())
+    }
+
+    pub fn mark(&mut self, prints: &[Print], yes: bool, now: i64) -> io::Result<()> {
+        let day = (now / 86_400).max(0) as u32;
+        self.update(|s| {
+            for p in prints {
+                if yes {
+                    s.reviewed.insert(p.hex(), day)
+                } else {
+                    s.reviewed.remove(&p.hex())
+                };
+            }
+            s.reviewed.retain(|_, d| *d + KEEP_DAYS >= day);
+        })
+    }
+
+    pub fn comments(&self) -> &[Comment] {
+        &self.saved.comments
+    }
+
+    /// Adds a comment, or replaces the text of an existing one. Empty text removes it.
+    pub fn comment(&mut self, mut c: Comment) -> io::Result<()> {
+        self.update(|s| {
+            let at = s.comments.iter().position(|x| x.id == c.id);
+            match (at, c.text.trim().is_empty()) {
+                (Some(i), true) => drop(s.comments.remove(i)),
+                (Some(i), false) => s.comments[i] = c,
+                (None, true) => {}
+                (None, false) => {
+                    c.id = s.comments.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+                    s.comments.push(c);
+                }
+            }
+        })
+    }
+
+    pub fn clear_comments(&mut self, branch: &str) -> io::Result<()> {
+        self.update(|s| s.comments.retain(|c| c.branch != branch))
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.saved.draft
+    }
+
+    pub fn set_draft(&mut self, text: &str) -> io::Result<()> {
+        if self.saved.draft == text { Ok(()) } else { self.update(|s| s.draft = text.into()) }
+    }
+
+    /// All comments on a branch, written so that a coding agent can act on them.
+    pub fn for_agent(&self, branch: &str) -> Option<String> {
+        let mut all: Vec<&Comment> = self.saved.comments.iter().filter(|c| c.branch == branch).collect();
+        all.sort_by_key(|c| (&c.path, c.line));
+        if all.is_empty() {
+            return None;
+        }
+        let mut out = format!("Please address these review comments on the branch `{branch}`.\n");
+        for (i, c) in all.iter().enumerate() {
+            let gone = if c.old { " (a line that was removed)" } else { "" };
+            // The fence is always longer than any run of backticks in the code, so the code can't close it.
+            let longest = c.code.split(|x| x != '`').map(str::len).max().unwrap_or(0);
+            let fence = "`".repeat(3.max(longest + 1));
+            let _ = write!(out, "\n{}. {}, line {}{gone}\n\n{fence}\n{}\n{fence}\n\n{}\n", i + 1, c.path, c.line, c.code, c.text.trim());
+        }
+        Some(out)
+    }
+}
+
+fn read(file: &Path) -> Option<Saved> {
+    let text = std::fs::read(file).ok()?;
+    match serde_json::from_slice(&text) {
+        Ok(s) => Some(s),
+        Err(_) => {
+            let _ = std::fs::rename(file, file.with_extension("damaged.json"));
+            None
+        }
+    }
+}
+
+/// Writes a file completely or not at all, readable only by its owner.
+fn save(file: &Path, text: &[u8]) -> io::Result<()> {
+    let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&temp)?;
+    io::Write::write_all(&mut f, text)?;
+    f.sync_all()?;
+    std::fs::rename(&temp, file).inspect_err(|_| drop(std::fs::remove_file(&temp)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hexcomb_diff::changes;
+
+    fn marks(old: &str, new: &str) -> Vec<Print> {
+        let (a, b) = (Text::new(old), Text::new(new));
+        prints("a.rs", &a, &b, &changes(&a, &b))
+    }
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn temp(name: &str) -> Temp {
+        Temp(std::env::temp_dir().join(format!("hexcomb-review-{name}-{}", std::process::id())))
+    }
+
+    #[test]
+    fn a_mark_survives_moving_but_not_editing() {
+        let old = "a\nb\nc\nd\ne\nf\n";
+        let one = marks(old, "a\nB\nc\nd\nE\nf\n");
+        assert_eq!(one.len(), 2);
+        let moved = marks(&format!("x\ny\n{old}"), "x\ny\na\nB\nc\nd\nE\nf\n");
+        assert_eq!(one, moved);
+        let edited = marks(old, "a\nB!\nc\nd\nE\nf\n");
+        assert_ne!(one[0], edited[0]);
+        assert_eq!(one[1], edited[1], "the change next to it is untouched");
+        let twice = marks("a\nx\nb\nx\nc\n", "a\ny\nb\ny\nc\n");
+        assert_ne!(twice[0], twice[1]);
+        assert_ne!(Print::of("ab", &[b"c"]), Print::of("a", &[b"bc"]));
+    }
+
+    #[test]
+    fn notes_are_saved_and_two_windows_share_them() {
+        let d = temp("share");
+        let p = Path::new("/some/project");
+        let (mut a, mut b) = (Notes::open(&d.0, p), Notes::open(&d.0, p));
+        let m = marks("a\nb\nc\n", "A\nb\nC\n");
+        a.mark(&m[..1], true, 1_800_000_000).unwrap();
+        b.mark(&m[1..], true, 1_800_000_000).unwrap();
+        b.trust(true).unwrap();
+        let mut c = Notes::open(&d.0, p);
+        assert!(c.reviewed(&m[0]) && c.reviewed(&m[1]) && c.trusted());
+        c.mark(&m[..1], false, 1_800_000_000).unwrap();
+        assert!(!Notes::open(&d.0, p).reviewed(&m[0]));
+        c.mark(&[], true, 1_800_000_000 + 86_400 * 500).unwrap();
+        assert!(!c.reviewed(&m[1]), "very old marks are dropped");
+        assert!(!Notes::open(&d.0, Path::new("/other")).trusted());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&c.file).unwrap().permissions()) & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_aside() {
+        let d = temp("damaged");
+        let mut n = Notes::open(&d.0, Path::new("/p"));
+        n.trust(true).unwrap();
+        std::fs::write(&n.file, "{ not json").unwrap();
+        let n = Notes::open(&d.0, Path::new("/p"));
+        assert!(!n.trusted());
+        assert_eq!(std::fs::read_to_string(n.file.with_extension("damaged.json")).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn comments_follow_their_line_and_read_well_to_an_agent() {
+        let d = temp("comments");
+        let mut n = Notes::open(&d.0, Path::new("/p"));
+        let c = |line, code: &str, text: &str| Comment {
+            id: 0,
+            branch: "x".into(),
+            path: "a.rs".into(),
+            old: false,
+            line,
+            code: code.into(),
+            text: text.into(),
+            time: 0,
+        };
+        n.comment(c(9, "let b = 2;", "Why two?")).unwrap();
+        n.comment(c(2, "let ``` = 1;", "Rename this")).unwrap();
+        assert_eq!(n.comments().iter().map(|c| c.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(n.comments()[0].place(&Text::new("let b = 2;\n\n\nlet b = 2;\n")), Some(3), "the nearest of two");
+        assert_eq!(n.comments()[1].place(&Text::new("gone\n")), None);
+        let t = n.for_agent("x").unwrap();
+        assert!(t.find("Rename this").unwrap() < t.find("Why two?").unwrap());
+        assert!(t.contains("1. a.rs, line 2\n\n````\nlet ``` = 1;\n````"));
+        n.comment(Comment { text: " ".into(), ..n.comments()[0].clone() }).unwrap();
+        assert_eq!(n.comments().len(), 1);
+        n.clear_comments("x").unwrap();
+        assert_eq!(n.for_agent("x"), None);
+    }
+}

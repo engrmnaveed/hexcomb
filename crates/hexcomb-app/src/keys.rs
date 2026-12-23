@@ -1,0 +1,307 @@
+//! Every action, its name, and the keys that run it. Most have more than one key, because no single key is free everywhere.
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Esc,
+    Tab,
+    Backspace,
+    Delete,
+    Insert,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    F(u8),
+    Char(char),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct Press {
+    pub key: Key,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+impl From<Key> for Press {
+    fn from(key: Key) -> Self {
+        Press { key, ctrl: false, alt: false, shift: false }
+    }
+}
+
+impl Press {
+    /// Reads a key such as `Ctrl+Shift+F`, as written in the keymap.
+    pub fn parse(s: &str) -> Option<Press> {
+        let mut p = Press::from(Key::Esc);
+        let mut rest = s.trim();
+        loop {
+            let low = rest.to_lowercase();
+            if let Some(n) = ["ctrl+", "cmd+"].iter().find(|m| low.starts_with(**m)) {
+                p.ctrl = true;
+                rest = &rest[n.len()..];
+            } else if low.starts_with("alt+") || low.starts_with("option+") {
+                p.alt = true;
+                rest = rest.split_once('+')?.1;
+            } else if low.starts_with("shift+") {
+                p.shift = true;
+                rest = &rest[6..];
+            } else {
+                break;
+            }
+        }
+        let low = rest.to_lowercase();
+        p.key = match low.as_str() {
+            "up" => Key::Up,
+            "down" => Key::Down,
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "enter" => Key::Enter,
+            "esc" => Key::Esc,
+            "tab" => Key::Tab,
+            "space" => Key::Char(' '),
+            "backspace" => Key::Backspace,
+            "delete" => Key::Delete,
+            "insert" => Key::Insert,
+            "page up" => Key::PageUp,
+            "page down" => Key::PageDown,
+            "home" => Key::Home,
+            "end" => Key::End,
+            f if f.len() > 1 && f.starts_with('f') => Key::F(f[1..].parse().ok().filter(|n| (1..=24).contains(n))?),
+            c if c.chars().count() == 1 => Key::Char(c.chars().next()?),
+            _ => return None,
+        };
+        Some(p)
+    }
+    pub fn plain(self) -> bool {
+        !self.ctrl && !self.alt
+    }
+}
+
+/// What the terminal around Hexcomb can deliver.
+#[derive(Clone, Debug, Default)]
+pub struct Terminal {
+    /// It tells every key combination apart (the kitty keyboard protocol).
+    pub every_key: bool,
+    pub mac: bool,
+    /// Hexcomb runs inside zellij, which keeps some Ctrl keys for itself.
+    pub zellij: bool,
+}
+
+impl Terminal {
+    /// Whether a key can be expected to arrive as itself. Only such keys are shown on screen.
+    pub fn passes(&self, p: Press) -> bool {
+        if self.zellij && p.ctrl && !p.alt && !p.shift && matches!(p.key, Key::Char('b' | 'g' | 'h' | 'n' | 'o' | 'p' | 'q' | 's' | 't')) {
+            return false;
+        }
+        // On a Mac, Option types special characters unless the user has changed that.
+        if self.mac && p.alt {
+            return false;
+        }
+        if self.every_key {
+            return true;
+        }
+        match p.key {
+            // Older terminals send Enter for Ctrl+M, Tab for Ctrl+I, and drop Shift from Ctrl combinations.
+            Key::Char(c) if p.ctrl => {
+                !p.shift && (matches!(c, ' ' | '/' | '\\' | ']') || c.is_ascii_lowercase() && !matches!(c, 'i' | 'm' | 'j' | 'h'))
+            }
+            Key::Enter | Key::Backspace | Key::Esc => !p.ctrl && !p.shift,
+            Key::Tab => !p.ctrl && !p.alt,
+            _ => true,
+        }
+    }
+}
+
+/// Where a key applies.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Scope {
+    /// Wherever the user is, even in a menu.
+    Always,
+    /// In any window.
+    Work,
+    /// While editing text.
+    Text,
+    /// While looking at differences.
+    Diff,
+}
+
+macro_rules! commands {
+    ($($cmd:ident $name:literal $scope:ident [$($key:literal)*])*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+        pub enum Cmd { $($cmd),* }
+        impl Cmd {
+            pub const ALL: &'static [Cmd] = &[$(Cmd::$cmd),*];
+            pub fn name(self) -> &'static str { match self { $(Cmd::$cmd => $name),* } }
+            pub fn scope(self) -> Scope { match self { $(Cmd::$cmd => Scope::$scope),* } }
+            fn keys(self) -> &'static [&'static str] { match self { $(Cmd::$cmd => &[$($key),*]),* } }
+        }
+    };
+}
+
+commands! {
+    Nav "Navigation Mode" Always ["Ctrl+N" "F6"]
+    Menu "Main Menu" Always ["Ctrl+M" "F10" "Alt+\\"]
+    Quit "Exit" Always ["Ctrl+Q"]
+    Context "Actions Here" Work ["Alt+Enter" "Shift+F10"]
+    Help "Keyboard Help" Work ["F1"]
+    GoToFile "Go to File…" Work ["Ctrl+Shift+N" "Ctrl+P"]
+    FindAction "Find Action…" Work ["Ctrl+Shift+A"]
+    Recent "Recent Files…" Work ["Ctrl+E"]
+    FindInFiles "Find in Files…" Work ["Ctrl+Shift+F"]
+    Project "Project" Work ["Alt+1"]
+    Review "Review" Work ["Alt+2"]
+    CommitWindow "Commit…" Work ["Alt+0" "Ctrl+K"]
+    Git "Git Log" Work ["Alt+9"]
+    Hide "Hide This Window" Work ["Shift+Esc"]
+    Maximise "Maximise This Area" Work ["Ctrl+Shift+F12"]
+    Restore "Restore Default Layout" Work ["Shift+F12"]
+    NextTab "Next Tab" Work ["Alt+Right" "Ctrl+Page Down"]
+    PrevTab "Previous Tab" Work ["Alt+Left" "Ctrl+Page Up"]
+    CloseTab "Close Tab" Work ["Ctrl+F4" "Ctrl+W"]
+    Reload "Reload from Disk" Work ["Ctrl+Alt+Y" "F5"]
+    Trust "Trust This Project…" Work []
+    Save "Save" Work ["Ctrl+S"]
+    Undo "Undo" Text ["Ctrl+Z"]
+    Redo "Redo" Text ["Ctrl+Shift+Z" "Ctrl+R"]
+    Cut "Cut" Text ["Ctrl+X"]
+    Copy "Copy" Work ["Ctrl+C"]
+    Paste "Paste" Text ["Ctrl+V"]
+    SelectAll "Select All" Text ["Ctrl+A"]
+    Duplicate "Duplicate Line" Text ["Ctrl+D"]
+    DeleteLine "Delete Line" Text ["Ctrl+Y"]
+    Comment "Comment with Line Comment" Text ["Ctrl+/"]
+    Find "Find…" Work ["Ctrl+F"]
+    FindNext "Find Next" Work ["F3"]
+    FindPrev "Find Previous" Work ["Shift+F3"]
+    GoToLine "Go to Line…" Work ["Ctrl+G"]
+    NextDiff "Next Difference" Work ["F7"]
+    PrevDiff "Previous Difference" Work ["Shift+F7"]
+    Unified "One or Two Columns" Diff ["U"]
+    EditSource "Edit This File" Diff ["F4" "E"]
+    Mark "Mark Reviewed, or Tick for Commit" Diff ["Space"]
+    AddComment "Add Comment…" Diff ["C"]
+    NextToReview "Next Change to Review" Work ["F8"]
+    MarkFile "Mark Whole File Reviewed" Work []
+    MarkAll "Mark All as Reviewed" Work []
+    CopyComments "Copy Comments for an Agent" Work []
+    ClearComments "Remove All Comments Here…" Work []
+    MergeReviewed "Merge This Work…" Work []
+    Rollback "Roll Back Changes…" Work ["Ctrl+Alt+Z"]
+    Push "Push…" Work ["Ctrl+Shift+K"]
+    Update "Update Project" Work ["Ctrl+T"]
+    Fetch "Fetch" Work []
+    Branches "Branches…" Work []
+    NewBranch "New Branch from Selected Commit…" Work []
+    SwitchBranch "Switch to Selected Branch" Work []
+    MergeBranch "Merge Selected Branch into Current…" Work []
+    CurrentBranch "Go to Current Branch" Work []
+    ChangedFiles "Show Changed Files" Work []
+    FullMessage "Read Full Message" Work []
+    CopyId "Copy Commit Id" Work []
+    FilterText "By Text or Id…" Work []
+    FilterUser "By User…" Work []
+    FilterBranch "By Branch…" Work []
+    FilterPath "By File or Folder…" Work []
+    FilterDays "By Date…" Work []
+    FilterClear "Show Everything Again" Work []
+}
+
+/// Which keys run which action.
+pub struct Keymap {
+    keys: HashMap<Cmd, Vec<(Press, String)>>,
+    by_press: HashMap<(Scope, Press), Cmd>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self::with(&HashMap::new()).0
+    }
+}
+
+impl Keymap {
+    /// The default keys, with the user's own choices in place of some. Also returns what could not be understood.
+    pub fn with(own: &HashMap<String, Vec<String>>) -> (Self, Vec<String>) {
+        let mut bad: Vec<String> =
+            own.keys().filter(|n| !Cmd::ALL.iter().any(|c| c.name() == *n)).map(|n| format!("there is no action called “{n}”")).collect();
+        let mut m = Keymap { keys: HashMap::new(), by_press: HashMap::new() };
+        for c in Cmd::ALL {
+            let names: Vec<String> = own.get(c.name()).cloned().unwrap_or_else(|| c.keys().iter().map(|k| k.to_string()).collect());
+            let mut list = vec![];
+            for n in names {
+                match Press::parse(&n) {
+                    Some(p) => {
+                        m.by_press.insert((c.scope(), p), *c);
+                        list.push((p, n))
+                    }
+                    None => bad.push(format!("“{n}” is not a key")),
+                }
+            }
+            m.keys.insert(*c, list);
+        }
+        bad.sort();
+        (m, bad)
+    }
+    pub fn find(&self, scope: Scope, p: Press) -> Option<Cmd> {
+        self.by_press.get(&(scope, p)).copied()
+    }
+    /// The first key for an action that this terminal can deliver.
+    pub fn shown(&self, c: Cmd, t: &Terminal) -> Option<&str> {
+        self.keys[&c].iter().find(|k| t.passes(k.0)).map(|k| k.1.as_str())
+    }
+    pub fn all(&self, c: Cmd) -> &[(Press, String)] {
+        &self.keys[&c]
+    }
+}
+
+/// Reads the user's own keys: action names, each with a list of keys.
+pub fn read_own(json: &str) -> Result<HashMap<String, Vec<String>>, String> {
+    serde_json::from_str(json).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_key_means_two_things_in_the_same_place() {
+        let mut seen: HashMap<Press, Vec<Cmd>> = HashMap::new();
+        for c in Cmd::ALL {
+            for k in c.keys() {
+                seen.entry(Press::parse(k).unwrap_or_else(|| panic!("{k}"))).or_default().push(*c)
+            }
+        }
+        for (p, cmds) in seen {
+            for (i, a) in cmds.iter().enumerate() {
+                for b in &cmds[i + 1..] {
+                    let apart = matches!((a.scope(), b.scope()), (Scope::Text, Scope::Diff) | (Scope::Diff, Scope::Text));
+                    assert!(apart, "{p:?} runs both {a:?} and {b:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn old_terminals_show_only_keys_that_work() {
+        let (k, old, new) = (Keymap::default(), Terminal::default(), Terminal { every_key: true, ..Terminal::default() });
+        assert_eq!((k.shown(Cmd::Menu, &old), k.shown(Cmd::Menu, &new)), (Some("F10"), Some("Ctrl+M")));
+        assert_eq!((k.shown(Cmd::Nav, &old), k.shown(Cmd::Nav, &Terminal { zellij: true, ..new.clone() })), (Some("Ctrl+N"), Some("F6")));
+        assert_eq!((k.shown(Cmd::GoToFile, &old), k.shown(Cmd::Redo, &old)), (Some("Ctrl+P"), Some("Ctrl+R")));
+        assert_eq!(k.shown(Cmd::Context, &Terminal { mac: true, ..old }), Some("Shift+F10"));
+    }
+    #[test]
+    fn users_can_choose_their_own_keys() {
+        let own = HashMap::from([
+            ("Navigation Mode".to_string(), vec!["Ctrl+G".to_string(), "F6".to_string()]),
+            ("Nonsense".into(), vec![]),
+            ("Exit".into(), vec!["Ctrl+Banana".into()]),
+        ]);
+        let (k, bad) = Keymap::with(&own);
+        assert_eq!(k.find(Scope::Always, Press::parse("f6").unwrap()), Some(Cmd::Nav));
+        assert_eq!(k.find(Scope::Always, Press::parse("Ctrl+N").unwrap()), None);
+        assert_eq!(bad.len(), 2);
+    }
+}

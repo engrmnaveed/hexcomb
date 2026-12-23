@@ -1,0 +1,17 @@
+[package]
+name = "hexcomb-tui"
+description = "Hexcomb's terminal interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hexcomb-app = { version = "0.1.0", path = "../hexcomb-app" }
+ratatui = "0.30.2"
+unicode-segmentation = "1.14.0"

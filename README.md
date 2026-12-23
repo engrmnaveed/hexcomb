@@ -1,0 +1,65 @@
+# Hexcomb
+
+**Review what your coding agents did, and land it, without leaving the terminal.**
+
+Hexcomb brings JetBrains-style history, branches and diffs to the terminal, across all of your agents' work at once. Everything works from the keyboard.
+
+![Reviewing an agent's change in Hexcomb](docs/images/main.png)
+
+This is an early version. It is the first step towards one lean IDE for all kinds of projects, in the terminal and later on the desktop. The [product direction](docs/product-direction.md) says where it is heading.
+
+## What it does
+
+- **Shows all work waiting for you.** Every worktree and unmerged branch is in one list, with how many changes you haven't looked at yet.
+- **Remembers what you reviewed.** If an agent edits something you already approved, only that change comes back.
+- **Carries your comments back.** Write them on a line, then copy them all in a form an agent can act on.
+- **Explores history.** A branch graph, side-by-side diffs, and filters by text, person, branch, date and path.
+- **Finds anything.** Search file names, file contents and actions.
+- **Finishes the job.** Make small edits, commit whole files or single changes, merge and push.
+
+It doesn't understand code yet, as a full IDE does: there is no go to definition, no completion and no debugger. It can't resolve merge conflicts either, but it tells you about them before it changes anything.
+
+## Try it
+
+You need [Rust](https://rustup.rs) 1.100 or newer, a C compiler and Git 2.38 or newer. Hexcomb is developed on macOS. Linux should work but has had less testing, and Windows is not supported yet.
+
+```bash
+git clone https://github.com/engrmnaveed/hexcomb.git
+```
+
+```bash
+cargo install --path hexcomb/crates/hexcomb
+```
+
+Then run `hexcomb` in any project. The first time, it asks whether you trust the project.
+
+## The keys to know
+
+| Key | What it does |
+|---|---|
+| **Ctrl+N** | Navigation mode: arrows choose a window, Enter goes in |
+| **Ctrl+N, then M** | The menu, which has every action |
+| **F8** | Next change to review |
+| **Space** | Mark it as reviewed and go on |
+| **C** | Comment on the line |
+| **F1** | All keys that work in your terminal |
+| **Ctrl+Q** | Quit |
+
+Most actions have more than one key, because terminals and other tools keep some for themselves. [The interface design](docs/interface.md) explains the choices and how to set your own.
+
+## Safe by design
+
+- Opening a project runs nothing from it. Until you trust it, you can look but not change anything with Git.
+- Hexcomb uses your own Git for every change, so your hooks, signing and settings apply.
+- It asks before anything that is hard to undo, and keeps copies of files it rolls back.
+- It never uses the network unless you fetch, update or push. There is no tracking.
+
+## For contributors
+
+[The architecture](docs/architecture.md) explains how it is built and the rules it follows. To run all checks:
+
+```bash
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+Hexcomb is a 16xBrains project, built mainly by AI agents and licensed under [Apache-2.0](LICENSE).

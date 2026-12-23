@@ -1,0 +1,222 @@
+//! Things that open over the windows: text fields, lists to pick from, search in files, and questions.
+use crate::{
+    Pane,
+    jobs::Act,
+    keys::{Key, Press},
+    menu::{self, Item},
+};
+use hexcomb_git::{Filter, Id};
+use hexcomb_review::Comment;
+use hexcomb_search::{Hit, Query, Total};
+use hexcomb_text::{Buffer, Move};
+
+/// An open menu starts with nothing highlighted, so Left and Right move freely between menus.
+pub const NONE: usize = usize::MAX;
+
+/// Which menu is open: one from the top bar, or the actions for a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Root {
+    Bar(usize),
+    Here(Pane, bool),
+}
+impl Root {
+    pub fn items(self) -> &'static [Item] {
+        match self {
+            Root::Bar(i) => menu::MENUS[i].1,
+            Root::Here(p, diff) => menu::here(p, diff),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picking {
+    File,
+    Action,
+    Recent,
+    Branch,
+    BranchFilter,
+}
+
+pub enum Mode {
+    Work,
+    Nav { at: Pane },
+    Menu { root: Root, path: Vec<usize> },
+    Pick { what: Picking, field: Field, sel: usize, hits: Vec<usize> },
+    Find,
+    Help { top: usize },
+}
+
+/// Moves and edits that work the same wherever text is typed. Returns false if the key means something else.
+pub fn edit(b: &mut Buffer, p: Press, lines: bool, page: usize, mac: bool) -> bool {
+    let jump = p.ctrl || (p.alt && mac);
+    let m = match p.key {
+        Key::Left if jump => Move::WordLeft,
+        Key::Right if jump => Move::WordRight,
+        // Mac terminals send these for Option with an arrow.
+        Key::Char('b') if p.alt && !p.ctrl => Move::WordLeft,
+        Key::Char('f') if p.alt && !p.ctrl => Move::WordRight,
+        Key::Left if !p.alt => Move::Left,
+        Key::Right if !p.alt => Move::Right,
+        Key::Up if lines && p.plain() => Move::Up(1),
+        Key::Down if lines && p.plain() => Move::Down(1),
+        Key::PageUp if lines && p.plain() => Move::Up(page),
+        Key::PageDown if lines && p.plain() => Move::Down(page),
+        Key::Home if p.ctrl => Move::Top,
+        Key::End if p.ctrl => Move::Bottom,
+        Key::Home => Move::LineStart,
+        Key::End => Move::LineEnd,
+        Key::Backspace => {
+            if p.ctrl || p.alt {
+                b.erase(Move::WordLeft)
+            } else {
+                b.backspace()
+            }
+            return true;
+        }
+        Key::Char('h') if p.ctrl => {
+            b.erase(Move::WordLeft);
+            return true;
+        }
+        Key::Delete => {
+            if p.ctrl {
+                b.erase(Move::WordRight)
+            } else {
+                b.delete()
+            }
+            return true;
+        }
+        Key::Enter if lines && p.plain() => {
+            b.new_line();
+            return true;
+        }
+        // In every terminal this makes a new line, even where Enter means something else.
+        Key::Char('j') if lines && p.ctrl => {
+            b.new_line();
+            return true;
+        }
+        Key::Char(c) if p.plain() => {
+            b.type_char(c);
+            return true;
+        }
+        _ => return false,
+    };
+    b.go(m, p.shift);
+    true
+}
+
+/// A place to type, of one line or several.
+pub struct Field {
+    pub text: Buffer,
+    pub lines: bool,
+}
+impl Field {
+    pub fn new(start: &str) -> Self {
+        let mut text = Buffer::new(start);
+        if start.is_empty() {
+            text.go(Move::Bottom, false)
+        } else {
+            text.select_all()
+        }
+        Field { text, lines: false }
+    }
+    pub fn lines(start: &str) -> Self {
+        let mut text = Buffer::new(start);
+        text.go(Move::Bottom, false);
+        Field { text, lines: true }
+    }
+    pub fn value(&self) -> String {
+        self.text.plain()
+    }
+    pub fn press(&mut self, p: Press, mac: bool) -> bool {
+        edit(&mut self.text, p, self.lines, 5, mac)
+    }
+    pub fn paste(&mut self, s: &str) {
+        if self.lines {
+            self.text.insert(s)
+        } else {
+            self.text.insert(s.trim_end_matches(['\n', '\r']).split(['\n', '\r']).next().unwrap_or(""))
+        }
+    }
+}
+
+/// Search in files. It stays as it was when closed and opened again.
+pub struct Finder {
+    pub field: Field,
+    pub query: Query,
+    pub hits: Vec<Hit>,
+    pub sel: usize,
+    pub run: u64,
+    pub busy: bool,
+    pub total: Total,
+    pub problem: Option<String>,
+}
+impl Default for Finder {
+    fn default() -> Self {
+        Finder {
+            field: Field::new(""),
+            query: Query::default(),
+            hits: vec![],
+            sel: 0,
+            run: 0,
+            busy: false,
+            total: Total::default(),
+            problem: None,
+        }
+    }
+}
+
+/// What a button does.
+#[derive(Clone, Debug)]
+pub enum Then {
+    Close,
+    Quit,
+    SaveAllAndQuit,
+    Do(Act),
+    Trust(bool),
+    CloseTab { id: u64, save: bool },
+    SaveAnyway(u64),
+    LoadAgain(u64),
+    Comment(Comment),
+    ClearComments(String),
+    MarkAll(String),
+    GoToLine,
+    FindText,
+    Filter(Filter),
+    FilterText,
+    FilterUser,
+    FilterPath,
+    NewBranch(Id),
+}
+
+/// A question, with an optional field and buttons.
+pub struct Dialog {
+    pub title: String,
+    pub body: Vec<String>,
+    pub field: Option<Field>,
+    pub buttons: Vec<(String, Then)>,
+    pub at: usize,
+    pub in_field: bool,
+}
+impl Dialog {
+    pub fn new(title: impl Into<String>, body: impl Into<String>, buttons: Vec<(&str, Then)>) -> Self {
+        let body: String = body.into();
+        Dialog {
+            title: title.into(),
+            body: body.lines().map(hexcomb_text::clean).collect(),
+            field: None,
+            buttons: buttons.into_iter().map(|(n, t)| (n.to_string(), t)).collect(),
+            at: 0,
+            in_field: false,
+        }
+    }
+    pub fn field(mut self, f: Field) -> Self {
+        self.field = Some(f);
+        self.in_field = true;
+        self
+    }
+    /// Starts on the button that changes nothing, for questions where a quick Enter would be costly.
+    pub fn careful(mut self) -> Self {
+        self.at = self.buttons.len() - 1;
+        self
+    }
+}

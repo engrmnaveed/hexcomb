@@ -1,0 +1,421 @@
+//! Real Git is the referee here: whatever it says is right, and Hexcomb has to agree.
+use super::*;
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    io::Write as _,
+    process::{Command, Stdio},
+    sync::atomic::AtomicU32,
+};
+
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    let mut c = Command::new("git");
+    c.arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "core.quotePath=false"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in [
+        ("GIT_AUTHOR_NAME", "Ann Author"),
+        ("GIT_AUTHOR_EMAIL", "ann@example.com"),
+        ("GIT_COMMITTER_NAME", "Cal Committer"),
+        ("GIT_COMMITTER_EMAIL", "cal@example.com"),
+        ("GIT_AUTHOR_DATE", "1700000000 +0500"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ] {
+        c.env(k, v);
+    }
+    let mut child = c.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn folder() -> Temp {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let d = std::env::temp_dir().join(format!("hexcomb-git-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&d).unwrap();
+    git(&d, &["init", "-q", "-b", "main"], "");
+    for (k, v) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")] {
+        git(&d, &["config", k, v], "");
+    }
+    Temp(d.canonicalize().unwrap())
+}
+
+fn write(d: &Temp, path: &str, text: &str) {
+    let p = d.0.join(path);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+fn save(d: &Temp, message: &str) -> Id {
+    git(&d.0, &["add", "-A"], "");
+    git(&d.0, &["commit", "-qm", message], "");
+    git(&d.0, &["rev-parse", "HEAD"], "").trim().parse().unwrap()
+}
+
+fn trusted(d: &Temp) -> Repo {
+    let r = Repo::open(&d.0).unwrap();
+    r.trust(true);
+    r
+}
+
+fn random(seed: &mut u64, n: u64) -> u64 {
+    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (*seed >> 33) % n
+}
+
+/// A tangled history with many merges, some of three parents. With `skew`, clocks are often wrong.
+fn tangled(d: &Temp, n: u64, skew: bool, mut seed: u64) {
+    let (mut s, mut tips): (String, Vec<u64>) = ("blob\nmark :900000\ndata 1\nx\n".into(), vec![]);
+    for i in 1..=n {
+        let mut parents = vec![];
+        for _ in 0..[1, 1, 1, 1, 2, 2, 3][random(&mut seed, 7) as usize] {
+            if !tips.is_empty() {
+                let k = random(&mut seed, tips.len() as u64) as usize;
+                if !parents.contains(&tips[k]) {
+                    parents.push(if tips.len() > 4 || random(&mut seed, 3) > 0 { tips.remove(k) } else { tips[k] });
+                }
+            }
+        }
+        let time = 1_600_000_000 + i * 60 - if skew && random(&mut seed, 4) == 0 { random(&mut seed, 4000) } else { 0 };
+        write!(s, "commit refs/heads/b{i}\nmark :{i}\nauthor A <a@example.com> {time} +0000\ncommitter C <c@example.com> {time} +0000\ndata 3\nm {}\n", i % 10).unwrap();
+        for (k, p) in parents.iter().enumerate() {
+            writeln!(s, "{} :{p}", if k == 0 { "from" } else { "merge" }).unwrap();
+        }
+        writeln!(s, "M 100644 :900000 f{}\n", i % 9).unwrap();
+        tips.push(i);
+    }
+    git(&d.0, &["fast-import", "--quiet"], &s);
+    git(&d.0, &["symbolic-ref", "HEAD", &format!("refs/heads/b{n}")], "");
+}
+
+fn load(r: &Repo) -> History {
+    let reader = r.reader();
+    let tips = reader.refs().unwrap().into_iter().map(|r| r.target).collect();
+    reader.history(tips, &AtomicBool::new(false), |_| {}).unwrap().unwrap()
+}
+
+#[test]
+fn history_is_in_the_same_order_as_gits() {
+    for seed in 1..4 {
+        let d = folder();
+        tangled(&d, 700, false, seed);
+        let h = load(&Repo::open(&d.0).unwrap());
+        let ours: Vec<String> = (0..h.len()).map(|r| h.id(r).to_string()).collect();
+        assert_eq!(ours, git(&d.0, &["log", "--branches", "--date-order", "--format=%H"], "").lines().collect::<Vec<_>>());
+        for line in git(&d.0, &["log", "--branches", "--format=%H %P"], "").lines() {
+            let all: Vec<Id> = line.split(' ').filter_map(|i| i.parse().ok()).collect();
+            let row = h.row(all[0]).unwrap();
+            assert_eq!(h.parents(row).map(|p| h.id(p as usize)).collect::<Vec<_>>(), all[1..]);
+        }
+        assert_eq!(h.row_by_prefix(&ours[300][..9].to_uppercase()), Some(300));
+    }
+}
+
+#[test]
+fn wrong_clocks_never_put_a_parent_before_its_child() {
+    let d = folder();
+    tangled(&d, 900, true, 5);
+    let r = Repo::open(&d.0).unwrap();
+    let h = load(&r);
+    assert_eq!(h.len(), 900);
+    for row in 0..h.len() {
+        assert!(h.parents(row).all(|p| p as usize > row));
+    }
+    let mut first = None;
+    let tips = r.reader().refs().unwrap().into_iter().map(|r| r.target).collect();
+    r.reader().history(tips, &AtomicBool::new(false), |p| first = Some(p)).unwrap();
+    let first = first.expect("a first page arrives early");
+    assert!(!first.complete && first.len() == 400);
+}
+
+/// Follows every line of the graph downwards. Each commit must lead to exactly its parents.
+#[test]
+fn graph_lines_lead_from_every_commit_to_its_parents() {
+    let d = folder();
+    tangled(&d, 800, true, 9);
+    let h = load(&Repo::open(&d.0).unwrap());
+    let g = Graph::new(&h, None);
+    let rows = g.cells(&h, 0..h.len());
+    // Which commits each open lane may still lead to.
+    let mut open: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (i, cells) in rows.iter().enumerate() {
+        let (me, parents) = (i as u32, h.parents(i).collect::<Vec<_>>());
+        assert_eq!(cells.iter().filter(|c| c.ch == '●').count(), 1);
+        for c in cells {
+            match c.ch {
+                '│' | '┼' => assert!(open.contains_key(&c.lane), "row {i}: a line that belongs to no commit"),
+                '╯' | '╰' | '┴' => assert!(open.remove(&c.lane).unwrap().contains(&me), "row {i}: a line ends at the wrong commit"),
+                '╮' | '╭' | '┬' => drop(open.insert(c.lane, parents[1..].to_vec())),
+                '┤' | '├' => assert!(open[&c.lane].iter().any(|p| parents.contains(p)), "row {i}: joined to the wrong line"),
+                '●' => {
+                    assert!(open.remove(&c.lane).is_none_or(|t| t.contains(&me)), "row {i}: a line leads to the wrong commit");
+                    if let Some(p) = parents.first() {
+                        open.insert(c.lane, vec![*p]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(open.is_empty(), "lines that lead nowhere: {open:?}");
+    for start in [0, 100, 255, 256, 511, 700] {
+        assert_eq!(g.cells(&h, start..start + 40), rows[start..start + 40], "drawing from the middle must look the same");
+    }
+}
+
+#[test]
+fn small_graphs_look_right() {
+    let d = folder();
+    write(&d, "a", "1");
+    save(&d, "one");
+    git(&d.0, &["checkout", "-qb", "side"], "");
+    write(&d, "b", "1");
+    save(&d, "two");
+    git(&d.0, &["checkout", "-q", "main"], "");
+    write(&d, "c", "1");
+    save(&d, "three");
+    git(&d.0, &["merge", "-q", "--no-ff", "-m", "four", "side"], "");
+    let h = load(&Repo::open(&d.0).unwrap());
+    let drawn = graph::lines(&Graph::new(&h, None), &h);
+    assert_eq!((drawn[0].as_str(), drawn[3].as_str()), ("●─╮", "●─╯"));
+    let only = Graph::new(&h, Some(vec![0, 3]));
+    assert_eq!(graph::lines(&only, &h), ["●", "●"]);
+    assert_eq!((only.row(1), only.place(3), only.place(2)), (3, Some(1), None));
+}
+
+#[test]
+fn branches_and_commits_match_git() {
+    let d = folder();
+    write(&d, "a", "1");
+    let one = save(&d, "Subject line\nthat wraps\n\nBody é\n\n  indented");
+    git(&d.0, &["branch", "x/y"], "");
+    git(&d.0, &["tag", "-a", "v1", "-m", "tag"], "");
+    git(&d.0, &["tag", "tree-tag", "HEAD^{tree}"], "");
+    git(&d.0, &["update-ref", "refs/remotes/origin/main", "HEAD"], "");
+    git(&d.0, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], "");
+    let r = Repo::open(&d.0.join(".")).unwrap();
+    let refs = r.reader().refs().unwrap();
+    assert_eq!(
+        refs.iter().map(|r| (r.name.as_str(), r.kind)).collect::<Vec<_>>(),
+        [("main", RefKind::Local), ("x/y", RefKind::Local), ("origin/main", RefKind::Remote), ("v1", RefKind::Tag)]
+    );
+    assert!(refs.iter().all(|r| r.target == one));
+    let c = r.reader().commit(one).unwrap();
+    assert_eq!(
+        (c.author.as_str(), c.email.as_str(), c.authored, c.committer.as_str()),
+        ("Ann Author", "ann@example.com", 1_700_000_000, "Cal Committer")
+    );
+    assert_eq!((c.subject.as_str(), c.body.as_str()), ("Subject line that wraps", "Body é\n\n  indented"));
+    assert_eq!(r.reader().head(), Head { branch: Some("main".into()), commit: Some(one) });
+    assert_eq!(r.default_branch().as_deref(), Some("main"));
+    let blob = r.reader().file_at(one, "a").unwrap().unwrap();
+    assert_eq!(r.reader().blob(blob).unwrap(), b"1");
+}
+
+#[test]
+fn an_empty_repository_is_fine() {
+    let d = folder();
+    let r = trusted(&d);
+    assert_eq!(r.reader().head(), Head { branch: Some("main".into()), commit: None });
+    assert_eq!(load(&r).len(), 0);
+    write(&d, "a b", "1");
+    r.stage(&d.0, &["a b".into()]).unwrap();
+    assert!(r.status(&d.0).unwrap()[0].staged);
+    r.unstage(&d.0, &["a b".into()]).unwrap();
+    assert_eq!(r.status(&d.0).unwrap()[0].kind, Kind::New);
+    r.stage(&d.0, &["a b".into()]).unwrap();
+    r.commit(&d.0, "First", false).unwrap();
+    assert_eq!(r.commit_files(r.reader().head().commit.unwrap(), None).unwrap()[0].path, "a b");
+}
+
+#[test]
+fn status_understands_every_kind_of_change_and_odd_names() {
+    let d = folder();
+    for f in ["changed", "both", "gone", "old name", "same"] {
+        write(&d, f, &format!("{f}\n1\n2\n3\n4\n5\n"));
+    }
+    let base = save(&d, "one");
+    write(&d, "changed", "x\n");
+    write(&d, "both", "staged\n");
+    git(&d.0, &["add", "both"], "");
+    write(&d, "both", "more\n");
+    std::fs::remove_file(d.0.join("gone")).unwrap();
+    git(&d.0, &["mv", "old name", "new \"name\""], "");
+    write(&d, "dir/é\nline", "new\n");
+    let r = Repo::open(&d.0).unwrap();
+    let s = r.status(&d.0).unwrap();
+    let got: Vec<_> = s.iter().map(|s| (s.path.as_str(), s.kind, s.staged, s.unstaged)).collect();
+    assert_eq!(
+        got,
+        [
+            ("both", Kind::Changed, true, true),
+            ("changed", Kind::Changed, false, true),
+            ("dir/é\nline", Kind::New, false, true),
+            ("gone", Kind::Deleted, false, true),
+            ("new \"name\"", Kind::Renamed, true, false)
+        ]
+    );
+    assert_eq!(s[4].was.as_deref(), Some("old name"));
+    let all = r.changed_since(&d.0, base).unwrap();
+    assert_eq!(
+        all.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(),
+        [
+            ("both", Kind::Changed),
+            ("changed", Kind::Changed),
+            ("dir/é\nline", Kind::New),
+            ("gone", Kind::Deleted),
+            ("new \"name\"", Kind::Renamed)
+        ]
+    );
+}
+
+/// A project someone else prepared, set up to run programs at every chance.
+#[test]
+fn opening_a_hostile_project_runs_nothing() {
+    let d = folder();
+    write(&d, "a", "1\n");
+    write(&d, ".gitattributes", "* filter=evil diff=evil\n");
+    let one = save(&d, "one");
+    let trap = d.0.join("SPRUNG");
+    let run = format!("touch '{}'; cat", trap.display());
+    write(&d, ".git/hooks/pre-commit", &format!("#!/bin/sh\n{run} </dev/null\n"));
+    for (k, v) in [
+        ("filter.evil.clean", &run),
+        ("filter.evil.smudge", &run),
+        ("filter.evil.process", &run),
+        ("filter.evil.required", &"true".to_string()),
+        ("core.fsmonitor", &run),
+        ("diff.evil.command", &run),
+        ("diff.evil.textconv", &run),
+        ("diff.external", &run),
+        ("core.pager", &run),
+    ] {
+        git(&d.0, &["config", k, v], "");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write(&d, "a", "2\n");
+    let r = Repo::open(&d.0).unwrap();
+    assert_eq!(r.status(&d.0).unwrap().len(), 1);
+    r.changed_since(&d.0, one).unwrap();
+    r.commit_files(one, None).unwrap();
+    r.search_history(&Filter { text: "one".into(), ..Filter::default() }).unwrap();
+    r.search_history(&Filter { branch: "--output=SPRUNG".into(), ..Filter::default() }).unwrap_err();
+    r.ignored();
+    r.worktrees().unwrap();
+    r.tracking().unwrap();
+    load(&r);
+    for refused in [r.stage(&d.0, &["a".into()]), r.commit(&d.0, "x", false).map(drop), r.switch("main"), r.fetch().map(drop)] {
+        assert!(refused.unwrap_err().0.contains("Trust this project"));
+    }
+    assert!(!trap.exists(), "the project managed to run something");
+    let _ = Command::new("git").arg("-C").arg(&d.0).args(["-c", "core.fsmonitor=false", "status"]).output();
+    assert!(trap.exists(), "the trap itself must work, or this test proves nothing");
+}
+
+#[test]
+fn staging_and_committing_use_the_users_own_git() {
+    let d = folder();
+    write(&d, "a", "1\n2\n3\n");
+    write(&d, "[b]*", "1\n");
+    write(&d, "bb", "1\n");
+    save(&d, "one");
+    let r = trusted(&d);
+    write(&d, "a", "one\n2\nthree\n");
+    r.stage_text(&d.0, "a", 0o100755, "one\n2\n3\n").unwrap();
+    assert_eq!(git(&d.0, &["diff", "--cached", "--numstat"], "").trim(), "1\t1\ta");
+    assert_eq!(std::fs::read_to_string(d.0.join("a")).unwrap(), "one\n2\nthree\n");
+    write(&d, "[b]*", "2\n");
+    write(&d, "bb", "2\n");
+    r.stage(&d.0, &["[b]*".into()]).unwrap();
+    assert!(!r.status(&d.0).unwrap().iter().find(|s| s.path == "bb").unwrap().staged, "names are never patterns");
+    write(&d, ".git/hooks/commit-msg", "#!/bin/sh\ngrep -q ok \"$1\" || { echo 'Say ok first' >&2; exit 1; }\n");
+    #[cfg(unix)]
+    std::fs::set_permissions(d.0.join(".git/hooks/commit-msg"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(r.commit(&d.0, "nope", false).unwrap_err().0, "Say ok first");
+    r.commit(&d.0, "ok then\n\n# kept", false).unwrap();
+    r.commit(&d.0, "ok again", true).unwrap();
+    assert_eq!(git(&d.0, &["log", "--format=%s"], ""), "ok again\none\n");
+    r.restore(&d.0, &["a".into(), "bb".into()]).unwrap();
+    assert!(r.status(&d.0).unwrap().is_empty());
+}
+
+#[test]
+fn merging_checks_first_and_never_leaves_a_mess() {
+    let d = folder();
+    write(&d, "a", "1\n");
+    write(&d, "b", "1\n");
+    save(&d, "one");
+    let r = trusted(&d);
+    for (branch, file, text) in [("clean", "b", "2\n"), ("clash", "a", "theirs\n")] {
+        r.new_branch(branch, r.reader().file_at_head()).unwrap();
+        write(&d, file, text);
+        save(&d, branch);
+        r.switch("main").unwrap();
+    }
+    write(&d, "a", "ours\n");
+    let ours = save(&d, "ours");
+    let at = |b: &str| r.reader().refs().unwrap().into_iter().find(|r| r.name == b).unwrap().target;
+    assert_eq!(r.conflicts(ours, at("clean")).unwrap(), Vec::<String>::new());
+    assert_eq!(r.conflicts(ours, at("clash")).unwrap(), ["a"]);
+    assert!(r.merge(&d.0, "clash").is_err());
+    assert_eq!((r.reader().head().commit, r.status(&d.0).unwrap().len()), (Some(ours), 0));
+    let _ = Command::new("git").arg("-C").arg(&d.0).args(["merge", "-q", "clash"]).output();
+    assert!(r.merge(&d.0, "clean").unwrap_err().0.contains("already in progress"));
+    assert!(d.0.join(".git/MERGE_HEAD").exists(), "a merge the user started is left alone");
+    git(&d.0, &["merge", "--abort"], "");
+    assert_eq!(r.distance(at("clean"), ours), 1);
+    r.merge(&d.0, "clean").unwrap();
+    assert_eq!(git(&d.0, &["log", "-1", "--format=%P"], "").split_whitespace().count(), 2);
+    for bad in ["-f", "--orphan", "a b", "a..b", ""] {
+        assert!(r.new_branch(bad, ours).is_err(), "{bad:?}");
+    }
+    assert!(r.switch("--detach").is_err());
+}
+
+#[test]
+fn worktrees_and_remotes() {
+    let (d, far) = (folder(), folder());
+    git(&far.0, &["config", "core.bare", "true"], "");
+    write(&d, "a", "1\n");
+    let one = save(&d, "one");
+    git(&d.0, &["remote", "add", "origin", &far.0.join(".git").display().to_string()], "");
+    let r = trusted(&d);
+    r.push(&d.0, "main").unwrap();
+    write(&d, "a", "2\n");
+    save(&d, "two");
+    assert_eq!(r.tracking().unwrap(), [Track { branch: "main".into(), upstream: "origin/main".into(), ahead: 1, behind: 0 }]);
+    r.push(&d.0, "main").unwrap();
+    assert_eq!(r.tracking().unwrap()[0].ahead, 0);
+    git(&d.0, &["reset", "-q", "--hard", "HEAD~1"], "");
+    r.fetch().unwrap();
+    r.update(&d.0).unwrap();
+    assert_eq!(std::fs::read_to_string(d.0.join("a")).unwrap(), "2\n");
+    let side = d.0.with_extension("side");
+    git(&d.0, &["worktree", "add", "-q", "-b", "agent/x", side.to_str().unwrap(), &one.to_string()], "");
+    let side = Temp(side.canonicalize().unwrap());
+    let w = r.worktrees().unwrap();
+    assert_eq!(
+        w.iter().map(|w| (w.path.clone(), w.head.branch.as_deref(), w.main)).collect::<Vec<_>>(),
+        [(d.0.clone(), Some("main"), true), (side.0.clone(), Some("agent/x"), false)]
+    );
+    assert_eq!(Repo::open(&side.0).unwrap().common(), r.common());
+    assert_eq!(r.common_ancestor(w[0].head.commit.unwrap(), one), Some(one));
+}
+
+impl Reader {
+    fn file_at_head(&self) -> Id {
+        self.head().commit.unwrap()
+    }
+}

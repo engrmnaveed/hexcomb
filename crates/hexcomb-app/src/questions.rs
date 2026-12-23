@@ -1,0 +1,174 @@
+//! Questions Hexcomb asks, and what each answer does.
+use crate::{
+    app::*,
+    jobs::Act,
+    keys::{Key, Press},
+    *,
+};
+use hexcomb_git::Filter;
+
+impl App {
+    pub(crate) fn dialog_key(&mut self, p: Press) {
+        let Some(d) = &mut self.dialog else { return };
+        let n = d.buttons.len();
+        let mac = self.term.mac;
+        // While typing, plain letters, arrows and line breaks belong to the field.
+        if d.in_field
+            && let Some(f) = &mut d.field
+            && !(p.key == Key::Enter && !p.shift && !p.alt)
+            && !matches!(p.key, Key::Tab | Key::Esc)
+        {
+            if p.key == Key::Enter && f.lines {
+                f.text.new_line()
+            } else {
+                f.press(p, mac);
+            }
+            return;
+        }
+        match p.key {
+            Key::Esc => self.dialog = None,
+            Key::Tab => {
+                if d.field.is_some() {
+                    if d.in_field {
+                        d.in_field = false;
+                        d.at = if p.shift { n - 1 } else { 0 }
+                    } else if p.shift && d.at == 0 || !p.shift && d.at + 1 == n {
+                        d.in_field = true
+                    } else {
+                        d.at = if p.shift { d.at - 1 } else { d.at + 1 }
+                    }
+                } else {
+                    d.at = (d.at + if p.shift { n - 1 } else { 1 }) % n
+                }
+            }
+            Key::Right | Key::Down => d.at = (d.at + 1) % n,
+            Key::Left | Key::Up => d.at = (d.at + n - 1) % n,
+            Key::Enter => {
+                let d = self.dialog.take().unwrap();
+                let then = d.buttons[if d.in_field { 0 } else { d.at }].1.clone();
+                self.answer(then, d.field.map(|f| f.value()).unwrap_or_default())
+            }
+            Key::Char(c) => {
+                if let Some(i) = d.buttons.iter().position(|b| b.0.to_lowercase().starts_with(c.to_ascii_lowercase())) {
+                    d.at = i
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn answer(&mut self, then: Then, typed: String) {
+        let line = typed.trim().to_string();
+        match then {
+            Then::Close => {}
+            Then::Quit => self.leave(),
+            Then::Do(a) => self.act(a),
+            Then::SaveAllAndQuit => {
+                if (0..self.tabs.len()).all(|i| self.save(i, false)) {
+                    self.leave()
+                }
+            }
+            Then::Trust(yes) => {
+                if yes {
+                    if let Err(e) = self.notes.trust(true) {
+                        self.say(format!("Your choice could not be saved: {e}"))
+                    }
+                    if let Some(r) = &self.repo {
+                        r.trust(true)
+                    }
+                    self.look_soon()
+                } else {
+                    self.say("Safe mode: nothing in this project can run, and nothing can be changed with Git")
+                }
+            }
+            Then::CloseTab { id, save } => {
+                if let Some(i) = self.tabs.iter().position(|t| t.id == id)
+                    && (!save || self.save(i, false))
+                {
+                    self.drop_tab(i)
+                }
+            }
+            Then::SaveAnyway(id) => {
+                if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                    self.save(i, true);
+                }
+            }
+            Then::LoadAgain(id) => self.load_again(id),
+            Then::Comment(c) => self.save_comment(hexcomb_review::Comment { text: typed, ..c }),
+            Then::ClearComments(b) => {
+                if let Err(e) = self.notes.clear_comments(&b) {
+                    self.say(e.to_string())
+                }
+                for i in 0..self.tabs.len() {
+                    self.line_up(i)
+                }
+            }
+            Then::MarkAll(b) => self.mark_everything(&b),
+            Then::GoToLine => match line.split(':').map(|n| n.trim().parse::<usize>().ok()).collect::<Option<Vec<_>>>().as_deref() {
+                Some([l, rest @ ..]) => {
+                    let (l, c) = (l.saturating_sub(1), rest.first().map_or(0, |c| c.saturating_sub(1)));
+                    match self.tab_mut().map(|t| &mut t.body) {
+                        Some(Body::File(f)) => f.buffer.go_to(l, c),
+                        Some(Body::Diff(d)) => {
+                            if let Some(i) = d.lines.iter().position(|x| matches!(x, crate::DiffLine::Code(r) if r.new == Some(l))) {
+                                d.sel = i
+                            }
+                        }
+                        None => {}
+                    }
+                    self.go(Pane::Editor);
+                    self.centre()
+                }
+                _ => {
+                    if !line.is_empty() {
+                        self.say(format!("“{line}” isn't a line number"))
+                    }
+                }
+            },
+            Then::FindText => {
+                if !typed.is_empty() {
+                    self.find_text(&typed, true, false)
+                }
+            }
+            Then::Filter(f) => self.filter(f),
+            Then::FilterText => self.filter(Filter { text: line, ..self.log.filter.clone() }),
+            Then::FilterUser => self.filter(Filter { user: line, ..self.log.filter.clone() }),
+            Then::FilterPath => self.filter(Filter { path: line.trim_end_matches('/').into(), ..self.log.filter.clone() }),
+            Then::NewBranch(at) => {
+                if line.is_empty() {
+                    self.say("A branch needs a name")
+                } else {
+                    self.act(Act::NewBranch { name: line, at })
+                }
+            }
+        }
+    }
+
+    pub(crate) fn ask_quit(&mut self) {
+        let unsaved: Vec<String> = self.tabs.iter().filter(|t| t.dirty()).map(|t| format!("  {}", t.path)).collect();
+        if let Some(b) = &self.busy {
+            let b = b.clone();
+            self.dialog = Some(
+                Dialog::new("Quit now?", format!("Git is still working: {b}"), vec![("Quit", Then::Quit), ("Wait", Then::Close)]).careful(),
+            )
+        } else if unsaved.is_empty() {
+            self.leave()
+        } else {
+            self.dialog = Some(Dialog::new(
+                "Save your changes?",
+                unsaved.join("\n"),
+                vec![("Save All", Then::SaveAllAndQuit), ("Don't Save", Then::Quit), ("Cancel", Then::Close)],
+            ))
+        }
+    }
+    pub(crate) fn leave(&mut self) {
+        self.keep_draft();
+        self.quit = true
+    }
+    pub(crate) fn keep_draft(&mut self) {
+        let t = self.commit.message.plain();
+        if !self.commit.amend {
+            let _ = self.notes.set_draft(&t);
+        }
+    }
+}

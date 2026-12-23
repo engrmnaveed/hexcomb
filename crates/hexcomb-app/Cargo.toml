@@ -1,0 +1,21 @@
+[package]
+name = "hexcomb-app"
+description = "What Hexcomb knows and does, without any screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+hexcomb-diff = { version = "0.1.0", path = "../hexcomb-diff" }
+hexcomb-git = { version = "0.1.0", path = "../hexcomb-git" }
+hexcomb-review = { version = "0.1.0", path = "../hexcomb-review" }
+hexcomb-search = { version = "0.1.0", path = "../hexcomb-search" }
+hexcomb-text = { version = "0.1.0", path = "../hexcomb-text" }
+serde_json = "1.0.157"

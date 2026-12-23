@@ -1,0 +1,1387 @@
+//! Draws the app in a terminal. It decides how things look, never what a key does.
+use hexcomb_app::{
+    App, Area, Body, BranchRow, Dialog, DiffLine, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Tick, count, full_date,
+    git::{FileChange, Kind, RefKind},
+    jobs::Source,
+    keys::{Cmd, Scope},
+    menu::{self, Item},
+    text::{Class, clean, width},
+    when, window, wrap,
+};
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::Rect as R,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Clear, Widget},
+};
+use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+const fn c(v: u32) -> Color {
+    Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+const BACK: Color = c(0x101114);
+const PANEL: Color = c(0x18191d);
+const POPUP: Color = c(0x26282e);
+const EDGE: Color = c(0x2e3138);
+const RAISED: Color = c(0x474b55);
+const FAINT: Color = c(0x4b4f58);
+const TEXT: Color = c(0xced2da);
+const DIM: Color = c(0x7d828d);
+const WHITE: Color = c(0xffffff);
+const BLUE: Color = c(0x5b9bf8);
+const SELECT: Color = c(0x27447a);
+const REST: Color = c(0x2a2d34);
+const MINE: Color = c(0x1b2136);
+const HONEY: Color = c(0xf5b83d);
+const GREEN: Color = c(0x6cb47a);
+const RED: Color = c(0xe0696b);
+const RUST: Color = c(0xc98a55);
+const ADDED: Color = c(0x1f3a29);
+const REMOVED: Color = c(0x44272b);
+const CHANGED: Color = c(0x222f49);
+const EMPTY: Color = c(0x1d1e22);
+const DONE: Color = c(0x1b2420);
+const LANES: [Color; 8] = [c(0x7fae3f), c(0x8a7bea), c(0x35a78a), c(0xc45fc0), c(0xd49a3a), c(0x4a9fe0), c(0xd96a6a), c(0x5fb8c4)];
+
+fn s(f: Color) -> Style {
+    Style::new().fg(f)
+}
+fn bold(f: Color) -> Style {
+    s(f).add_modifier(Modifier::BOLD)
+}
+fn cut(t: &str, w: usize) -> String {
+    if width(t) <= w {
+        return t.into();
+    }
+    let (mut o, mut n) = (String::new(), 0);
+    for g in t.graphemes(true) {
+        let k = width(g);
+        if n + k + 1 > w {
+            break;
+        }
+        o.push_str(g);
+        n += k
+    }
+    if w > 0 {
+        o.push('…')
+    }
+    o
+}
+fn fit(t: &str, w: usize) -> String {
+    let t = cut(t, w);
+    let n = width(&t);
+    format!("{t}{}", " ".repeat(w.saturating_sub(n)))
+}
+fn put(b: &mut Buffer, x: u16, y: u16, w: u16, l: impl Into<Line<'static>>) {
+    if b.area.contains((x, y).into()) {
+        b.set_line(x, y, &l.into(), w.min(b.area.right() - x));
+    }
+}
+fn right(b: &mut Buffer, r: R, y: u16, l: Line<'static>) {
+    let w = (l.width() as u16).min(r.width);
+    put(b, r.right().saturating_sub(w), y, w, l)
+}
+fn state(k: Kind) -> Color {
+    match k {
+        Kind::Added => GREEN,
+        Kind::New => RED,
+        Kind::Deleted => DIM,
+        Kind::Conflict => RED,
+        _ => BLUE,
+    }
+}
+fn letter(k: Kind) -> &'static str {
+    match k {
+        Kind::Added => "A",
+        Kind::New => "N",
+        Kind::Deleted => "D",
+        Kind::Conflict => "!",
+        Kind::Renamed => "R",
+        Kind::Changed => "M",
+    }
+}
+fn class(k: Class) -> Style {
+    match k {
+        Class::Plain => s(TEXT),
+        Class::Keyword => s(c(0xd08a5b)),
+        Class::Text => s(c(0x7fb07a)),
+        Class::Comment => s(DIM),
+        Class::Number => s(c(0x4fb3c0)),
+        Class::Heading => bold(c(0xc98be0)),
+        Class::Function => s(c(0x6da8f5)),
+        Class::Type => s(c(0x5fb8a8)),
+        Class::Constant => s(c(0xc792d8)),
+        Class::Property => s(c(0xc792b8)),
+        Class::Tag => s(c(0xd9b56a)),
+        Class::Attribute => s(c(0xb8b06a)),
+        Class::Link => s(BLUE).add_modifier(Modifier::UNDERLINED),
+        Class::Punctuation => s(c(0xa9aeb8)),
+    }
+}
+
+/// Draws everything. Afterwards the app knows how large the screen is.
+pub fn draw(f: &mut Frame, a: &mut App) {
+    let full = f.area();
+    a.size = (full.width, full.height);
+    let b = f.buffer_mut();
+    Block::new().style(s(TEXT).bg(BACK)).render(full, b);
+    let panes = a.layout();
+    if panes.is_empty() {
+        put(b, 0, 0, full.width, "Make this window a little larger");
+        return;
+    }
+    let mut caret = None;
+    for (p, r) in &panes {
+        if let Some(at) = pane(b, a, *p, R::new(r.x, r.y, r.w, r.h)) {
+            caret = Some(at)
+        }
+    }
+    strip(b, a, full);
+    if let Mode::Nav { at } = a.mode {
+        point(b, at, panes.iter().find(|p| p.0 == at).map(|p| R::new(p.1.x, p.1.y, p.1.w, p.1.h)).unwrap_or_default(), full)
+    }
+    top(b, a, full.width);
+    bottom(b, a, full);
+    if !matches!(a.mode, Mode::Work) {
+        caret = None
+    }
+    match &a.mode {
+        Mode::Menu { root, path } => menus(b, a, *root, path, &panes),
+        Mode::Pick { .. } => caret = pick(b, a, full),
+        Mode::Find => caret = finder(b, a, full),
+        Mode::Help { top } => {
+            let t = help(b, a, full, *top);
+            a.mode = Mode::Help { top: t }
+        }
+        _ => {}
+    }
+    if let Some(d) = &a.dialog {
+        caret = dialog(b, d, full)
+    }
+    if let Some(at) = caret
+        && full.contains(at.into())
+    {
+        f.set_cursor_position(at)
+    }
+}
+
+/// Everything steps back except the window being pointed at.
+fn point(b: &mut Buffer, at: Pane, keep: R, full: R) {
+    for y in 1..full.height.saturating_sub(1) {
+        for x in 4..full.width {
+            let edge = x == keep.x || x + 1 == keep.right() || y == keep.y || y + 1 == keep.bottom();
+            let inside = keep.contains((x, y).into());
+            let cell = &mut b[(x, y)];
+            if !inside {
+                cell.fg = FAINT;
+                cell.modifier = Modifier::empty();
+                if cell.bg != BACK {
+                    cell.bg = c(0x141518)
+                }
+            } else if edge {
+                cell.reset();
+                cell.set_symbol(" ").set_bg(PANEL);
+            }
+        }
+    }
+    Block::bordered()
+        .border_type(BorderType::Thick)
+        .border_style(bold(HONEY))
+        .title(Span::styled(format!(" {} ", at.title()), bold(BACK).bg(HONEY)))
+        .render(keep, b)
+}
+
+fn top(b: &mut Buffer, a: &App, w: u16) {
+    if let Mode::Menu { root: Root::Bar(open), .. } = a.mode {
+        put(b, 1, 0, 3, Span::styled("☰", s(HONEY)));
+        let mut x = 4;
+        for (i, (n, _)) in menu::MENUS.iter().enumerate() {
+            put(b, x, 0, w, Span::styled(format!(" {n} "), if i == open { s(WHITE).bg(SELECT) } else { s(TEXT) }));
+            x += width(n) as u16 + 2
+        }
+        return;
+    }
+    let initial = a.name.chars().next().unwrap_or('H').to_uppercase().to_string();
+    let mut l = vec![
+        Span::styled("☰  ", s(DIM)),
+        Span::styled(format!(" {initial} "), bold(BACK).bg(HONEY)),
+        Span::styled(format!(" {} ", cut(&a.name, 40)), bold(TEXT)),
+    ];
+    if a.repo.is_some() {
+        let head = &a.log.head;
+        let branch =
+            head.branch.clone().unwrap_or_else(|| head.commit.map_or("no commits yet".into(), |c| format!("at {}", &c.to_string()[..8])));
+        l.push(Span::styled("  ⎇ ", s(DIM)));
+        l.push(Span::styled(clean(&cut(&branch, 40)), s(TEXT)));
+        if let Some(t) = a.tracking.iter().find(|t| Some(&t.branch) == head.branch.as_ref()) {
+            if t.behind > 0 {
+                l.push(Span::styled(format!(" ↙{}", t.behind), s(BLUE)))
+            }
+            if t.ahead > 0 {
+                l.push(Span::styled(format!(" ↗{}", t.ahead), s(GREEN)))
+            }
+        }
+    }
+    if !a.trusted() {
+        l.push(Span::styled("   Safe mode ", s(RUST)))
+    }
+    let l = Line::from(l);
+    let used = l.width() as u16 + 1;
+    put(b, 1, 0, w, l);
+    let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc");
+    let direct = a.keymap.shown(Cmd::Menu, &a.term);
+    let menu = match direct {
+        Some("F10") if a.term.mac => format!("{nav} M"),
+        Some(k) => k.to_string(),
+        None => format!("{nav} M"),
+    };
+    let hint = format!("Menu {menu}   Navigate {nav} ");
+    let hw = width(&hint) as u16;
+    if used + hw + 2 < w {
+        put(b, w - hw, 0, hw, Span::styled(hint, s(DIM)))
+    }
+}
+
+fn strip(b: &mut Buffer, a: &App, r: R) {
+    let here = a.here();
+    let git = a.repo.is_some();
+    let mut item = |y: u16, key: &str, icon: &str, on: bool, focus: bool, alert: bool| {
+        let st = if focus {
+            s(WHITE).bg(SELECT)
+        } else if on {
+            s(TEXT).bg(REST)
+        } else {
+            s(DIM)
+        };
+        if y > 0 && y + 1 < r.height {
+            put(
+                b,
+                0,
+                y,
+                4,
+                Line::from(vec![Span::styled(format!("{key} {icon}"), st), Span::styled(if alert { "•" } else { " " }, st.fg(HONEY))]),
+            )
+        }
+    };
+    use hexcomb_app::Left;
+    let l = |x: Left| (a.left == Some(x) || here.left() == Some(x), here.left() == Some(x));
+    let (p, v, m) = (l(Left::Project), l(Left::Review), l(Left::Commit));
+    let todo = a.review.works.iter().any(|w| a.work_todo(w).1 > 0);
+    item(2, "1", "▤", p.0, p.1, false);
+    if git {
+        item(4, "2", "◎", v.0, v.1, todo);
+        item(6, "0", "✓", m.0, m.1, !a.commit.status.is_empty());
+        item(r.height.saturating_sub(3), "9", "⎇", a.show_git, here.area() == Area::Git, false)
+    }
+}
+
+fn bottom(b: &mut Buffer, a: &App, r: R) {
+    let y = r.height.saturating_sub(1);
+    let key = |k: &str| Span::styled(format!(" {k} "), s(BACK).bg(HONEY));
+    let say = |t: &str| Span::styled(format!(" {t}  "), s(TEXT));
+    if let Some(n) = &a.note {
+        return put(b, 0, y, r.width, Span::styled(format!(" {n}"), s(HONEY)));
+    }
+    let keys = |name: &str, list: &[(&str, &str)]| {
+        let mut l = vec![Span::styled(format!(" {name}  "), bold(HONEY))];
+        for (k, t) in list {
+            l.push(key(k));
+            l.push(say(t))
+        }
+        Line::from(l)
+    };
+    let l = match &a.mode {
+        Mode::Nav { .. } => keys(
+            "NAVIGATE",
+            &[
+                ("←↑↓→", "choose"),
+                ("Enter", "go in"),
+                ("1", "Project"),
+                ("2", "Review"),
+                ("0", "Commit"),
+                ("9", "Git"),
+                ("M", "menu"),
+                ("/", "file"),
+                ("F", "text"),
+                ("A", "action"),
+                ("Z", "maximise"),
+                ("X", "hide"),
+                ("+ -", "size"),
+                ("?", "help"),
+                ("Esc", "back"),
+            ],
+        ),
+        Mode::Menu { .. } => {
+            keys("MENU", &[("←→", "menus and submenus"), ("↑↓", "items"), ("Enter", "run"), ("A–Z", "jump to item"), ("Esc", "back")])
+        }
+        _ if !a.find.is_empty() => Line::from(vec![
+            Span::styled(format!(" Search: {}", clean(&a.find)), s(HONEY)),
+            Span::styled("   ↑↓ next match   Esc clear", s(DIM)),
+        ]),
+        _ => {
+            let path = a.tab().map_or(String::new(), |t| format!(" › {}", clean(&t.path).trim_start_matches('/').replace('/', " › ")));
+            Line::styled(format!(" {}{path}", a.name), s(DIM))
+        }
+    };
+    put(b, 0, y, r.width, l);
+    if !matches!(a.mode, Mode::Work) {
+        return;
+    }
+    let k = |c: Cmd| a.keymap.shown(c, &a.term).unwrap_or("menu").to_string();
+    let nav = k(Cmd::Nav);
+    let t = if let Some(b) = &a.busy {
+        format!("⟳ {b} ")
+    } else {
+        match a.focus {
+            Pane::Editor => match a.tab().map(|t| &t.body) {
+                Some(Body::Diff(d)) => {
+                    let what = match d.source {
+                        Source::Review { .. } => "Space reviewed   C comment   ",
+                        Source::Work => "Space tick   ",
+                        _ => "",
+                    };
+                    format!("{what}F7 next   {} edit   U columns   {nav} navigate ", k(Cmd::EditSource))
+                }
+                Some(Body::File(f)) => {
+                    let p = f.buffer.caret;
+                    let col = width(&f.buffer.lines()[p.line][..p.at]) + 1;
+                    let warn = if f.clash { "Changed on disk   " } else { "" };
+                    format!(
+                        "{warn}{}{}:{col}   {}   {nav} navigate ",
+                        f.why.map_or(String::new(), |_| "Read only   ".into()),
+                        p.line + 1,
+                        f.language.map_or("Text", |l| l.name())
+                    )
+                }
+                None => format!("{nav} navigate "),
+            },
+            Pane::Log => format!("{}   Enter files   Tab next   Esc editor ", count(a.log.graph.len(), "commit")),
+            Pane::Files => "Enter compare   Tab next   Esc editor ".into(),
+            Pane::Branches => "Enter find in log   Shift+F10 actions   Tab next   Esc editor ".into(),
+            Pane::Review => "Enter open   Space reviewed   Shift+F10 actions   F8 next to review ".into(),
+            Pane::Commit => "Space tick   Enter compare   Tab message   Esc editor ".into(),
+            Pane::Message => "Tab buttons   Esc editor ".into(),
+            Pane::Project => "Enter open   type to search   Esc editor ".into(),
+            Pane::Details => "Esc editor ".into(),
+        }
+    };
+    let (tw, lw) =
+        (width(&t) as u16, a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5);
+    if tw + lw < r.width || a.busy.is_some() {
+        put(b, r.width.saturating_sub(tw), y, tw, Span::styled(t, s(if a.busy.is_some() { HONEY } else { DIM })))
+    }
+}
+
+fn row(b: &mut Buffer, r: R, y: usize, on: bool, focus: bool, l: impl Into<Line<'static>>) {
+    let y = r.y + y as u16;
+    if on {
+        b.set_style(R::new(r.x, y, r.width, 1), Style::new().bg(if focus { SELECT } else { REST }))
+    }
+    put(b, r.x, y, r.width, l)
+}
+
+/// Marks typed search letters inside a name.
+fn marked(t: &str, find: &str, st: Style) -> Vec<Span<'static>> {
+    let low = t.to_lowercase();
+    if !find.is_empty()
+        && low.len() == t.len()
+        && let Some(i) = low.find(&find.to_lowercase())
+    {
+        let e = i + find.to_lowercase().len();
+        if t.is_char_boundary(i) && t.is_char_boundary(e) {
+            return vec![
+                Span::styled(t[..i].to_string(), st),
+                Span::styled(t[i..e].to_string(), s(BACK).bg(HONEY)),
+                Span::styled(t[e..].to_string(), st),
+            ];
+        }
+    }
+    vec![Span::styled(t.to_string(), st)]
+}
+
+/// Draws one window. Returns where the text cursor belongs, if it is in there.
+fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
+    let focus = a.focus == p && !matches!(a.mode, Mode::Nav { .. }) && a.dialog.is_none();
+    let head = if focus { bold(TEXT) } else { s(DIM) };
+    let left = match p {
+        Pane::Branches => vec![Span::styled(" Git ", bold(TEXT)), Span::styled(" Branches ", head)],
+        Pane::Editor => tabs(a, r, focus),
+        _ => vec![Span::styled(format!(" {} ", p.title()), head)],
+    };
+    let mut block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(s(if focus { BLUE } else { EDGE }))
+        .style(Style::new().bg(PANEL))
+        .title(Line::from(left));
+    if p == Pane::Log && r.width > 40 {
+        let f = &a.log.filter;
+        let chip = |n: &str, v: &str| {
+            if v.is_empty() {
+                Span::styled(format!(" {n} ▾ "), s(DIM))
+            } else {
+                Span::styled(format!(" {n}: {} ", cut(&clean(v), 18)), s(HONEY))
+            }
+        };
+        let days = f.days.map_or(String::new(), |d| if d == 1 { "last day".into() } else { format!("last {d} days") });
+        if r.width > 80 || !f.is_empty() {
+            block = block.title(
+                Line::from(vec![
+                    chip("Text", &f.text),
+                    chip("Branch", &f.branch),
+                    chip("User", &f.user),
+                    chip("Date", &days),
+                    chip("Path", &f.path),
+                ])
+                .right_aligned(),
+            )
+        }
+    }
+    if p == Pane::Commit && !a.commit.status.is_empty() {
+        let n = a.commit.status.iter().filter(|s| s.staged).count();
+        block = block.title(Line::styled(format!(" {n} of {} ticked ", a.commit.status.len()), s(DIM)).right_aligned())
+    }
+    let i = block.inner(r);
+    block.render(r, b);
+    if i.width < 4 || i.height == 0 {
+        return None;
+    }
+    let (w, h) = (i.width as usize, i.height as usize);
+    let find = if a.focus == p { a.find.clone() } else { String::new() };
+    let quiet = |b: &mut Buffer, t: &str| {
+        for (y, l) in wrap(t, w.saturating_sub(2)).into_iter().take(h).enumerate() {
+            put(b, i.x + 1, i.y + y as u16, i.width.saturating_sub(1), Span::styled(l, s(DIM)))
+        }
+    };
+    match p {
+        Pane::Project => {
+            for (y, k) in window(&mut a.tree_list.sel, &mut a.tree_list.top, a.tree.len(), h).enumerate() {
+                let t = &a.tree[k];
+                let col = match a.colour_of(&t.path) {
+                    None => TEXT,
+                    Some(None) => RUST,
+                    Some(Some(k)) => state(k),
+                };
+                let mut l = vec![
+                    Span::styled(format!("{}{} ", "  ".repeat(t.depth), if t.dir { if t.open { "▾" } else { "▸" } } else { " " }), s(DIM)),
+                    Span::styled(if t.dir { "▪ " } else { "  " }, s(DIM)),
+                ];
+                l.extend(marked(&t.name, &find, s(col)));
+                row(b, i, y, k == a.tree_list.sel, focus, l)
+            }
+        }
+        Pane::Review => {
+            if let Some(e) = &a.review.problem {
+                quiet(b, e)
+            } else if !a.review.loaded {
+                quiet(b, "Looking for work to review…")
+            }
+            let n = a.review.rows.len();
+            for (y, k) in window(&mut a.review.list.sel, &mut a.review.list.top, n, h).enumerate() {
+                let on = k == a.review.list.sel;
+                work_row(b, a, i, y, a.review.rows[k], on, focus, &find)
+            }
+        }
+        Pane::Commit => {
+            if a.commit.rows.is_empty() {
+                quiet(b, if a.commit.loaded { "Nothing to commit. All your work is saved in Git." } else { "Looking for changes…" })
+            }
+            for (y, k) in window(&mut a.commit.list.sel, &mut a.commit.list.top, a.commit.rows.len(), h).enumerate() {
+                let t = &a.commit.rows[k];
+                let (tick, col) = match a.tick_of(&t.files) {
+                    Tick::On => ("[✓] ", GREEN),
+                    Tick::Part => ("[–] ", HONEY),
+                    Tick::Off => ("[ ] ", DIM),
+                };
+                let mut l = vec![Span::raw("  ".repeat(t.depth)), Span::styled(tick, s(col))];
+                file_name(&mut l, t, t.leaf.then(|| a.commit.status[t.files[0]].kind), &find);
+                row(b, i, y, k == a.commit.list.sel, focus, l)
+            }
+        }
+        Pane::Message => return message(b, a, i, focus),
+        Pane::Branches => {
+            if a.repo.is_none() {
+                quiet(b, "This folder isn't a Git project.")
+            }
+            let n = a.branch_rows.len();
+            for (y, k) in window(&mut a.branch_list.sel, &mut a.branch_list.top, n, h).enumerate() {
+                let l = branch_row(a, a.branch_rows[k], w, &find);
+                row(b, i, y, k == a.branch_list.sel, focus, l)
+            }
+        }
+        Pane::Log => log(b, a, i, focus, &find),
+        Pane::Files => {
+            if a.file_rows.is_empty()
+                && let Some(c) = a.selected_commit()
+            {
+                quiet(b, if a.details.contains_key(&c.id) { "No changed files" } else { "Loading…" })
+            }
+            let kinds: Option<&Vec<FileChange>> = a.selected_commit().and_then(|c| a.details.get(&c.id));
+            let rows = &a.file_rows;
+            for (y, k) in window(&mut a.file_list.sel, &mut a.file_list.top, rows.len(), h).enumerate() {
+                let t = &rows[k];
+                let mut l = vec![Span::raw("  ".repeat(t.depth))];
+                file_name(&mut l, t, kinds.and_then(|d| d.get(t.files[0])).filter(|_| t.leaf).map(|f| f.kind), &find);
+                row(b, i, y, k == a.file_list.sel, focus, l)
+            }
+        }
+        Pane::Details => details(b, a, i),
+        Pane::Editor => return editor(b, a, i, focus),
+    }
+    None
+}
+
+fn file_name(l: &mut Vec<Span<'static>>, t: &hexcomb_app::TreeRow, kind: Option<Kind>, find: &str) {
+    match kind {
+        Some(k) => {
+            l.push(Span::styled(format!("{} ", letter(k)), s(state(k))));
+            l.extend(marked(&t.label, find, s(state(k))))
+        }
+        None => {
+            l.push(Span::styled("▾ ", s(DIM)));
+            l.extend(marked(&t.label, find, s(TEXT)));
+            l.push(Span::styled(format!("  {}", count(t.files.len(), "file")), s(DIM)))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, focus: bool, find: &str) {
+    let w = r.width as usize;
+    match at {
+        ReviewRow::Work(k) => {
+            let v = &a.review.works[k];
+            let (all, left) = a.work_todo(v);
+            let mut end = vec![];
+            let notes = a.comments_on(&v.branch);
+            if notes > 0 {
+                end.push(Span::styled(format!("✎{notes} "), s(HONEY)))
+            }
+            end.push(if v.problem.is_some() {
+                Span::styled("can't be read ", s(RED))
+            } else if all == 0 {
+                Span::styled("no changes ", s(DIM))
+            } else if left == 0 {
+                Span::styled("✓ reviewed ", s(GREEN))
+            } else {
+                Span::styled(format!("{left} to review "), s(HONEY))
+            });
+            let end = Line::from(end);
+            let room = w.saturating_sub(end.width() + 5);
+            let mark = if v.files.is_empty() {
+                "  "
+            } else if a.review.open.contains(&v.branch) {
+                "▾ "
+            } else {
+                "▸ "
+            };
+            let mut l = vec![
+                Span::styled(mark, s(DIM)),
+                Span::styled(if v.folder.is_some() { "◆ " } else { "⎇ " }, s(if v.folder.is_some() { BLUE } else { DIM })),
+            ];
+            l.extend(marked(&cut(&clean(&v.branch), room), find, bold(TEXT)));
+            row(b, r, y, on, focus, l);
+            right(b, r, r.y + y as u16, end)
+        }
+        ReviewRow::File(k, f) => {
+            let (file, prints) = &a.review.works[k].files[f];
+            let (all, left) = a.todo(prints);
+            let end = if left == 0 {
+                Span::styled("✓ ", s(GREEN))
+            } else {
+                Span::styled(format!("{left}{} ", if left == all { String::new() } else { format!(" of {all}") }), s(HONEY))
+            };
+            let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+            let mut l = vec![Span::raw("    "), Span::styled(format!("{} ", letter(file.kind)), s(state(file.kind)))];
+            let room = w.saturating_sub(8 + end.width());
+            let name = cut(&clean(name), room);
+            let rest = room.saturating_sub(width(&name) + 2);
+            l.extend(marked(&name, find, s(if left == 0 { DIM } else { state(file.kind) })));
+            if rest > 3 {
+                l.push(Span::styled(format!("  {}", cut(&clean(dir), rest)), s(FAINT)))
+            }
+            row(b, r, y, on, focus, l);
+            right(b, r, r.y + y as u16, end.into())
+        }
+    }
+}
+
+fn branch_row(a: &App, r: BranchRow, w: usize, find: &str) -> Vec<Span<'static>> {
+    match r {
+        BranchRow::Head => vec![Span::styled("  HEAD (Current Branch)", s(TEXT))],
+        BranchRow::Group(k, n) => vec![
+            Span::styled(if a.is_closed(k) { "▸ " } else { "▾ " }, s(DIM)),
+            Span::styled(
+                match k {
+                    RefKind::Local => "Local",
+                    RefKind::Remote => "Remote",
+                    RefKind::Tag => "Tags",
+                },
+                s(TEXT),
+            ),
+            Span::styled(format!("  {n}"), s(FAINT)),
+        ],
+        BranchRow::Branch(x) => {
+            let v = &a.log.refs[x];
+            let head = v.kind == RefKind::Local && a.log.head.branch.as_ref() == Some(&v.name);
+            let t = a.tracking.iter().find(|t| v.kind == RefKind::Local && t.branch == v.name);
+            let cap = |n: u32| if n > 99 { "99+".to_string() } else { n.to_string() };
+            let down = t.filter(|t| t.behind > 0).map_or(String::new(), |t| format!(" ↙{}", cap(t.behind)));
+            let up = t.filter(|t| t.ahead > 0).map_or(String::new(), |t| format!(" ↗{}", cap(t.ahead)));
+            let mut l = vec![Span::styled(
+                if head {
+                    "  ◆ "
+                } else if v.kind == RefKind::Tag {
+                    "  ⌂ "
+                } else {
+                    "  ⎇ "
+                },
+                s(if head { HONEY } else { DIM }),
+            )];
+            l.extend(marked(&cut(&clean(&v.name), w.saturating_sub(4 + width(&down) + width(&up))), find, s(TEXT)));
+            l.push(Span::styled(down, s(BLUE)));
+            l.push(Span::styled(up, s(GREEN)));
+            l
+        }
+    }
+}
+
+fn log(b: &mut Buffer, a: &mut App, i: R, focus: bool, find: &str) {
+    let (w, h, n) = (i.width as usize, i.height as usize, a.log.graph.len());
+    if n == 0 {
+        let t = if let Some(e) = &a.log.problem {
+            e.clone()
+        } else if a.repo.is_none() {
+            "This folder isn't a Git project.".into()
+        } else if a.log.busy {
+            "Searching…".into()
+        } else if !a.log.filter.is_empty() {
+            "No commits match this filter.".into()
+        } else if a.log.loaded {
+            "No commits here yet.".into()
+        } else {
+            "Loading history…".into()
+        };
+        return put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled(cut(&t, w - 1), s(DIM)));
+    }
+    let range = window(&mut a.log.list.sel, &mut a.log.list.top, n, h);
+    let cells = a.log.graph.cells(&a.log.history, range.clone());
+    let gw = cells.iter().map(Vec::len).max().unwrap_or(1).min(if w > 110 { 24 } else { 12 }) + 2;
+    let (aw, dw) = (if w >= 84 { 17 } else { 0 }, if w >= 60 { 23 } else { 0 });
+    let head = a.log.head.commit.and_then(|c| a.log.history.row(c));
+    for (y, k) in range.enumerate() {
+        let Some(c) = a.commit_at(k) else { continue };
+        let at = a.log.graph.row(k);
+        let on = k == a.log.list.sel;
+        if !on && a.log.mine.get(at) == Some(&true) {
+            b.set_style(R::new(i.x, i.y + y as u16, i.width, 1), Style::new().bg(MINE))
+        }
+        let mut l: Vec<Span> = vec![Span::raw(" ")];
+        let mut used = 1;
+        for x in cells[y].iter().take(gw - 2) {
+            l.push(Span::styled(
+                if x.ch == '●' && head == Some(at) { '◉' } else { x.ch }.to_string(),
+                s(LANES[x.lane as usize % LANES.len()]),
+            ));
+            used += 1
+        }
+        l.push(Span::raw(" ".repeat(gw.saturating_sub(used))));
+        let room = w.saturating_sub(gw + aw + dw + 1);
+        let tags = a.log.labels.get(&at).map_or(String::new(), |t| cut(&format!("⌂ {}", t.join(", ")), (room / 2).min(34)));
+        let tw = if tags.is_empty() { 0 } else { width(&tags) + 2 };
+        let subject = cut(&clean(&c.subject), room.saturating_sub(tw));
+        let pad = room.saturating_sub(tw + width(&subject));
+        let quiet = s(if on { TEXT } else { DIM });
+        l.extend(marked(&subject, find, s(TEXT)));
+        l.push(Span::raw(" ".repeat(pad)));
+        if tw > 0 {
+            l.push(Span::styled(format!(" {tags} "), s(HONEY)))
+        }
+        if aw > 0 {
+            l.push(Span::styled(format!(" {}", fit(&clean(&c.author), aw - 1)), quiet))
+        }
+        if dw > 0 {
+            l.push(Span::styled(format!(" {}", fit(&when(c.committed), dw - 1)), quiet))
+        }
+        row(b, i, y, on, focus, l)
+    }
+}
+
+fn details(b: &mut Buffer, a: &mut App, i: R) {
+    let Some(c) = a.selected_commit() else { return };
+    let w = (i.width as usize).saturating_sub(2).max(1);
+    let mut l: Vec<(String, Style)> = wrap(&c.subject, w).into_iter().map(|t| (t, bold(TEXT))).collect();
+    l.push(Default::default());
+    if !c.body.is_empty() {
+        l.extend(wrap(&c.body, w).into_iter().map(|t| (t, s(TEXT))));
+        l.push(Default::default())
+    }
+    l.extend(
+        wrap(&format!("{} {} <{}> on {}", &c.id.to_string()[..10], c.author, c.email, full_date(c.authored)), w)
+            .into_iter()
+            .map(|t| (t, s(DIM))),
+    );
+    if c.committer != c.author || (c.committed - c.authored).abs() > 60 {
+        l.extend(wrap(&format!("committed by {} on {}", c.committer, full_date(c.committed)), w).into_iter().map(|t| (t, s(FAINT))))
+    }
+    if let Some(t) = a.log.history.row(c.id).and_then(|r| a.log.labels.get(&r)) {
+        l.extend(wrap(&t.join(", "), w).into_iter().map(|t| (t, s(HONEY))))
+    }
+    a.message_top = a.message_top.min(l.len().saturating_sub(i.height as usize));
+    for (y, (t, st)) in l.into_iter().skip(a.message_top).take(i.height as usize).enumerate() {
+        put(b, i.x + 1, i.y + y as u16, i.width.saturating_sub(1), Span::styled(t, st))
+    }
+}
+
+fn message(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> {
+    let m = &a.commit;
+    let h = i.height.saturating_sub(1).max(1);
+    let at = m.message.caret;
+    let top = (at.line + 1).saturating_sub(h as usize);
+    let side = (width(&m.message.lines()[at.line][..at.at]) + 3).saturating_sub(i.width as usize);
+    if m.message.lines().iter().all(|l| l.is_empty()) {
+        put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("What did you change, and why?", s(FAINT)))
+    }
+    let sel = m.message.selection();
+    for (y, l) in m.message.lines().iter().enumerate().skip(top).take(h as usize) {
+        code(b, R::new(i.x + 1, i.y + (y - top) as u16, i.width.saturating_sub(1), 1), l, &[], side, &selected(sel, y, l), s(TEXT))
+    }
+    if i.height > 1 {
+        let y = i.bottom().saturating_sub(1);
+        let btn = |t: String, me: Spot| {
+            Span::styled(format!(" {t} "), if focus && m.spot == me { s(WHITE).bg(SELECT) } else { s(TEXT).bg(REST) })
+        };
+        put(
+            b,
+            i.x,
+            y,
+            i.width,
+            Line::from(vec![
+                btn(format!("[{}] Amend", if m.amend { "✓" } else { " " }), Spot::Amend),
+                Span::raw(" "),
+                btn("Commit".into(), Spot::Commit),
+                Span::raw(" "),
+                btn(if i.width < 44 { "Push".into() } else { "Commit and Push".into() }, Spot::Push),
+            ]),
+        )
+    }
+    (focus && m.spot == Spot::Text)
+        .then(|| (i.x + 1 + (width(&m.message.lines()[at.line][..at.at]) - side) as u16, i.y + (at.line - top) as u16))
+}
+
+fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
+    if a.tabs.is_empty() {
+        return vec![Span::styled(" Editor ", if focus { bold(TEXT) } else { s(DIM) })];
+    }
+    // Start late enough that the current tab always fits.
+    let name = |i: usize| format!(" {}{} ", cut(&a.tabs[i].title, 36), if a.tabs[i].dirty() { " ●" } else { "" });
+    let room = (r.width as usize).saturating_sub(6);
+    let mut first = a.tab;
+    let mut used = width(&name(a.tab));
+    while first > 0 && used + width(&name(first - 1)) < room {
+        first -= 1;
+        used += width(&name(first)) + 1
+    }
+    let mut out = vec![];
+    if first > 0 {
+        out.push(Span::styled("‹", s(DIM)))
+    }
+    let mut used = 0;
+    for i in first..a.tabs.len() {
+        let n = name(i);
+        used += width(&n) + 1;
+        if used > room && i > a.tab {
+            out.push(Span::styled("›", s(DIM)));
+            break;
+        }
+        if i > first {
+            out.push(Span::styled("│", s(EDGE)))
+        }
+        let st = if i != a.tab {
+            s(DIM)
+        } else if focus {
+            bold(WHITE).add_modifier(Modifier::UNDERLINED)
+        } else {
+            s(TEXT).add_modifier(Modifier::UNDERLINED)
+        };
+        out.push(Span::styled(n, st))
+    }
+    out
+}
+
+fn selected(sel: Option<(hexcomb_app::text::Pos, hexcomb_app::text::Pos)>, y: usize, l: &str) -> Vec<(Range<usize>, Style)> {
+    let Some((a, z)) = sel.filter(|(a, z)| y >= a.line && y <= z.line) else { return vec![] };
+    let from = if y == a.line { a.at } else { 0 };
+    let to = if y == z.line { z.at } else { l.len() + 1 };
+    vec![(from..to, Style::new().bg(c(0x2f5596)))]
+}
+
+/// Draws one line of code: its colours, then any marks on top. `side` is how far it is scrolled to the right.
+fn code(b: &mut Buffer, r: R, line: &str, colours: &[(u16, Class)], side: usize, marks: &[(Range<usize>, Style)], base: Style) {
+    let mut spans = colours.iter();
+    let (mut end, mut st, mut col) = (0usize, base, 0usize);
+    let last = side + r.width as usize;
+    for (i, g) in line.grapheme_indices(true) {
+        while i >= end {
+            match spans.next() {
+                Some((n, k)) => {
+                    end += *n as usize;
+                    st = if *k == Class::Plain { base } else { base.patch(class(*k)) }
+                }
+                None => {
+                    end = usize::MAX;
+                    st = base
+                }
+            }
+        }
+        let n = width(g);
+        if col >= last {
+            return;
+        }
+        if col + n > side {
+            let mut st = st;
+            for (m, x) in marks {
+                if m.contains(&i) {
+                    st = st.patch(*x)
+                }
+            }
+            let t = clean(g);
+            let skip = side.saturating_sub(col);
+            let t = if skip > 0 { " ".repeat(n - skip) } else { t };
+            let x = r.x + (col.max(side) - side) as u16;
+            b.set_stringn(x, r.y, &t, (last - col.max(side)).min(n), st);
+        }
+        col += n
+    }
+    // A selection that goes on to the next line shows one cell past the end.
+    if col >= side
+        && col < last
+        && let Some((_, x)) = marks.iter().find(|(m, _)| m.end > line.len() && m.contains(&line.len()))
+    {
+        b.set_style(R::new(r.x + (col - side) as u16, r.y, 1, 1), *x)
+    }
+}
+
+fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> {
+    let (w, h) = (i.width as usize, i.height as usize);
+    if a.tabs.is_empty() {
+        let k = |x: Cmd| a.key_for(x);
+        let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc").to_string();
+        let tips = [
+            ("Move between windows", format!("{nav}, then arrows")),
+            ("Open the menu", format!("{nav}, then M")),
+            ("Find a file", k(Cmd::GoToFile)),
+            ("Next change to review", k(Cmd::NextToReview)),
+            ("All keys", k(Cmd::Help)),
+        ];
+        for (y, (n, k)) in tips.iter().enumerate() {
+            put(
+                b,
+                i.x + (w / 2).saturating_sub(22) as u16,
+                i.y + (h / 2).saturating_sub(3) as u16 + y as u16,
+                50,
+                vec![Span::styled(fit(n, 24), s(DIM)), Span::styled(k.clone(), s(BLUE))],
+            )
+        }
+        return None;
+    }
+    let tab = a.tab;
+    if matches!(a.tabs[tab].body, Body::Diff(_)) {
+        compare(b, a, i, focus);
+        return None;
+    }
+    let t = &mut a.tabs[tab];
+    let Body::File(f) = &mut t.body else { return None };
+    let lines = f.buffer.lines();
+    let gutter = (lines.len().to_string().len() + 3).max(6) as u16;
+    let room = w.saturating_sub(gutter as usize + 1).max(1);
+    if let Some(why) = f.why
+        && lines.len() == 1
+        && lines[0].is_empty()
+    {
+        put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled(why, s(DIM)));
+        return None;
+    }
+    let caret = f.buffer.caret;
+    let col = width(&lines[caret.line][..caret.at]);
+    if col < t.side {
+        t.side = col.saturating_sub(4)
+    }
+    if col >= t.side + room {
+        t.side = col + 5 - room.min(col + 5)
+    }
+    let mut line = caret.line;
+    let range = window(&mut line, &mut t.top, lines.len(), h);
+    let sel = f.buffer.selection();
+    for (y, k) in range.enumerate() {
+        let yy = i.y + y as u16;
+        let here = k == caret.line;
+        if here && focus {
+            b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(c(0x21242b)))
+        }
+        put(b, i.x, yy, gutter, Span::styled(format!("{:>1$} ", k + 1, gutter as usize - 2), s(if here { TEXT } else { FAINT })));
+        code(
+            b,
+            R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1),
+            &lines[k],
+            f.colours.line(k),
+            t.side,
+            &selected(sel, k, &lines[k]),
+            s(TEXT),
+        )
+    }
+    (focus && col >= t.side).then(|| (i.x + gutter + (col - t.side) as u16, i.y + (caret.line - t.top) as u16))
+}
+
+fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
+    let (w, h, tab) = (i.width as usize, i.height as usize, a.tab);
+    let t = &mut a.tabs[tab];
+    let Body::Diff(d) = &mut t.body else { return };
+    if !d.ready {
+        return put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("Comparing…", s(DIM)));
+    }
+    let done: Vec<bool> = match d.source {
+        Source::Review { .. } => d.data.prints.iter().map(|p| a.notes.reviewed(p)).collect(),
+        Source::Work => d.data.staged.clone(),
+        Source::Commit { .. } => vec![],
+    };
+    let mut i = i;
+    let mut h = h;
+    if let Some(why) = &d.data.why {
+        let ok = done.first() == Some(&true) && matches!(d.source, Source::Review { .. });
+        for l in wrap(why, w.saturating_sub(2).max(1)).into_iter().take(h) {
+            put(
+                b,
+                i.x + 1,
+                i.y,
+                i.width.saturating_sub(1),
+                vec![Span::styled(l, s(TEXT)), Span::styled(if ok { "  ✓ reviewed" } else { "" }, s(GREEN))],
+            );
+            i.y += 1;
+            i.height -= 1;
+            h -= 1
+        }
+        if h == 0 || d.data.changes.is_empty() && d.data.new.lines() == 0 {
+            return;
+        }
+    }
+    let t_side = t.side;
+    let digits = d.data.old.lines().max(d.data.new.lines()).to_string().len().max(3);
+    let two = !d.unified && w >= 60;
+    let n = d.lines.len();
+    let range = window(&mut d.sel, &mut t.top, n, h);
+    let now = d.change();
+    for (y, k) in range.enumerate() {
+        let yy = i.y + y as u16;
+        let here = k == d.sel && focus;
+        let r = match &d.lines[k] {
+            DiffLine::Note { text, last, .. } => {
+                b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(if here { SELECT } else { c(0x2b2718) }));
+                put(
+                    b,
+                    i.x,
+                    yy,
+                    i.width,
+                    vec![Span::styled(if *last { "    ╰ " } else { "    │ " }, s(HONEY)), Span::styled(clean(text), s(c(0xe8dcc0)))],
+                );
+                continue;
+            }
+            DiffLine::Code(r) => *r,
+        };
+        let ok = r.change.is_some_and(|c| done.get(c) == Some(&true));
+        let kind = r.change.map(|c| &d.data.changes[c]);
+        let both = kind.is_some_and(|c| !c.old.is_empty() && !c.new.is_empty());
+        let (lb, rb) = if ok && matches!(d.source, Source::Review { .. }) {
+            (Some(DONE), Some(DONE))
+        } else if kind.is_none() {
+            (None, None)
+        } else if two && r.old.is_some() && r.new.is_some() {
+            (Some(CHANGED), Some(CHANGED))
+        } else {
+            (Some(if r.old.is_some() { REMOVED } else { EMPTY }), Some(if r.new.is_some() { ADDED } else { EMPTY }))
+        };
+        // In one column, the matching line is somewhere else in the same change.
+        let partner = |old: bool| {
+            let c = kind.filter(|_| both)?;
+            if old {
+                let k = r.old? - c.old.start;
+                (k < c.new.len()).then(|| c.new.start + k)
+            } else {
+                let k = r.new? - c.new.start;
+                (k < c.old.len()).then(|| c.old.start + k)
+            }
+        };
+        let marks = |old: bool| -> Vec<(Range<usize>, Style)> {
+            let (Some(me), Some(other)) = (if old { r.old } else { r.new }, partner(old)) else { return vec![] };
+            let (x, z) = if old {
+                hexcomb_app::diff::words(d.data.old.line(me), d.data.new.line(other))
+            } else {
+                hexcomb_app::diff::words(d.data.old.line(other), d.data.new.line(me))
+            };
+            let st = Style::new().bg(if ok && !matches!(d.source, Source::Work) {
+                c(0x2b4236)
+            } else if two {
+                c(0x3b5f9e)
+            } else if old {
+                c(0x7a3b42)
+            } else {
+                c(0x2f6b45)
+            });
+            (if old { x } else { z }).into_iter().map(|m| (m, st)).collect()
+        };
+        let mark = match (&d.source, r.change) {
+            (_, None) => Span::raw(" "),
+            (Source::Work, Some(_)) => Span::styled(if ok { "✓" } else { "·" }, s(if ok { GREEN } else { DIM })),
+            (_, Some(_)) => Span::styled(
+                if ok { "✓" } else { "▎" },
+                s(if ok {
+                    GREEN
+                } else if r.change == now && focus {
+                    HONEY
+                } else {
+                    BLUE
+                }),
+            ),
+        };
+        let mut half = |x: u16, w: u16, old: bool, bg: Option<Color>| {
+            if let Some(bg) = bg {
+                b.set_style(R::new(x, yy, w, 1), Style::new().bg(bg))
+            }
+            let Some(n) = (if old { r.old } else { r.new }) else { return };
+            let (t, col) = if old { (d.data.old.line(n), d.old_colours.line(n)) } else { (d.data.new.line(n), d.new_colours.line(n)) };
+            let g = digits as u16 + 2;
+            put(b, x, yy, g.min(w), Span::styled(format!("{:>digits$} ", n + 1), s(if here { TEXT } else { FAINT })));
+            if w > g {
+                code(b, R::new(x + g, yy, w - g, 1), t, col, t_side, &marks(old), s(TEXT))
+            }
+        };
+        if two {
+            let mid = (w as u16 - 3) / 2;
+            half(i.x, mid, true, lb);
+            half(i.x + mid + 3, i.width.saturating_sub(mid + 3), false, rb);
+            let bar = Span::styled(if here { "▌" } else { "│" }, s(if here { HONEY } else { EDGE }));
+            put(b, i.x + mid, yy, 3, vec![bar, mark, Span::raw(" ")])
+        } else {
+            let old = r.new.is_none();
+            half(i.x + 3, i.width.saturating_sub(3), old, if old { lb } else { rb });
+            let sign = match (kind.is_some(), old) {
+                (false, _) => " ",
+                (_, true) => "-",
+                _ => "+",
+            };
+            put(b, i.x, yy, 3, vec![Span::styled(if here { "▌" } else { " " }, s(HONEY)), mark, Span::styled(sign, s(DIM))])
+        }
+    }
+}
+
+// ---- Things that open over the windows ---------------------------------------------------------------------------------
+
+fn popup(b: &mut Buffer, r: R, t: &str) -> R {
+    let r = r.intersection(b.area);
+    Clear.render(r, b);
+    let k = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(s(RAISED))
+        .style(s(TEXT).bg(POPUP))
+        .title(Span::styled(t.to_string(), bold(TEXT)));
+    let i = k.inner(r);
+    k.render(r, b);
+    i
+}
+
+fn menus(b: &mut Buffer, a: &App, root: Root, path: &[usize], panes: &[(Pane, hexcomb_app::Rect)]) {
+    let (mut x, mut y) = match root {
+        Root::Bar(i) => (4 + menu::MENUS[..i].iter().map(|m| width(m.0) as u16 + 2).sum::<u16>(), 1),
+        Root::Here(p, _) => panes.iter().find(|x| x.0 == p).map_or((4, 1), |(_, r)| {
+            (r.x + 4, (r.y + 2 + (a.list_of(p).sel.saturating_sub(a.list_of(p).top) as u16).min(r.h / 2)).min(b.area.height / 2))
+        }),
+    };
+    for d in 1..=path.len() {
+        let items = menu::level(root.items(), &path[..d]);
+        let keys = |i: &Item| if let Item::Run(c) = i { a.keymap.shown(*c, &a.term).unwrap_or("").to_string() } else { String::new() };
+        let kw = items.iter().map(|i| width(&keys(i))).max().unwrap_or(0);
+        let nw = items.iter().map(|i| width(i.name())).max().unwrap_or(0);
+        let w = (nw + kw + 9) as u16;
+        let h = items.len() as u16 + 2;
+        x = x.min(b.area.width.saturating_sub(w));
+        y = y.min(b.area.height.saturating_sub(h + 1)).max(1);
+        let i = popup(b, R::new(x, y, w, h), "");
+        let sel = path[d - 1];
+        let room = i.height as usize;
+        let skip = if sel != NONE && sel >= room { sel + 1 - room } else { 0 };
+        for (n, it) in items.iter().enumerate().skip(skip).take(room) {
+            if let Item::Line = it {
+                put(b, i.x, i.y + (n - skip) as u16, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+                continue;
+            }
+            let off = match it {
+                Item::Later(_) => true,
+                Item::Run(c) => a.why_not(*c).is_some(),
+                _ => false,
+            };
+            row(
+                b,
+                i,
+                n - skip,
+                sel == n,
+                true,
+                vec![
+                    Span::styled(format!(" {}  ", fit(it.name(), nw)), s(if off { DIM } else { TEXT })),
+                    Span::styled(fit(&keys(it), kw), s(DIM)),
+                    Span::styled(if let Item::Sub(..) = it { "  ▸" } else { "" }, s(TEXT)),
+                ],
+            )
+        }
+        if sel != NONE {
+            y += (sel - skip) as u16
+        }
+        x += w
+    }
+}
+
+fn field(b: &mut Buffer, r: R, f: &hexcomb_app::Field, on: bool) -> Option<(u16, u16)> {
+    let at = f.text.caret;
+    let col = width(&f.text.lines()[at.line][..at.at]);
+    let side = (col + 2).saturating_sub(r.width as usize);
+    let top = (at.line + 1).saturating_sub(r.height as usize);
+    let sel = f.text.selection();
+    for (y, l) in f.text.lines().iter().enumerate().skip(top).take(r.height as usize) {
+        code(b, R::new(r.x, r.y + (y - top) as u16, r.width, 1), l, &[], side, &selected(sel, y, l), s(WHITE))
+    }
+    (on && r.width > 2 && r.height > 0).then(|| (r.x + col.saturating_sub(side) as u16, r.y + at.line.saturating_sub(top) as u16))
+}
+fn centred(full: R, w: u16, h: u16) -> R {
+    let (w, h) = (w.min(full.width.saturating_sub(2)), h.min(full.height.saturating_sub(2)));
+    R::new((full.width.saturating_sub(w)) / 2, ((full.height.saturating_sub(h)) / 3).max(1), w, h)
+}
+
+fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
+    let Mode::Pick { what, field: f, sel, hits } = &a.mode else { return None };
+    let title = match what {
+        Picking::File => " Go to File ",
+        Picking::Action => " Find Action ",
+        Picking::Recent => " Recent Files ",
+        Picking::Branch => " Switch to Branch ",
+        Picking::BranchFilter => " Show Only This Branch ",
+    };
+    let i = popup(b, centred(full, (full.width * 6 / 10).clamp(50, 110), (full.height * 6 / 10).max(10)), title);
+    if i.height < 3 {
+        return None;
+    }
+    let typed = f.value();
+    put(b, i.x + 1, i.y, 2, Span::styled("⌕", s(HONEY)));
+    let at = field(b, R::new(i.x + 3, i.y, i.width.saturating_sub(4), 1), f, true);
+    if typed.is_empty() {
+        put(
+            b,
+            i.x + 4,
+            i.y,
+            i.width.saturating_sub(4),
+            Span::styled(if *what == Picking::File { "Part of a name. Add :12 for a line" } else { "Part of a name" }, s(FAINT)),
+        )
+    }
+    put(b, i.x, i.y + 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+    let list = R::new(i.x, i.y + 2, i.width, i.height.saturating_sub(2));
+    if hits.is_empty() {
+        put(
+            b,
+            list.x + 1,
+            list.y,
+            list.width,
+            Span::styled(if *what == Picking::File && !a.names_ready { "Reading the project…" } else { "Nothing found" }, s(DIM)),
+        )
+    }
+    let (mut sel, mut top) = (*sel, 0);
+    let was = sel;
+    for (y, k) in window(&mut sel, &mut top, hits.len(), list.height as usize).enumerate() {
+        let (name, more) = a.choice(*what, hits[k]);
+        let hit = a.matched(&name, &typed);
+        let mut l = vec![Span::raw(" ")];
+        for (n, ch) in name.chars().enumerate() {
+            let on = hit.binary_search(&(n as u32)).is_ok();
+            l.push(Span::styled(ch.to_string(), if on { bold(HONEY) } else { s(TEXT) }))
+        }
+        let key = if *what == Picking::Action {
+            menu::actions().get(hits[k]).and_then(|x| a.keymap.shown(x.1, &a.term)).unwrap_or("").to_string()
+        } else {
+            String::new()
+        };
+        let room = (list.width as usize).saturating_sub(width(&name) + width(&key) + 6);
+        l.push(Span::styled(format!("   {}", cut(&more, room)), s(DIM)));
+        row(b, list, y, k == was, true, l);
+        right(b, R::new(list.x, list.y, list.width.saturating_sub(1), 1), list.y + y as u16, Line::styled(key, s(DIM)))
+    }
+    at
+}
+
+fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
+    let f = &a.finder;
+    let i = popup(b, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), " Find in Files ");
+    if i.height < 4 {
+        return None;
+    }
+    let sw = |t: &str, on: bool| Span::styled(format!(" {t} "), if on { s(WHITE).bg(SELECT) } else { s(DIM) });
+    let flags = Line::from(vec![sw("Cc", f.query.case), sw("W", f.query.word), sw(".*", f.query.regex)]);
+    let fw = flags.width() as u16;
+    put(b, i.x + 1, i.y, 2, Span::styled("⌕", s(HONEY)));
+    let at = field(b, R::new(i.x + 3, i.y, i.width.saturating_sub(fw + 5), 1), &f.field, true);
+    right(b, R::new(i.x, i.y, i.width, 1), i.y, flags);
+    let info = if let Some(p) = &f.problem {
+        Span::styled(format!(" {p} "), s(RED))
+    } else if f.busy {
+        Span::styled(format!(" Searching… {} so far ", f.hits.len()), s(HONEY))
+    } else if f.query.text.is_empty() {
+        Span::styled(" Tab changes: match case, whole words, pattern ", s(DIM))
+    } else {
+        Span::styled(
+            format!(
+                " {} in {}{} ",
+                count(f.total.hits, "match").replace("matchs", "matches"),
+                count(f.total.files, "file"),
+                if f.total.more { ". There are more, so try a longer text" } else { "" }
+            ),
+            s(DIM),
+        )
+    };
+    put(b, i.x, i.y + 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+    put(b, i.x + 2, i.y + 1, i.width.saturating_sub(2), info);
+    let list = R::new(i.x, i.y + 2, i.width, i.height.saturating_sub(2));
+    let (mut sel, mut top) = (f.sel, 0);
+    for (y, k) in window(&mut sel, &mut top, f.hits.len(), list.height as usize).enumerate() {
+        let h = &f.hits[k];
+        let place = format!("{}:{} ", cut(&clean(&h.path), list.width as usize / 2), h.line);
+        let pw = width(&place) as u16;
+        row(b, list, y, k == sel, true, "");
+        let marks: Vec<_> = h.ranges.iter().map(|r| (r.0 as usize..r.1 as usize, s(BACK).bg(HONEY))).collect();
+        code(b, R::new(list.x + 1, list.y + y as u16, list.width.saturating_sub(pw + 3), 1), &h.text, &[], 0, &marks, s(TEXT));
+        right(b, R::new(list.x, list.y, list.width, 1), list.y + y as u16, Line::styled(place, s(DIM)))
+    }
+    at
+}
+
+fn dialog(b: &mut Buffer, d: &Dialog, full: R) -> Option<(u16, u16)> {
+    let w = 74.min(full.width.saturating_sub(2));
+    let inner = w.saturating_sub(4) as usize;
+    let body: Vec<String> = d.body.iter().flat_map(|l| wrap(l, inner.max(1))).collect();
+    let fh = d.field.as_ref().map_or(0, |f| if f.lines { 5 } else { 1 });
+    let bw = d.buttons.iter().map(|x| width(&x.0) + 3).sum::<usize>();
+    let stack = bw > inner;
+    let bh = if stack { d.buttons.len() as u16 } else { 1 };
+    let extra = u16::from(!body.is_empty()) + if fh > 0 { fh + 1 } else { 0 };
+    let r = centred(full, w, body.len() as u16 + extra + bh + 3);
+    let i = popup(b, r, &format!(" {} ", cut(&clean(&d.title), inner.saturating_sub(2))));
+    let mut y = i.y;
+    let last = i.bottom().saturating_sub(bh);
+    let room = last.saturating_sub(y + extra) as usize;
+    for l in body.iter().take(room.max(1)) {
+        if y < last {
+            put(b, i.x + 1, y, i.width.saturating_sub(2), Span::styled(l.clone(), s(TEXT)));
+            y += 1
+        }
+    }
+    if !body.is_empty() {
+        y += 1
+    }
+    let mut at = None;
+    if let Some(f) = &d.field
+        && y + fh <= last
+    {
+        let r = R::new(i.x + 1, y, i.width.saturating_sub(2), fh);
+        b.set_style(r, Style::new().bg(c(0x17181c)));
+        at = field(b, R::new(r.x + 1, r.y, r.width.saturating_sub(2), fh), f, d.in_field);
+        if f.lines {
+            put(b, i.x + 1, y + fh, i.width.saturating_sub(2), Span::styled("Enter saves. Ctrl+J starts a new line.", s(DIM)))
+        }
+    }
+    let mut x = i.x + 1;
+    for (n, (t, _)) in d.buttons.iter().enumerate() {
+        let on = !d.in_field && n == d.at || d.in_field && n == 0;
+        let st = if on && !d.in_field {
+            s(WHITE).bg(SELECT)
+        } else if on {
+            s(TEXT).bg(c(0x34507f))
+        } else {
+            s(TEXT).bg(REST)
+        };
+        let yy = if stack { last + n as u16 } else { last };
+        if yy < i.bottom() {
+            put(b, x, yy, i.right().saturating_sub(x), Span::styled(format!(" {t} "), st))
+        }
+        if !stack {
+            x += width(t) as u16 + 3
+        }
+    }
+    at
+}
+
+fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
+    let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc in the editor");
+    let mut l: Vec<(String, String)> = vec![
+        ("MOVE".into(), String::new()),
+        (format!("{nav}, or Esc in the editor"), "Navigation mode: arrows choose a window, Enter goes in".into()),
+        ("Esc".into(), "Step out one level, back to the editor".into()),
+        ("Tab, Shift+Tab".into(), "Next or previous part of the same window".into()),
+        ("Arrows, Page Up, Page Down".into(), "Move in a list or a file".into()),
+        ("Any letters, in a list".into(), "Jump to a match. Up and Down go to the next one".into()),
+        ("Enter".into(), "Open what is selected".into()),
+        ("Space".into(), "Mark as reviewed, or tick for the next commit".into()),
+        Default::default(),
+    ];
+    for (title, scope) in
+        [("ANYWHERE", Scope::Always), ("IN ANY WINDOW", Scope::Work), ("WHILE EDITING", Scope::Text), ("IN A COMPARISON", Scope::Diff)]
+    {
+        l.push((title.into(), String::new()));
+        for c in Cmd::ALL.iter().filter(|c| c.scope() == scope) {
+            let keys: Vec<&str> = a.keymap.all(*c).iter().filter(|k| a.term.passes(k.0)).map(|k| k.1.as_str()).collect();
+            if !keys.is_empty() {
+                l.push((keys.join(", "), c.name().into()))
+            }
+        }
+        l.push(Default::default())
+    }
+    let hidden = Cmd::ALL.iter().any(|c| a.keymap.all(*c).iter().any(|k| !a.term.passes(k.0)));
+    if hidden {
+        l.push(("Some other keys don't reach apps in this terminal, so they are left out here.".into(), String::new()))
+    }
+    l.push(("Every action is also in the menu, and Find Action finds it by name.".into(), String::new()));
+    let i = popup(b, centred(full, 92, full.height), " Keyboard Help ");
+    let h = i.height as usize;
+    let top = top.min(l.len().saturating_sub(h));
+    for (y, (k, t)) in l.iter().skip(top).take(h).enumerate() {
+        let line: Line = if t.is_empty() {
+            let head = k.chars().all(|c| !c.is_lowercase());
+            Line::styled(k.clone(), if head { bold(HONEY) } else { s(DIM) })
+        } else {
+            vec![Span::styled(fit(k, 32), s(BLUE)), Span::styled(t.clone(), s(TEXT))].into()
+        };
+        put(b, i.x + 2, i.y + y as u16, i.width.saturating_sub(2), line)
+    }
+    if l.len() > h {
+        right(
+            b,
+            R::new(i.x, i.y, i.width, 1),
+            i.bottom().saturating_sub(1),
+            Line::styled(if top + h < l.len() { " ↓ more " } else { " ↑ back up " }, s(HONEY)),
+        )
+    }
+    top
+}
+
+/// The nearest colour in the 256-colour palette, for terminals that don't show full colour.
+pub fn simpler(c: Color) -> Color {
+    let Color::Rgb(r, g, b) = c else { return c };
+    let steps = [0u8, 95, 135, 175, 215, 255];
+    let near = |v: u8| (0..6).min_by_key(|i| steps[*i].abs_diff(v)).unwrap();
+    let far = |x: [u8; 3]| [r, g, b].iter().zip(x).map(|(a, b)| (a.abs_diff(b) as u32).pow(2)).sum::<u32>();
+    let (x, y, z) = (near(r), near(g), near(b));
+    let grey = ((r as u32 + g as u32 + b as u32) / 3).saturating_sub(3) / 10;
+    let grey = grey.min(23) as u8;
+    let v = 8 + grey * 10;
+    if far([v, v, v]) < far([steps[x], steps[y], steps[z]]) {
+        Color::Indexed(232 + grey)
+    } else {
+        Color::Indexed((16 + 36 * x + 6 * y + z) as u8)
+    }
+}

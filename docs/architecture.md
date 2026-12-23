@@ -1,0 +1,141 @@
+# Hexcomb architecture
+
+*December 24, 2026. This describes what is built. Parts that are only planned say so. It serves the [product direction](product-direction.md) and the [interface design](interface.md).*
+
+## The design in short
+
+Hexcomb is one Rust core with thin interfaces on top. The core holds all the behaviour: Git, diffs, search, review state, commands and keymaps. The terminal app only draws what the core gives it and passes key presses back. The desktop app will later do the same, so neither can drift away from the other.
+
+```mermaid
+flowchart TD
+    TUI["hexcomb-tui<br/>terminal interface"] --> APP
+    GUI["hexcomb-desktop<br/>later"] -.-> APP
+    APP["hexcomb-app<br/>state, commands, keymaps, background jobs"]
+    APP --> REVIEW["hexcomb-review<br/>reviewed marks, comments"]
+    APP --> GIT["hexcomb-git<br/>history, branches, worktrees"]
+    APP --> SEARCH["hexcomb-search<br/>file names, file contents"]
+    APP --> TEXT["hexcomb-text<br/>editing, syntax colours"]
+    REVIEW --> DIFF["hexcomb-diff<br/>line and word changes"]
+    DIFF --> TEXT
+```
+
+**The one rule that protects this:** nothing below the interfaces may depend on a terminal or graphics library. An automated check enforces it on every change.
+
+## How it runs
+
+1. A key press becomes a named **command**, such as `review.mark-reviewed`. Keymaps are data that map keys to commands.
+2. The app updates its state on a single thread, so there is one source of truth and no locking between features.
+3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
+4. The interface draws only what is visible.
+
+There are six background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
+
+To notice what agents change, Hexcomb looks at the project every three seconds. If a look takes long, it waits longer before the next one, so this never takes more than about 5% of the time.
+
+## Key decisions
+
+### Git: read with Rust, write with the user's own Git
+
+We read history, branches and stored files with [gitoxide](https://github.com/GitoxideLabs/gitoxide), a pure Rust library. We run the `git` already installed on the machine for every change, and for questions where only Git's own answer will do: the state of the working folder, renames, and searches through history.
+
+**Why:** gitoxide's own status page lists push, merge, rebase, hooks and signed commits as unfinished. Using the installed Git also means that the user's hooks, signing, credentials and settings behave exactly as they do on the command line.
+
+**The cost:** Git must be installed, and starting a process takes slightly longer than a library call.
+
+### History: show the first page at once
+
+We show the newest commits immediately and load the rest in the background, in about 40 bytes per commit. Authors and messages are read only for the rows on screen. The branch graph is worked out for those rows too, starting from checkpoints kept every 256 commits.
+
+Git can keep a helper file, called a commit-graph, that makes this far faster. Git's own clean-up writes it by default, but not every repository has one. Hexcomb never creates it silently. Offering to create one is planned.
+
+### Search: no index at first
+
+We search files directly, using the libraries behind ripgrep, and show matches as they arrive. An index would use memory and disk space and could go stale while agents are changing files. We add one only if we miss the search target on the 4 GB machine.
+
+### Review marks follow the content
+
+A "reviewed" mark is tied to the content of a change, not to its line number. If an agent edits that change, the mark no longer matches and the change returns to the list. Moving it up or down the file doesn't bring it back.
+
+Marks and comments are stored in the user's own state folder, never inside the repository. All worktrees of a repository share them, and two open windows don't overwrite each other's marks.
+
+### Agents: worktrees first, connections later
+
+The first version works with every agent, because it only looks at worktrees, branches and files. Live status and sending comments straight to an agent come in stage 2, probably through the open [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol).
+
+### Keyboard: plan for terminal limits
+
+Older terminals can't tell some key combinations apart, and many shortcuts that use the Command key never reach a terminal app. Newer terminals solve part of this with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/). Hexcomb uses it where available. Every command also has a route that works in any terminal, through navigation mode, the menu or Find Action. The [interface design](interface.md) covers the keys.
+
+### Desktop: leaning towards GPUI, not yet decided
+
+GPUI, the Rust interface library behind Zed, is the leading choice. Lenz, Kyde and Athas already use it. It is still before version 1.0, so we decide when stage 4 begins. The shared core means waiting costs us nothing.
+
+## Memory and speed
+
+### Our limits for the terminal app
+
+Tests build a project of each size, open it in the real app and measure the whole process.
+
+| Situation | Limit | Measured on December 24, 2026 |
+|---|---|---|
+| A typical project: 1,000 files, 3,000 commits, one file open | 50 MB | 20 MB |
+| A huge project: 50,000 files, 300,000 commits, ten files open, one search done | 150 MB | 78 MB |
+
+In the huge project, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took 23 milliseconds.
+
+**How far to trust this:** these numbers come from a fast Apple M5 Pro Mac that was busy with other work, and from generated projects. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on Linux or on a 4 GB machine yet.
+
+The memory limits run on Linux for every change once the project is on GitHub. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
+
+### Language servers are the real risk
+
+They run as separate programs, and they can use far more memory than Hexcomb itself. One OpenIDEA user [reported a TypeScript server reaching 7.7 GB](https://github.com/l0ng-ai/openidea/issues/8830) in a single project. We haven't measured any ourselves yet.
+
+When they arrive in stage 3, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
+
+## Safety
+
+- **Opening a project runs nothing from it.** Until the user trusts it, Hexcomb switches off every program that the project's Git settings could start, and refuses to change anything with Git. A test opens a project full of such traps and checks that none of them springs.
+- **File contents can't control the terminal.** Special control codes in files, diffs and commit messages are shown as visible text.
+- **Hard-to-undo actions ask first,** and a quick Enter cancels them. Rolled-back files are copied to the state folder before they change.
+- **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict is refused before it starts, and a merge already in progress is left alone.
+- **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
+- **No usage tracking,** and no network access unless the user starts it.
+
+## How agents build it
+
+AI agents will write most of the code. The danger we most want to avoid is an agent changing a test to match wrong behaviour.
+
+- **Git is the referee.** Tests compare our history, branches, parents and file states with real `git`, on tangled histories made at random, so they can't be bent to fit a mistake.
+- **Whole pieces of work are tested,** from key presses to the result in the repository. Another test presses tens of thousands of random keys and checks that nothing breaks.
+- **Changed expectations stand out.** A change that edits an existing test's expected result must say why, and gets its own review.
+- **Every part explains itself.** Each crate starts with a few lines on what it does and what it must never do. Code may favour speed over line-by-line readability, but the design documents may not.
+- **Every change passes the same gate:** formatting, lint, tests on macOS and Linux, the dependency rule, license checks and memory limits.
+
+### Licensing
+
+Hexcomb is Apache-2.0. Some similar projects are not: Fresh is GPL-3.0 and Athas is AGPL-3.0. Agents may learn from their public documentation but **must never copy or adapt their code.** A test allows only compatible licenses among our dependencies. The one exception is the file-name matcher (`nucleo-matcher`), which is MPL-2.0. That is fine as an unmodified dependency.
+
+## What comes next
+
+Stage 1 is built, but not proven. Before stage 2:
+
+1. **Use it on ourselves.** We review Hexcomb's own changes in Hexcomb.
+2. **Prove it on Linux,** including a real machine with 4 GB of memory.
+3. **Let others try it,** and fix what gets in their way.
+
+Then come conflict resolution, rebase, live agent status and the Eclipse keymap.
+
+## Known gaps
+
+- Only the largest worktree setups will show whether looking every three seconds is the right rhythm.
+- Repositories that use SHA-256 ids can't be opened yet.
+- File names that aren't valid UTF-8 don't work properly.
+- Files over 10 MB can't be edited, and files over 20 MB can't be compared.
+- The program is about 23 MB on disk, mostly because of the grammars for colouring code.
+
+## Open questions
+
+- Do the limits hold on a real 4 GB Linux machine?
+- Does the graph stay readable in a narrow terminal when many branches run side by side?
+- Which languages come first in stage 3?

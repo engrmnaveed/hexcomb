@@ -1,0 +1,225 @@
+//! Where each window sits, and how to move between them.
+use crate::{App, keys::Key};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Pane {
+    Project,
+    Review,
+    Commit,
+    Message,
+    Editor,
+    Branches,
+    Log,
+    Files,
+    Details,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    Left,
+    Editor,
+    Git,
+}
+/// Which window is open on the left. As in JetBrains, they share one place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Left {
+    Project,
+    Review,
+    Commit,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 9] =
+        [Pane::Project, Pane::Review, Pane::Commit, Pane::Message, Pane::Editor, Pane::Branches, Pane::Log, Pane::Files, Pane::Details];
+    pub fn area(self) -> Area {
+        match self {
+            Pane::Project | Pane::Review | Pane::Commit | Pane::Message => Area::Left,
+            Pane::Editor => Area::Editor,
+            _ => Area::Git,
+        }
+    }
+    pub fn left(self) -> Option<Left> {
+        match self {
+            Pane::Project => Some(Left::Project),
+            Pane::Review => Some(Left::Review),
+            Pane::Commit | Pane::Message => Some(Left::Commit),
+            _ => None,
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Pane::Project => "Project",
+            Pane::Review => "Review",
+            Pane::Commit => "Commit",
+            Pane::Message => "Commit Message",
+            Pane::Editor => "Editor",
+            Pane::Branches => "Branches",
+            Pane::Log => "Log",
+            Pane::Files => "Changed Files",
+            Pane::Details => "Commit Details",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// The narrow strip of icons on the left edge.
+pub const STRIP: u16 = 4;
+
+impl App {
+    /// Where each window sits. Small screens show fewer at once, but always the one in use.
+    pub fn layout(&self) -> Vec<(Pane, Rect)> {
+        self.layout_from(self.here())
+    }
+
+    fn layout_from(&self, here: Pane) -> Vec<(Pane, Rect)> {
+        let (w, h) = self.size;
+        if w < 20 || h < 8 {
+            return vec![];
+        }
+        let (x, y, w, h) = (STRIP, 1, w - STRIP, h - 2);
+        let (left, git) = (here.left().or(self.left), self.show_git || here.area() == Area::Git);
+        let mut out = vec![];
+        let gh = match self.max {
+            Some(Area::Git) => h,
+            Some(_) => 0,
+            None if !git => 0,
+            None if h < 32 => {
+                if here.area() == Area::Git {
+                    h * 2 / 3
+                } else {
+                    h * 2 / 5
+                }
+            }
+            None => (h as i16 * 54 / 100 + self.taller).clamp(8, h as i16 - 6) as u16,
+        };
+        let th = h - gh;
+        if th > 0 {
+            let only = self.max.filter(|m| *m != Area::Git).or((w < 90).then_some(if here.area() == Area::Left {
+                Area::Left
+            } else {
+                Area::Editor
+            }));
+            let lw = match (left, only) {
+                (None, _) | (_, Some(Area::Editor | Area::Git)) => 0,
+                (_, Some(Area::Left)) => w,
+                _ => ((w as i16 * 24 / 100).clamp(28, 56) + self.wider).clamp(18, w as i16 / 2) as u16,
+            };
+            match left {
+                Some(Left::Commit) if lw > 0 => {
+                    let mh = if th < 14 { 0 } else { (th / 3).clamp(6, 12) };
+                    if mh == 0 {
+                        out.push((if here == Pane::Message { Pane::Message } else { Pane::Commit }, Rect { x, y, w: lw, h: th }))
+                    } else {
+                        out.push((Pane::Commit, Rect { x, y, w: lw, h: th - mh }));
+                        out.push((Pane::Message, Rect { x, y: y + th - mh, w: lw, h: mh }))
+                    }
+                }
+                Some(l) if lw > 0 => out.push((if l == Left::Project { Pane::Project } else { Pane::Review }, Rect { x, y, w: lw, h: th })),
+                _ => {}
+            }
+            if lw < w {
+                out.push((Pane::Editor, Rect { x: x + lw, y, w: w - lw, h: th }))
+            }
+        }
+        if gh > 0 {
+            let (y, wide) = (y + th, w >= 130);
+            let bw = if wide {
+                (w * 18 / 100).clamp(24, 40)
+            } else if here == Pane::Branches {
+                w * 2 / 5
+            } else {
+                0
+            };
+            let rw = if wide {
+                (w * 27 / 100).clamp(34, 64)
+            } else if bw == 0 && w >= 60 {
+                w * 2 / 5
+            } else if matches!(here, Pane::Files | Pane::Details) {
+                w
+            } else {
+                0
+            };
+            if bw > 0 {
+                out.push((Pane::Branches, Rect { x, y, w: bw, h: gh }))
+            }
+            if w > bw + rw {
+                out.push((Pane::Log, Rect { x: x + bw, y, w: w - bw - rw, h: gh }))
+            }
+            if rw > 0 {
+                let rx = x + w - rw;
+                if gh < 14 {
+                    out.push((if here == Pane::Details { Pane::Details } else { Pane::Files }, Rect { x: rx, y, w: rw, h: gh }))
+                } else {
+                    let fh = gh * 52 / 100;
+                    out.push((Pane::Files, Rect { x: rx, y, w: rw, h: fh }));
+                    out.push((Pane::Details, Rect { x: rx, y: y + fh, w: rw, h: gh - fh }))
+                }
+            }
+        }
+        out
+    }
+
+    /// The nearest window in a direction, preferring the one that shares the longest edge.
+    pub fn neighbour(&self, from: Pane, dir: Key) -> Option<Pane> {
+        let all = self.layout_from(from);
+        let a = all.iter().find(|p| p.0 == from)?.1;
+        // Two halves of one window share a place when there is no room for both. Up and Down go between them first.
+        let folded = |p: Pane| all.iter().all(|x| x.0 != p);
+        match (from, dir) {
+            (Pane::Commit, Key::Down) if folded(Pane::Message) => return Some(Pane::Message),
+            (Pane::Message, Key::Up) if folded(Pane::Commit) => return Some(Pane::Commit),
+            (Pane::Files, Key::Down) if folded(Pane::Details) => return Some(Pane::Details),
+            (Pane::Details, Key::Up) if folded(Pane::Files) => return Some(Pane::Files),
+            _ => {}
+        }
+        let seen = all
+            .iter()
+            .filter(|p| p.0 != from)
+            .filter_map(|&(p, b)| {
+                let (gap, s1, e1, s2, e2) = match dir {
+                    Key::Left => (a.x.checked_sub(b.x + b.w)?, a.y, a.y + a.h, b.y, b.y + b.h),
+                    Key::Right => (b.x.checked_sub(a.x + a.w)?, a.y, a.y + a.h, b.y, b.y + b.h),
+                    Key::Up => (a.y.checked_sub(b.y + b.h)?, a.x, a.x + a.w, b.x, b.x + b.w),
+                    Key::Down => (b.y.checked_sub(a.y + a.h)?, a.x, a.x + a.w, b.x, b.x + b.w),
+                    _ => return None,
+                };
+                let shared = e1.min(e2).saturating_sub(s1.max(s2));
+                (shared > 0).then_some(((gap, std::cmp::Reverse(shared)), p))
+            })
+            .min_by_key(|t| t.0)
+            .map(|t| t.1);
+        // Some windows are folded away on a small screen, or hidden. Moving towards one brings it back.
+        let left = || match self.left.unwrap_or(self.last_left) {
+            Left::Project => Pane::Project,
+            Left::Review => Pane::Review,
+            Left::Commit => Pane::Commit,
+        };
+        seen.or(match (from, dir) {
+            (Pane::Editor, Key::Left) => Some(left()),
+            (Pane::Editor, Key::Down) => Some(Pane::Log),
+            (Pane::Commit, Key::Down) => Some(Pane::Message),
+            (Pane::Message, Key::Up) => Some(Pane::Commit),
+            (p, Key::Right) if p.area() == Area::Left => Some(Pane::Editor),
+            (p, Key::Down) if p.area() == Area::Left => Some(Pane::Branches),
+            (Pane::Log, Key::Left) => Some(Pane::Branches),
+            (Pane::Log, Key::Right) => Some(Pane::Files),
+            (Pane::Branches, Key::Right) | (Pane::Files | Pane::Details, Key::Left) => Some(Pane::Log),
+            (Pane::Files, Key::Down) => Some(Pane::Details),
+            (Pane::Details, Key::Up) => Some(Pane::Files),
+            (Pane::Branches, Key::Up) => Some(left()),
+            (Pane::Log | Pane::Files, Key::Up) => Some(Pane::Editor),
+            _ => None,
+        })
+    }
+
+    /// How many rows of a window fit on screen.
+    pub fn page(&self, p: Pane) -> usize {
+        self.layout().iter().find(|x| x.0 == p).map_or(10, |x| x.1.h.saturating_sub(3).max(1) as usize)
+    }
+}

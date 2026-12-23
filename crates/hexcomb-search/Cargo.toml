@@ -1,0 +1,19 @@
+[package]
+name = "hexcomb-search"
+description = "File name and content search for Hexcomb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+grep-matcher = "0.1.10"
+grep-regex = "0.1.15"
+grep-searcher = "0.1.18"
+ignore = "0.4.35"
+nucleo-matcher = "0.3.1"
