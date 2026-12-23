@@ -20,6 +20,17 @@ use std::{
 };
 
 /// The most memory this process has used so far, in megabytes.
+///
+/// `getrusage` won't do on Linux: a program there starts with the peak of whatever started it, which here is Cargo.
+#[cfg(target_os = "linux")]
+fn peak() -> f64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    line.trim().trim_end_matches("kB").trim().parse::<f64>().unwrap() / 1024.0
+}
+
+/// The most memory this process has used so far, in megabytes.
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 fn peak() -> f64 {
     // SAFETY: `getrusage` fills in a plain struct that we own.
@@ -28,7 +39,12 @@ fn peak() -> f64 {
         libc::getrusage(libc::RUSAGE_SELF, &mut u);
         u
     };
-    u.ru_maxrss as f64 / if cfg!(target_os = "macos") { 1_048_576.0 } else { 1024.0 }
+    u.ru_maxrss as f64 / 1_048_576.0
+}
+
+/// Shows where memory goes, so a failure on another machine can be understood from its log.
+fn note(step: &str) {
+    println!("  {:>4.0} MB after {step}", peak())
 }
 
 struct Temp(PathBuf);
@@ -140,9 +156,11 @@ fn within(what: &str, limit: f64) {
 #[ignore = "measures the whole process, so it runs on its own"]
 fn a_typical_project_fits_in_50_mb() {
     let p = project("typical", 1000, 3000);
+    note("making the project");
     let mut d = Desk::open(&p.0);
     let first = d.until("the first commits", |a| a.log.loaded);
     d.until("everything", |a| a.log.history.complete && a.review.loaded && a.names_ready && a.commit.loaded);
+    note("loading everything");
     d.app.open_file("mod0/file1.rs", None);
     d.until("colours", |a| a.tab().unwrap().file().unwrap().colours.line(0).len() > 1);
     println!("first commits after {first:?}");
@@ -153,16 +171,19 @@ fn a_typical_project_fits_in_50_mb() {
 #[ignore = "measures the whole process, so it runs on its own"]
 fn a_huge_project_fits_in_150_mb() {
     let p = project("huge", 50_000, 300_000);
+    note("making the project");
     let mut d = Desk::open(&p.0);
     let first = d.until("the first commits", |a| a.log.loaded);
     let all = d.until("the whole history", |a| a.log.history.complete);
     assert_eq!(d.app.log.graph.len(), 300_000);
     d.until("file names", |a| a.names_ready);
+    note("loading history and file names");
     println!("first commits after {first:?}, all of them {all:?} later");
     for i in 0..10 {
         d.app.open_file(&format!("mod{i}/file{}.rs", i * 100 + 1), None)
     }
     d.until("colours", |a| a.tabs.iter().all(|t| t.file().unwrap().colours.line(0).len() > 1));
+    note("opening ten files");
     d.app.run(hexcomb_app::keys::Cmd::FindInFiles);
     let t = Instant::now();
     for c in "handler_7(".chars() {
@@ -170,6 +191,7 @@ fn a_huge_project_fits_in_150_mb() {
     }
     let hits = d.until("the first match", |a| !a.finder.hits.is_empty());
     d.until("the search", |a| !a.finder.busy);
+    note("searching");
     println!("first match after {hits:?}, search done after {:?}", t.elapsed());
     d.key("Esc");
     d.app.go(hexcomb_app::Pane::Log);

@@ -1,24 +1,14 @@
 //! The rules from docs/architecture.md that a program can check.
 use std::{collections::BTreeSet, process::Command};
 
-/// Every package that a crate really uses on any system, however deep, with its licence. Tools used only for tests don't count.
+/// The systems Hexcomb is made for.
+const SYSTEMS: [&str; 3] = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+
+/// Every package that a crate really uses on those systems, however deep, with its licence. Tools used only for tests don't count.
+/// Packages for the other systems may have to be downloaded first, so this can't insist on working offline.
 fn uses(name: &str) -> BTreeSet<(String, String)> {
-    let args = [
-        "tree",
-        "--offline",
-        "--locked",
-        "--target",
-        "all",
-        "--edges",
-        "normal,build",
-        "--prefix",
-        "none",
-        "--format",
-        "{p}|{l}",
-        "-p",
-        name,
-    ];
-    let out = Command::new(env!("CARGO")).args(args).output().unwrap();
+    let args = ["tree", "--locked", "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{l}", "-p", name];
+    let out = Command::new(env!("CARGO")).args(args).args(SYSTEMS.map(|s| format!("--target={s}"))).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let all = String::from_utf8_lossy(&out.stdout).into_owned();
     all.lines()

@@ -28,7 +28,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Real Git is the referee in these tests. They also check the design rules and every licence.
-      - run: cargo test --workspace --locked
+      # One failure must not hide the others.
+      - run: cargo test --workspace --locked --no-fail-fast
 
   limits:
     name: Memory limits
@@ -40,4 +41,5 @@ jobs:
           persist-credentials: false
       # Each limit covers a whole process, so they run one at a time.
       - run: cargo test --release --locked -p hexcomb --test limits -- --ignored --nocapture a_typical_project
-      - run: cargo test --release --locked -p hexcomb --test limits -- --ignored --nocapture a_huge_project
+      - if: ${{ !cancelled() }}
+        run: cargo test --release --locked -p hexcomb --test limits -- --ignored --nocapture a_huge_project
