@@ -1,6 +1,6 @@
-//! Whole pieces of work, from keys to results, in real Git repositories.
+//! Whole pieces of work, from keys and clicks to results, in real Git repositories.
 use hexcomb_app::{
-    App, Area, Body, DiffLine, Effect, Left, Mode, Pane, ReviewRow, Tick,
+    App, Area, Body, DiffLine, Edge, Effect, Left, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
     git::Repo,
     jobs::{Bench, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
@@ -161,6 +161,349 @@ impl Desk {
         (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
     }
 }
+// ---- The mouse ---------------------------------------------------------------------------------------------------------
+impl Desk {
+    /// Where something is on screen right now.
+    fn find(&mut self, t: Target) -> hexcomb_app::Rect {
+        self.screen();
+        self.app.pointer.place(t).unwrap_or_else(|| panic!("{t:?} is not on screen"))
+    }
+    fn mouse(&mut self, m: Mouse, x: u16, y: u16) {
+        self.app.mouse(m, x, y, false);
+        self.settle()
+    }
+    fn click(&mut self, t: Target) {
+        let r = self.find(t);
+        self.mouse(Mouse::Press, r.x, r.y);
+        self.mouse(Mouse::Release, r.x, r.y)
+    }
+    /// Background work waits until after the second click, so a busy computer can't pull the two apart.
+    fn twice(&mut self, t: Target) {
+        for _ in 0..2 {
+            let r = self.find(t);
+            self.app.mouse(Mouse::Press, r.x, r.y, false);
+            self.app.mouse(Mouse::Release, r.x, r.y, false)
+        }
+        self.settle()
+    }
+    fn button(&mut self, name: &str) {
+        let i = self.app.dialog.as_ref().unwrap().buttons.iter().position(|b| b.0 == name).unwrap_or_else(|| panic!("no button {name}"));
+        self.click(Target::Button(i))
+    }
+    /// Chooses an item in the open menu.
+    fn item(&mut self, c: Cmd) {
+        let Mode::Menu { root, path } = &self.app.mode else { panic!("no menu is open") };
+        let i = menu::level(root.items(), path).iter().position(|i| matches!(i, menu::Item::Run(x) if *x == c)).unwrap();
+        let depth = path.len();
+        self.click(Target::Item(depth, i))
+    }
+    fn work_row(&self, branch: &str) -> usize {
+        let r = &self.app.review;
+        r.rows.iter().position(|x| matches!(x, ReviewRow::Work(w) if r.works[*w].branch == branch)).unwrap()
+    }
+    fn text_at(&mut self, r: hexcomb_app::Rect) -> String {
+        self.screen().lines().nth(r.y as usize).unwrap().chars().skip(r.x as usize).take(r.w as usize).collect()
+    }
+}
+
+#[test]
+fn review_and_merge_with_the_mouse_alone() {
+    let mut d = Desk::new();
+    d.click(Target::Icon(Pane::Project));
+    d.click(Target::Icon(Pane::Review));
+    assert_eq!(d.app.focus, Pane::Review);
+    let row = d.work_row("agent/a");
+    if !d.app.review.open.contains("agent/a") {
+        d.click(Target::Fold(Pane::Review, row))
+    }
+    let left = d.left("agent/a");
+    assert_eq!(left, 3);
+    for file in ["src/new.rs", "src/tree.rs"] {
+        let i = d
+            .app
+            .review
+            .rows
+            .iter()
+            .position(|r| matches!(r, ReviewRow::File(w, f) if d.app.review.works[*w].branch == "agent/a" && d.app.review.works[*w].files[*f].0.path == file))
+            .unwrap();
+        d.twice(Target::Row(Pane::Review, i));
+        let t = d.app.tab().unwrap();
+        assert_eq!(t.path, file);
+        let mut seen = HashSet::new();
+        let lines: Vec<usize> = (t.diff().unwrap().lines.iter().enumerate())
+            .filter_map(|(k, l)| matches!(l, DiffLine::Code(r) if r.change.is_some_and(|c| seen.insert(c))).then_some(k))
+            .collect();
+        for k in lines {
+            let before = d.left("agent/a");
+            d.click(Target::Mark(k));
+            assert_eq!(d.left("agent/a"), before - 1);
+            assert_eq!((d.app.tab().unwrap().path.as_str(), d.app.tab().unwrap().diff().unwrap().sel), (file, k), "the view stays put");
+        }
+    }
+    assert_eq!(d.left("agent/a"), 0);
+    let row = d.work_row("agent/a");
+    let r = d.find(Target::Row(Pane::Review, row));
+    d.mouse(Mouse::Menu, r.x + 9, r.y);
+    d.item(Cmd::MergeReviewed);
+    assert!(d.asked().contains("no conflicts"), "{}", d.asked());
+    d.button("Merge");
+    assert!(git(&d.home, &["branch", "--merged", "main"]).contains("agent/a"));
+}
+
+#[test]
+fn a_double_click_cannot_answer_the_question_it_opened() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    d.write("X");
+    // Put the tab's close button exactly where the question's second button will be.
+    d.app.run(Cmd::CloseTab);
+    let r = d.find(Target::Button(1));
+    d.app.dialog = None;
+    d.app.pointer.hot(r, Target::CloseTab(0));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    d.screen();
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    assert!(d.app.dialog.is_some() && d.app.tabs.len() == 1, "nothing is thrown away by a double click");
+    std::thread::sleep(Duration::from_millis(550));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    assert!(d.app.tabs.is_empty(), "a separate click does answer");
+}
+
+#[test]
+fn commit_with_the_mouse() {
+    let mut d = Desk::new();
+    put(&d.home, "src/tree.rs", &TREE.replace("plant(1)", "plant(7)"));
+    put(&d.home, "other.txt", "x\n");
+    d.look();
+    d.click(Target::Icon(Pane::Commit));
+    let i = d.app.commit.rows.iter().position(|r| r.leaf && r.label == "tree.rs").unwrap();
+    d.click(Target::Fold(Pane::Commit, i));
+    assert_eq!(d.app.tick_of(&d.app.commit.rows[i].files), Tick::On);
+    d.click(Target::Text(Pane::Message, 0, 0));
+    d.write("Plant seven");
+    d.click(Target::Control(Spot::Commit));
+    assert_eq!(d.note(), "Committed", "{}", d.asked());
+    assert_eq!(git(&d.home, &["show", "--format=%s", "--numstat"]), "Plant seven\n\n1\t1\tsrc/tree.rs\n");
+}
+
+#[test]
+fn every_border_can_be_dragged_and_stays_there() {
+    let mut d = Desk::new();
+    d.keys("Alt+0");
+    for (e, by) in [
+        (Edge::Left, 9i32),
+        (Edge::Git, -6),
+        (Edge::Branches, 5),
+        (Edge::Files, -7),
+        (Edge::Message, -3),
+        (Edge::Details, 4),
+        (Edge::Left, -5),
+        (Edge::Git, 3),
+    ] {
+        let up = e.upright();
+        let place = |d: &Desk| d.app.edges().into_iter().find(|x| x.1 == e).unwrap().0;
+        let r = place(&d);
+        // Somewhere along the border where nothing else sits on top.
+        let (x, y) = (r.x..r.x + r.w)
+            .flat_map(|x| (r.y..r.y + r.h).map(move |y| (x, y)))
+            .find(|(x, y)| {
+                d.screen();
+                d.app.pointer.under(*x, *y).map(|t| t.1) == Some(Target::Edge(e))
+            })
+            .unwrap();
+        let to = |by: i32| if up { ((x as i32 + by) as u16, y) } else { (x, (y as i32 + by).max(0) as u16) };
+        let now = |d: &Desk| if up { place(d).x } else { place(d).y } as i32;
+        let start = now(&d);
+        d.mouse(Mouse::Press, x, y);
+        for step in [by / 2, by, 500, by] {
+            let (x, y) = to(step);
+            d.mouse(Mouse::Drag, x, y);
+        }
+        d.mouse(Mouse::Release, 0, 0);
+        assert_eq!(now(&d), start + by, "{e:?} follows the pointer, even after going too far");
+        let all = d.app.layout();
+        assert_eq!(all.len(), 7, "every window is still there: {all:?}");
+    }
+    let before = d.app.layout();
+    let (top, home) = (d.top.clone(), d.home.clone());
+    std::mem::forget(d);
+    let mut d = Desk::open(top, home, false);
+    d.keys("Alt+0");
+    assert_eq!(d.app.layout(), before, "sizes are remembered");
+    d.keys("Shift+F12");
+    assert_ne!(d.app.layout(), before);
+}
+
+#[test]
+fn every_window_can_be_resized_with_the_keyboard_alone() {
+    let mut d = Desk::new();
+    d.keys("Alt+0");
+    let size = |d: &Desk, p: Pane| d.app.layout().into_iter().find(|x| x.0 == p).map(|x| (x.1.w, x.1.h)).unwrap();
+    for (p, wide) in [
+        (Pane::Commit, true),
+        (Pane::Message, false),
+        (Pane::Editor, false),
+        (Pane::Log, false),
+        (Pane::Branches, true),
+        (Pane::Files, true),
+        (Pane::Details, false),
+    ] {
+        d.app.go(p);
+        let before = size(&d, p);
+        let more = |n: u16| if wide { (before.0 + n, before.1) } else { (before.0, before.1 + n) };
+        d.keys("Ctrl+N + + Esc");
+        assert_eq!(size(&d, p), more(4), "{p:?} grows");
+        d.keys("Ctrl+N - - Esc");
+        assert_eq!(size(&d, p), before, "{p:?} shrinks again");
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_without_choosing() {
+    let mut d = Desk::new();
+    put(&d.home, "long.txt", &(1..=300).map(|n| format!("line {n}\n")).collect::<String>());
+    for i in 0..60 {
+        git(&d.home, &["commit", "-q", "--allow-empty", "-m", &format!("Step {i}")]);
+    }
+    d.look();
+    d.app.go(Pane::Log);
+    d.keys("Home");
+    let r = d.find(Target::Row(Pane::Log, 5));
+    let sel = d.app.log.list.sel;
+    (0..4).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
+    // Which commit that is depends on the clock, because an agent's commit may fall in the same second.
+    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.commit_at(12).unwrap().subject.clone());
+    assert_eq!(top.y, r.y - 5, "row 12 is the first one now");
+    assert!(d.text_at(top).contains(&first), "{first}");
+    assert_eq!((d.app.log.list.sel, d.app.log.list.top), (sel, 12), "the same commit stays chosen");
+    (0..90).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
+    assert!(d.screen().contains("Start"), "it stops at the end");
+    d.keys("Down");
+    d.screen();
+    assert_eq!((d.app.log.list.sel, d.app.log.list.top), (1, 1), "the keyboard brings the chosen commit back");
+
+    d.app.open_file("long.txt", None);
+    d.settle();
+    d.keys("Alt+9");
+    let r = d.find(Target::Text(Pane::Editor, 3, 0));
+    (0..10).for_each(|_| d.mouse(Mouse::Wheel(3), r.x, r.y));
+    assert_eq!(d.app.focus, Pane::Log, "scrolling doesn't change the window in use");
+    assert!(d.screen().contains("line 31"));
+    d.click(Target::Text(Pane::Editor, 35, 0));
+    d.write("X");
+    let Body::File(f) = &d.app.tab().unwrap().body else { panic!() };
+    assert_eq!(f.buffer.lines()[35], "Xline 36", "a click lands on the line that was seen");
+}
+
+#[test]
+fn text_can_be_chosen_with_the_mouse() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    let picked = |d: &Desk| d.app.tab().unwrap().file().unwrap().buffer.selected();
+    let r = d.find(Target::Text(Pane::Editor, 2, 0));
+    d.mouse(Mouse::Press, r.x + 3, r.y);
+    d.mouse(Mouse::Drag, r.x + 4, r.y);
+    d.mouse(Mouse::Drag, r.x + 6, r.y);
+    d.mouse(Mouse::Release, r.x + 6, r.y);
+    assert_eq!(picked(&d).as_deref(), Some("one"));
+    d.keys("Ctrl+C");
+    assert_eq!(d.app.clipboard(), "one");
+    std::thread::sleep(Duration::from_millis(550));
+    for want in [None, Some("plant"), Some("    plant(2);\n")] {
+        let r = d.find(Target::Text(Pane::Editor, 7, 0));
+        d.app.mouse(Mouse::Press, r.x + 6, r.y, false);
+        d.app.mouse(Mouse::Release, r.x + 6, r.y, false);
+        assert_eq!(picked(&d).as_deref(), want);
+    }
+    // Upwards and out of the window, then a right click, which keeps the selection.
+    d.mouse(Mouse::Press, r.x, r.y + 2);
+    d.mouse(Mouse::Drag, r.x, r.y);
+    assert_eq!(picked(&d).as_deref(), Some("fn one() {\n    plant(1);\n"));
+    d.mouse(Mouse::Menu, r.x + 1, r.y + 1);
+    d.item(Cmd::Copy);
+    assert_eq!(d.app.clipboard(), "fn one() {\n    plant(1);\n");
+}
+
+#[test]
+fn text_that_goes_away_during_a_drag_does_no_harm() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    for change in ["Ctrl+A Backspace", "Ctrl+W Esc Right Enter"] {
+        d.app.open_file("README.md", None);
+        d.app.open_file("src/tree.rs", None);
+        let r = d.find(Target::Text(Pane::Editor, 9, 0));
+        d.mouse(Mouse::Press, r.x + 5, r.y);
+        d.keys(change);
+        d.screen();
+        d.mouse(Mouse::Drag, r.x + 2, r.y - 8);
+        d.screen();
+        d.keys("Ctrl+C");
+        d.app.run(Cmd::Undo)
+    }
+}
+
+#[test]
+fn windows_tabs_and_menus_answer_to_clicks() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.app.open_file("README.md", None);
+    d.settle();
+    assert!(!d.screen().contains('×'), "nobody sees mouse buttons before using a mouse");
+    d.click(Target::Tab(0));
+    assert_eq!(d.app.tab().unwrap().path, "src/tree.rs");
+    let r = d.find(Target::CloseTab(0));
+    assert_eq!(d.text_at(r), "× ");
+    d.write("X");
+    d.click(Target::CloseTab(0));
+    assert!(d.asked().contains("tree.rs"), "unsaved work is asked about");
+    d.mouse(Mouse::Press, 1, 1);
+    assert!(d.app.dialog.is_some(), "a click elsewhere doesn't answer a question");
+    d.button("Cancel");
+    d.click(Target::CloseTab(1));
+    assert_eq!(d.app.tabs.len(), 1);
+
+    d.click(Target::Icon(Pane::Review));
+    assert_eq!(d.app.left, None, "a click on an open window's icon hides it");
+    d.click(Target::Icon(Pane::Project));
+    assert_eq!((d.app.left, d.app.focus), (Some(Left::Project), Pane::Project));
+    d.click(Target::Hide(Area::Git));
+    assert!(!d.app.show_git);
+    d.click(Target::Icon(Pane::Log));
+    assert!(d.app.show_git);
+    d.twice(Target::Title(Pane::Log));
+    assert_eq!(d.app.max, Some(Area::Git));
+    d.twice(Target::Title(Pane::Log));
+    assert_eq!(d.app.max, None);
+
+    d.click(Target::Run(Cmd::Menu));
+    for (i, (name, _)) in menu::MENUS.iter().enumerate().skip(1) {
+        let r = d.find(Target::Bar(i));
+        assert_eq!(d.text_at(r).trim(), *name, "a menu's name is where a click finds it");
+        d.click(Target::Bar(i));
+        assert!(matches!(&d.app.mode, Mode::Menu { root: Root::Bar(x), path } if *x == i && path == &[NONE]));
+    }
+    d.item(Cmd::Help);
+    assert!(matches!(d.app.mode, Mode::Help { .. }));
+    d.mouse(Mouse::Press, 0, 20);
+    assert!(matches!(d.app.mode, Mode::Work), "a click outside closes it");
+    d.keys("Ctrl+P");
+    d.write("tree");
+    d.click(Target::Choice(0));
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.app.focus), ("src/tree.rs", Pane::Editor));
+    d.keys("Ctrl+N");
+    d.click(Target::Title(Pane::Log));
+    assert_eq!(d.app.focus, Pane::Log, "a click also chooses in navigation mode");
+
+    d.app.run(Cmd::Mouse);
+    assert!(!d.app.mouse && !d.screen().contains('×'));
+    let (top, home) = (d.top.clone(), d.home.clone());
+    std::mem::forget(d);
+    assert!(!Desk::open(top, home, false).app.mouse, "the choice is remembered");
+}
+
 fn put(d: &Path, path: &str, text: &str) {
     let p = d.join(path);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -730,7 +1073,25 @@ fn random_keys(part: u64, trust: bool) {
             if p.ctrl && key == Key::Char('s') {
                 continue;
             }
-            d.press(p);
+            if next(4) == 0 {
+                let by = [-3, 3][next(2)];
+                let m = [
+                    Mouse::Press,
+                    Mouse::Press,
+                    Mouse::Press,
+                    Mouse::Drag,
+                    Mouse::Release,
+                    Mouse::Menu,
+                    Mouse::Middle,
+                    Mouse::Wheel(by),
+                    Mouse::Sideways(by),
+                ][next(9)];
+                let (x, y) = (next(d.app.size.0 as usize + 2) as u16, next(d.app.size.1 as usize + 2) as u16);
+                d.app.mouse(m, x, y, p.shift);
+                d.settle()
+            } else {
+                d.press(p)
+            }
             // The keys may find the way to give trust. Up to that moment, nothing may have changed.
             if !trust && d.app.trusted() {
                 break 'all;

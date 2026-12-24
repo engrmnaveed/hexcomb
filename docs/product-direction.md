@@ -4,9 +4,9 @@
 
 ## The direction in short
 
-Hexcomb will become one lean IDE for all kinds of projects, in the terminal and on the desktop. It starts with the part of the job that has grown most since AI agents began writing code: **understanding, checking and landing changes you didn't type yourself.**
+Hexcomb will become one lean IDE for all kinds of projects. It lives in the terminal, and works the same on macOS, Linux and Windows. It starts with the part of the job that has grown most since AI agents began writing code: **understanding, checking and landing changes you didn't type yourself.**
 
-The first version is a terminal app that brings JetBrains-quality history, branches and diffs to that job, across every agent's work at once. Language intelligence and the desktop app come later, on the same core.
+The first version is a terminal app that brings JetBrains-quality history, branches and diffs to that job, across every agent's work at once. Language intelligence comes later.
 
 ## Who it is for first
 
@@ -43,24 +43,32 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **Look and feel:** as close to a JetBrains IDE as a terminal allows, with the same windows in the same places. [The interface design](interface.md) shows it.
 
-**Keyboard:** everything works without a mouse. A navigation mode and a menu mode make it simple to learn, and JetBrains shortcuts work alongside them. Some of those can't work in every terminal, so each gets a documented alternative.
+**Keyboard and mouse:** everything works with the keyboard alone. If there is a mouse, it works as well, and adds convenience: clicking, scrolling, selecting and resizing. A navigation mode and a menu mode make it simple to learn, and JetBrains shortcuts work alongside them. Some of those can't work in every terminal, so each gets a documented alternative.
 
-**Platforms:** macOS and Linux first. Windows follows once those two are solid.
+**Platforms:** macOS and Linux now, on Intel, AMD and ARM. Windows is the next step.
 
-**What it leaves out:** language servers, debugging, a plugin system, a built-in AI agent, database tools and the desktop app. Hexcomb works beside any agent and doesn't replace it.
+**What it leaves out:** language servers, debugging, a plugin system, a built-in AI agent and database tools. Hexcomb works beside any agent and doesn't replace it.
 
 Until language intelligence arrives, we won't call Hexcomb a full IDE in public. We'll describe what it does today, and present the IDE as where it is heading.
 
-## The order after that
+## The roadmap
 
 | Stage | What it adds | Move on when |
 |---|---|---|
-| **1. Review and history** | The first version above | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
-| **2. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb |
-| **3. Code intelligence** | Go to definition, find usages and errors for the first languages, started only when needed | Memory limits still hold with language support on |
-| **4. Desktop** | A native window on the same core | Terminal and desktop pass the same behaviour tests |
+| **1. Review and history** | The first version above, on macOS and Linux | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
+| **2. Windows** | Hexcomb in PowerShell, Command Prompt and Windows Terminal, with an installer of its own | All tests pass on Windows, and the whole path from review to merge has been used there by hand |
+| **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb |
+| **4. Code intelligence** | Go to definition, find usages and errors for the first languages, started only when needed | Memory limits still hold with language support on |
 
-These are stages, not dates. We can set a timeline once stage 1 is under way and we have a real pace to go by.
+Getting people to try stage 1 doesn't have to wait for Windows, or the other way round. Both can go on at once.
+
+These are stages, not dates.
+
+### Why there is no desktop app
+
+We dropped the plan for one on December 24, 2026. The terminal app works with a mouse, runs on a server as well as on a laptop, and needs far less memory and maintenance than a second app would. Once it runs on Windows too, it covers every system we care about.
+
+The price is that Hexcomb is limited to what terminals can show. Text has one size, and Markdown preview will be formatted text rather than a real page.
 
 ## What we promise
 

@@ -1,6 +1,6 @@
 //! Everything Hexcomb knows and does, without any screen.
 //!
-//! Keys and answers from background jobs go in. The state of every window comes out, for an interface to draw.
+//! Keys, clicks and answers from background jobs go in. The state of every window comes out, for an interface to draw.
 //! Nothing here, or below, may depend on a terminal or graphics library.
 mod app;
 mod commit;
@@ -10,6 +10,7 @@ pub mod keys;
 mod layout;
 mod log;
 pub mod menu;
+mod mouse;
 mod picking;
 mod popups;
 mod project;
@@ -20,6 +21,7 @@ mod tabs;
 pub use app::*;
 pub use commit::*;
 pub use layout::*;
+pub use mouse::*;
 pub use popups::*;
 pub use review::*;
 pub use tabs::*;

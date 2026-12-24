@@ -120,10 +120,39 @@ impl Buffer {
         (self.anchor, self.column, self.typing) = (None, None, false);
     }
 
+    /// The nearest place that exists, for one that was noted before the text changed.
+    fn inside(&self, p: Pos) -> Pos {
+        let Some(l) = self.lines.get(p.line) else { return self.end() };
+        Pos { line: p.line, at: l.floor_char_boundary(p.at) }
+    }
+
     pub fn select(&mut self, from: Pos, to: Pos) {
-        self.anchor = Some(from);
-        self.caret = to;
+        self.anchor = Some(self.inside(from));
+        self.caret = self.inside(to);
         (self.column, self.typing) = (None, false);
+    }
+
+    /// Where the selection started, or the caret if nothing is selected.
+    pub fn start(&self) -> Pos {
+        self.anchor.unwrap_or(self.caret)
+    }
+
+    /// Selects the word under the caret, or the run of spaces or signs there.
+    pub fn select_word(&mut self) {
+        let (l, at) = (&self.lines[self.caret.line], self.caret.at);
+        let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else { 1 + u8::from(c.is_whitespace()) };
+        let Some(k) = l[at..].chars().next().or(l.chars().next_back()).map(kind) else { return };
+        let from = l[..at].char_indices().rev().take_while(|c| kind(c.1) == k).last().map_or(at, |c| c.0);
+        let to = l[at..].char_indices().find(|c| kind(c.1) != k).map_or(l.len(), |c| at + c.0);
+        let line = self.caret.line;
+        self.select(Pos { line, at: from }, Pos { line, at: to })
+    }
+
+    /// Selects the caret's line, with the line break if there is one.
+    pub fn select_line(&mut self) {
+        let line = self.caret.line;
+        let to = if line + 1 < self.lines.len() { Pos { line: line + 1, at: 0 } } else { self.end() };
+        self.select(Pos { line, at: 0 }, to)
     }
 
     fn end(&self) -> Pos {

@@ -1,7 +1,7 @@
 //! The app itself: what is open, what each key does, and what arrives from background work.
 use crate::{
-    Area, Body, CommitWindow, Dialog, Field, Finder, Left, Mode, NONE, Pane, Picking, ReviewWindow, Root, Spot, Tab, Then, TreeRow, count,
-    edit,
+    Area, Body, CommitWindow, Dialog, Field, Finder, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root, Spot, Tab, Then,
+    TreeRow, count, edit,
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
     menu::{self, Item},
@@ -23,6 +23,14 @@ use std::{
 pub struct List {
     pub sel: usize,
     pub top: usize,
+    /// The mouse wheel moved the view away while this row was selected. It stays there until the selection moves.
+    pub loose: Option<usize>,
+}
+impl List {
+    /// Which rows to draw.
+    pub fn view(&mut self, rows: usize, h: usize) -> std::ops::Range<usize> {
+        view(&mut self.sel, &mut self.top, &mut self.loose, rows, h)
+    }
 }
 /// Something only the interface can do.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,8 +96,10 @@ pub struct App {
     pub last_left: Left,
     pub show_git: bool,
     pub max: Option<Area>,
-    pub wider: i16,
-    pub taller: i16,
+    pub moved: Moved,
+    /// Whether the mouse may be used. Off, the terminal keeps it for its own selection.
+    pub mouse: bool,
+    pub pointer: Pointer,
     /// Letters typed to jump within a list.
     pub find: String,
     pub(crate) last_find: String,
@@ -171,8 +181,9 @@ impl App {
             last_left: Left::Project,
             show_git: true,
             max: None,
-            wider: 0,
-            taller: 0,
+            moved: Moved::default(),
+            mouse: true,
+            pointer: Pointer::default(),
             find: String::new(),
             last_find: String::new(),
             tree: vec![],
@@ -203,6 +214,7 @@ impl App {
             first_review: true,
             asked_trust: false,
         };
+        a.read_settings();
         a.tree = a.children("", 0);
         a.jobs.push(Job::Files);
         if a.repo.is_none() {
@@ -261,9 +273,39 @@ impl App {
         self.dialog = Some(Dialog { at, ..d });
     }
 
+    // ---- Settings -----------------------------------------------------------------------------------------------
+    /// The sizes of the windows and the use of the mouse are remembered for all projects.
+    fn read_settings(&mut self) {
+        let Some(f) = self.state.as_ref().map(|s| s.join("settings.json")) else { return };
+        let v: serde_json::Value = std::fs::read(f).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+        let n = |k: &str| v["sizes"][k].as_i64().unwrap_or(0).clamp(-1000, 1000) as i16;
+        self.mouse = v["mouse"].as_bool().unwrap_or(true);
+        self.moved = Moved {
+            left: n("left"),
+            git: n("git"),
+            branches: n("branches"),
+            files: n("files"),
+            message: n("message"),
+            details: n("details"),
+        }
+    }
+    pub(crate) fn keep_settings(&mut self) {
+        let Some(d) = &self.state else { return };
+        let m = self.moved;
+        let sizes = serde_json::json!({
+            "left": m.left, "git": m.git, "branches": m.branches, "files": m.files, "message": m.message, "details": m.details
+        });
+        let text = serde_json::json!({ "mouse": self.mouse, "sizes": sizes }).to_string();
+        let done = std::fs::create_dir_all(d).and_then(|()| crate::disk::write(&d.join("settings.json"), text.as_bytes()));
+        if let Err(e) = done {
+            self.say(format!("Your settings could not be saved: {e}"))
+        }
+    }
+
     // ---- Keys ---------------------------------------------------------------------------------------------------
     pub fn press(&mut self, p: Press) {
         self.note = None;
+        self.pointer.let_go();
         if self.dialog.is_some() {
             return self.dialog_key(p);
         }
@@ -277,7 +319,10 @@ impl App {
             return;
         }
         match std::mem::replace(&mut self.mode, Mode::Work) {
-            Mode::Work => self.work_key(p),
+            Mode::Work => {
+                self.follow();
+                self.work_key(p)
+            }
             Mode::Nav { at } => self.nav_key(at, p),
             Mode::Menu { root, path } => self.menu_key(root, path, p.key),
             Mode::Pick { what, field, sel, hits } => self.pick_key(what, field, sel, hits, p),
@@ -370,13 +415,10 @@ impl App {
                     stay(self, to)
                 }
                 c @ ('+' | '=' | '-') => {
-                    let d = if c == '-' { -2 } else { 2 };
-                    match at.area() {
-                        Area::Left => self.wider = (self.wider + d).clamp(-40, 80),
-                        Area::Git => self.taller = (self.taller + d).clamp(-60, 60),
-                        Area::Editor => self.taller = (self.taller - d).clamp(-60, 60),
-                    }
-                    stay(self, at)
+                    // What is on screen depends on the window pointed at, so that comes first.
+                    stay(self, at);
+                    self.grow(at, if c == '-' { -2 } else { 2 });
+                    self.keep_settings()
                 }
                 _ => stay(self, at),
             },
@@ -733,6 +775,7 @@ impl App {
             }
             Cmd::Context => {
                 let d = self.tab().is_some_and(|t| t.diff().is_some());
+                self.pointer.menu = None;
                 self.mode = Mode::Menu { root: Root::Here(self.focus, d), path: vec![0] }
             }
             Cmd::Help => self.mode = Mode::Help { top: 0 },
@@ -763,8 +806,8 @@ impl App {
                 self.max = None;
                 self.left = Some(self.last_left);
                 self.show_git = self.repo.is_some();
-                self.wider = 0;
-                self.taller = 0
+                self.moved = Moved::default();
+                self.keep_settings()
             }
             Cmd::NextTab | Cmd::PrevTab => {
                 if !self.tabs.is_empty() {
@@ -779,6 +822,16 @@ impl App {
                 self.say("Reloaded")
             }
             Cmd::Trust => self.ask_trust(),
+            Cmd::Mouse => {
+                self.mouse = !self.mouse;
+                self.pointer = Pointer::default();
+                self.keep_settings();
+                self.say(if self.mouse {
+                    "The mouse works in Hexcomb again"
+                } else {
+                    "The mouse is off here, so your terminal can use it to select text"
+                })
+            }
             Cmd::Save => {
                 self.save(self.tab, false);
             }
@@ -845,7 +898,7 @@ impl App {
                 self.centre()
             }
             Cmd::Mark => match self.tab().and_then(Tab::diff).map(|d| &d.source) {
-                Some(Source::Review { .. }) => self.mark_change(),
+                Some(Source::Review { .. }) => self.mark_change(true),
                 Some(Source::Work) => self.tick_change(),
                 _ => self.say("This is history. Open work from the Review window to mark it"),
             },
@@ -1017,8 +1070,8 @@ impl App {
             Pane::Branches => self.branch_list,
             Pane::Log => self.log.list,
             Pane::Files => self.file_list,
-            Pane::Details => List { sel: self.message_top, top: 0 },
-            Pane::Editor => List { sel: self.tab().and_then(Tab::diff).map_or(0, |d| d.sel), top: 0 },
+            Pane::Details => List { sel: self.message_top, ..List::default() },
+            Pane::Editor => List { sel: self.tab().and_then(Tab::diff).map_or(0, |d| d.sel), ..List::default() },
             Pane::Message => List::default(),
         }
     }
@@ -1407,6 +1460,17 @@ pub fn window(sel: &mut usize, top: &mut usize, rows: usize, h: usize) -> std::o
     }
     if h > 0 && *sel >= *top + h {
         *top = *sel + 1 - h
+    }
+    *top = (*top).min(rows.saturating_sub(h));
+    *top..(*top + h).min(rows)
+}
+
+/// Like `window`, but leaves the view where the mouse wheel put it.
+pub fn view(sel: &mut usize, top: &mut usize, loose: &mut Option<usize>, rows: usize, h: usize) -> std::ops::Range<usize> {
+    *sel = (*sel).min(rows.saturating_sub(1));
+    if *loose != Some(*sel) {
+        *loose = None;
+        return window(sel, top, rows, h);
     }
     *top = (*top).min(rows.saturating_sub(h));
     *top..(*top + h).min(rows)

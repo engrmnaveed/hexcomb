@@ -1,11 +1,11 @@
-//! Hexcomb's terminal interface: keys in, picture out. Everything it knows comes from `hexcomb-app`.
+//! Hexcomb's terminal interface: keys and clicks in, picture out. Everything it knows comes from `hexcomb-app`.
 mod clip;
 mod draw;
 
 pub use draw::draw;
 
 use hexcomb_app::{
-    App, Effect,
+    App, Effect, Mouse,
     git::Repo,
     jobs::{Event as Answer, Runner},
     keys::{Key, Keymap, Press, Terminal},
@@ -14,14 +14,14 @@ use hexcomb_app::{
 use ratatui::crossterm::{
     event::{
         self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers as M,
-        KeyboardEnhancementFlags as F, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        KeyboardEnhancementFlags as F, MouseButton, MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
     terminal::supports_keyboard_enhancement,
 };
 use std::{
     collections::HashMap,
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::mpsc::{RecvTimeoutError, channel},
     thread,
@@ -31,6 +31,8 @@ use std::{
 enum Msg {
     Key(Press),
     Paste(String),
+    /// What the mouse did, where, and whether Shift was held.
+    Mouse(Mouse, u16, u16, bool),
     Redraw,
     Gone,
     Done(Answer),
@@ -82,6 +84,36 @@ pub fn translate(k: KeyEvent, every_key: bool) -> Option<Press> {
     Some(Press { key, ctrl, alt, shift })
 }
 
+/// Turns a terminal's mouse event into ours.
+pub fn point(m: MouseEvent) -> Option<Mouse> {
+    // On a Mac, Ctrl with a click means the right button.
+    let right = m.modifiers.contains(M::CONTROL);
+    let side = m.modifiers.contains(M::SHIFT);
+    Some(match m.kind {
+        MouseEventKind::Down(MouseButton::Left) if right => Mouse::Menu,
+        MouseEventKind::Down(MouseButton::Left) => Mouse::Press,
+        MouseEventKind::Down(MouseButton::Right) => Mouse::Menu,
+        MouseEventKind::Down(MouseButton::Middle) => Mouse::Middle,
+        MouseEventKind::Drag(MouseButton::Left) => Mouse::Drag,
+        MouseEventKind::Up(MouseButton::Left) => Mouse::Release,
+        MouseEventKind::ScrollDown if side => Mouse::Sideways(6),
+        MouseEventKind::ScrollUp if side => Mouse::Sideways(-6),
+        MouseEventKind::ScrollDown => Mouse::Wheel(3),
+        MouseEventKind::ScrollUp => Mouse::Wheel(-3),
+        MouseEventKind::ScrollRight => Mouse::Sideways(6),
+        MouseEventKind::ScrollLeft => Mouse::Sideways(-6),
+        _ => return None,
+    })
+}
+
+/// Asks the terminal to report clicks, drags and the wheel. Without a mouse, nothing ever arrives, so this is safe everywhere.
+/// Plain movement is left out, because it would wake Hexcomb for nothing.
+fn listen(mouse: bool) {
+    let codes = if mouse { "\x1b[?1000h\x1b[?1002h\x1b[?1006h" } else { "\x1b[?1006l\x1b[?1002l\x1b[?1000l" };
+    let mut out = io::stdout();
+    let _ = out.write_all(codes.as_bytes()).and_then(|()| out.flush());
+}
+
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default().to_lowercase()
 }
@@ -128,6 +160,7 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
         if every_key {
             let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
         }
+        listen(false);
         let _ = execute!(io::stdout(), DisableBracketedPaste);
     };
     let before = std::panic::take_hook();
@@ -162,6 +195,10 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
                     None => continue,
                 },
                 Ok(Event::Paste(t)) => Msg::Paste(t),
+                Ok(Event::Mouse(m)) => match point(m) {
+                    Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
+                    None => continue,
+                },
                 Ok(Event::Resize(..)) => Msg::Redraw,
                 Ok(_) => continue,
                 Err(_) => Msg::Gone,
@@ -174,7 +211,12 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     });
     let colour = full_colour();
     let mut end = Ok(());
+    let (mut listening, mut later) = (false, None);
     while !app.quit {
+        if listening != app.mouse {
+            listening = app.mouse;
+            listen(listening)
+        }
         for j in app.jobs.drain(..) {
             runner.submit(j)
         }
@@ -191,7 +233,8 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
             break;
         }
         // Sleeps until something happens, then handles everything waiting before drawing once.
-        let first = match rx.recv_timeout(app.next_tick().saturating_duration_since(Instant::now())) {
+        let wait = app.next_tick().saturating_duration_since(Instant::now());
+        let first = match later.take().map_or_else(|| rx.recv_timeout(wait), Ok) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => {
                 app.tick();
@@ -199,8 +242,14 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        for m in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())).take(500) {
+        for (n, m) in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())).take(500).enumerate() {
+            // A click means what the user saw, so anything that came before it is drawn first.
+            if n > 0 && matches!(m, Msg::Mouse(Mouse::Press | Mouse::Menu | Mouse::Middle, ..)) {
+                later = Some(m);
+                break;
+            }
             match m {
+                Msg::Mouse(what, x, y, shift) => app.mouse(what, x, y, shift),
                 Msg::Key(p) => app.press(p),
                 Msg::Paste(t) => app.paste(&t),
                 Msg::Done(e) => app.take(e),

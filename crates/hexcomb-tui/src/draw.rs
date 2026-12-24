@@ -1,12 +1,12 @@
 //! Draws the app in a terminal. It decides how things look, never what a key does.
 use hexcomb_app::{
-    App, Area, Body, BranchRow, Dialog, DiffLine, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Tick, count, full_date,
+    App, Area, Body, BranchRow, Dialog, DiffLine, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target, Tick, count, full_date,
     git::{FileChange, Kind, RefKind},
     jobs::Source,
     keys::{Cmd, Scope},
     menu::{self, Item},
     text::{Class, clean, width},
-    when, window, wrap,
+    view, when, window, wrap,
 };
 use ratatui::{
     Frame,
@@ -70,6 +70,10 @@ fn cut(t: &str, w: usize) -> String {
     }
     o
 }
+/// The same place, for the app, which knows nothing about this library.
+fn area(r: R) -> hexcomb_app::Rect {
+    hexcomb_app::Rect { x: r.x, y: r.y, w: r.width, h: r.height }
+}
 fn fit(t: &str, w: usize) -> String {
     let t = cut(t, w);
     let n = width(&t);
@@ -129,13 +133,20 @@ pub fn draw(f: &mut Frame, a: &mut App) {
     let b = f.buffer_mut();
     Block::new().style(s(TEXT).bg(BACK)).render(full, b);
     let panes = a.layout();
+    // Later targets lie on top of earlier ones: windows, their borders, then what is in them.
+    a.pointer.clear();
+    panes.iter().for_each(|(p, r)| a.pointer.hot(*r, Target::Window(*p)));
+    a.edges().into_iter().for_each(|(r, e)| a.pointer.hot(r, Target::Edge(e)));
     if panes.is_empty() {
         put(b, 0, 0, full.width, "Make this window a little larger");
         return;
     }
     let mut caret = None;
     for (p, r) in &panes {
-        if let Some(at) = pane(b, a, *p, R::new(r.x, r.y, r.w, r.h)) {
+        // The window at the top right of its area carries the button that hides the area.
+        let (y, x) = panes.iter().filter(|q| q.0.area() == p.area()).fold((u16::MAX, 0), |m, q| (m.0.min(q.1.y), m.1.max(q.1.x + q.1.w)));
+        let hides = a.pointer.used && p.area() != Area::Editor && r.y == y && r.x + r.w == x;
+        if let Some(at) = pane(b, a, *p, R::new(r.x, r.y, r.w, r.h), hides) {
             caret = Some(at)
         }
     }
@@ -159,7 +170,7 @@ pub fn draw(f: &mut Frame, a: &mut App) {
         _ => {}
     }
     if let Some(d) = &a.dialog {
-        caret = dialog(b, d, full)
+        caret = dialog(b, a, d, full)
     }
     if let Some(at) = caret
         && full.contains(at.into())
@@ -197,10 +208,13 @@ fn point(b: &mut Buffer, at: Pane, keep: R, full: R) {
 fn top(b: &mut Buffer, a: &App, w: u16) {
     if let Mode::Menu { root: Root::Bar(open), .. } = a.mode {
         put(b, 1, 0, 3, Span::styled("☰", s(HONEY)));
+        a.pointer.hot(hexcomb_app::Rect { x: 0, y: 0, w, h: 1 }, Target::Window(a.focus));
         let mut x = 4;
         for (i, (n, _)) in menu::MENUS.iter().enumerate() {
             put(b, x, 0, w, Span::styled(format!(" {n} "), if i == open { s(WHITE).bg(SELECT) } else { s(TEXT) }));
-            x += width(n) as u16 + 2
+            let nw = width(n) as u16 + 2;
+            a.pointer.hot(hexcomb_app::Rect { x, y: 0, w: nw, h: 1 }, Target::Bar(i));
+            x += nw
         }
         return;
     }
@@ -210,7 +224,10 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
         Span::styled(format!(" {initial} "), bold(BACK).bg(HONEY)),
         Span::styled(format!(" {} ", cut(&a.name, 40)), bold(TEXT)),
     ];
+    let mut hot = vec![(0, 4, Cmd::Menu)];
+    let so_far = |l: &[Span]| 1 + l.iter().map(|s| s.width() as u16).sum::<u16>();
     if a.repo.is_some() {
+        let from = so_far(&l);
         let head = &a.log.head;
         let branch =
             head.branch.clone().unwrap_or_else(|| head.commit.map_or("no commits yet".into(), |c| format!("at {}", &c.to_string()[..8])));
@@ -224,9 +241,12 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
                 l.push(Span::styled(format!(" ↗{}", t.ahead), s(GREEN)))
             }
         }
+        hot.push((from, so_far(&l), Cmd::Branches))
     }
     if !a.trusted() {
-        l.push(Span::styled("   Safe mode ", s(RUST)))
+        let from = so_far(&l);
+        l.push(Span::styled("   Safe mode ", s(RUST)));
+        hot.push((from, so_far(&l), Cmd::Trust))
     }
     let l = Line::from(l);
     let used = l.width() as u16 + 1;
@@ -241,14 +261,19 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
     let hint = format!("Menu {menu}   Navigate {nav} ");
     let hw = width(&hint) as u16;
     if used + hw + 2 < w {
+        let half = w - hw + width(&menu) as u16 + 6;
+        hot.extend([(w - hw, half, Cmd::Menu), (half, w, Cmd::Nav)]);
         put(b, w - hw, 0, hw, Span::styled(hint, s(DIM)))
+    }
+    for (from, to, c) in hot {
+        a.pointer.hot(hexcomb_app::Rect { x: from, y: 0, w: to - from, h: 1 }, Target::Run(c))
     }
 }
 
 fn strip(b: &mut Buffer, a: &App, r: R) {
     let here = a.here();
     let git = a.repo.is_some();
-    let mut item = |y: u16, key: &str, icon: &str, on: bool, focus: bool, alert: bool| {
+    let mut item = |y: u16, p: Pane, key: &str, icon: &str, on: bool, focus: bool, alert: bool| {
         let st = if focus {
             s(WHITE).bg(SELECT)
         } else if on {
@@ -257,6 +282,7 @@ fn strip(b: &mut Buffer, a: &App, r: R) {
             s(DIM)
         };
         if y > 0 && y + 1 < r.height {
+            a.pointer.hot(hexcomb_app::Rect { x: 0, y, w: 4, h: 1 }, Target::Icon(p));
             put(
                 b,
                 0,
@@ -270,11 +296,11 @@ fn strip(b: &mut Buffer, a: &App, r: R) {
     let l = |x: Left| (a.left == Some(x) || here.left() == Some(x), here.left() == Some(x));
     let (p, v, m) = (l(Left::Project), l(Left::Review), l(Left::Commit));
     let todo = a.review.works.iter().any(|w| a.work_todo(w).1 > 0);
-    item(2, "1", "▤", p.0, p.1, false);
+    item(2, Pane::Project, "1", "▤", p.0, p.1, false);
     if git {
-        item(4, "2", "◎", v.0, v.1, todo);
-        item(6, "0", "✓", m.0, m.1, !a.commit.status.is_empty());
-        item(r.height.saturating_sub(3), "9", "⎇", a.show_git, here.area() == Area::Git, false)
+        item(4, Pane::Review, "2", "◎", v.0, v.1, todo);
+        item(6, Pane::Commit, "0", "✓", m.0, m.1, !a.commit.status.is_empty());
+        item(r.height.saturating_sub(3), Pane::Log, "9", "⎇", a.show_git, here.area() == Area::Git, false)
     }
 }
 
@@ -403,7 +429,7 @@ fn marked(t: &str, find: &str, st: Style) -> Vec<Span<'static>> {
 }
 
 /// Draws one window. Returns where the text cursor belongs, if it is in there.
-fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
+fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R, hides: bool) -> Option<(u16, u16)> {
     let focus = a.focus == p && !matches!(a.mode, Mode::Nav { .. }) && a.dialog.is_none();
     let head = if focus { bold(TEXT) } else { s(DIM) };
     let left = match p {
@@ -411,6 +437,12 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
         Pane::Editor => tabs(a, r, focus),
         _ => vec![Span::styled(format!(" {} ", p.title()), head)],
     };
+    if p != Pane::Editor || a.tabs.is_empty() {
+        let w = left.iter().map(|s| s.width() as u16).sum::<u16>().min(r.width.saturating_sub(2));
+        a.pointer.hot(area(R::new(r.x + 1, r.y, w, 1)), Target::Title(p))
+    }
+    // What stands at the right of the title, and what a click on each part does.
+    let mut ends: Vec<(Span, Option<Target>)> = vec![];
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(s(if focus { BLUE } else { EDGE }))
@@ -427,21 +459,34 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
         };
         let days = f.days.map_or(String::new(), |d| if d == 1 { "last day".into() } else { format!("last {d} days") });
         if r.width > 80 || !f.is_empty() {
-            block = block.title(
-                Line::from(vec![
-                    chip("Text", &f.text),
-                    chip("Branch", &f.branch),
-                    chip("User", &f.user),
-                    chip("Date", &days),
-                    chip("Path", &f.path),
-                ])
-                .right_aligned(),
-            )
+            ends.extend([
+                (chip("Text", &f.text), Some(Target::Run(Cmd::FilterText))),
+                (chip("Branch", &f.branch), Some(Target::Run(Cmd::FilterBranch))),
+                (chip("User", &f.user), Some(Target::Run(Cmd::FilterUser))),
+                (chip("Date", &days), Some(Target::Run(Cmd::FilterDays))),
+                (chip("Path", &f.path), Some(Target::Run(Cmd::FilterPath))),
+            ])
         }
     }
     if p == Pane::Commit && !a.commit.status.is_empty() {
         let n = a.commit.status.iter().filter(|s| s.staged).count();
-        block = block.title(Line::styled(format!(" {n} of {} ticked ", a.commit.status.len()), s(DIM)).right_aligned())
+        ends.push((Span::styled(format!(" {n} of {} ticked ", a.commit.status.len()), s(DIM)), None))
+    }
+    if hides {
+        ends.push((Span::styled(" × ", s(DIM)), Some(Target::Hide(p.area()))))
+    }
+    if !ends.is_empty() {
+        let mut x = r.right().saturating_sub(1 + ends.iter().map(|e| e.0.width() as u16).sum::<u16>());
+        for (t, to) in &ends {
+            let w = t.width() as u16;
+            if let Some(to) = to
+                && x > r.x
+            {
+                a.pointer.hot(area(R::new(x, r.y, w, 1)), *to)
+            }
+            x += w
+        }
+        block = block.title(Line::from(ends.into_iter().map(|e| e.0).collect::<Vec<_>>()).right_aligned())
     }
     let i = block.inner(r);
     block.render(r, b);
@@ -457,8 +502,9 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
     };
     match p {
         Pane::Project => {
-            for (y, k) in window(&mut a.tree_list.sel, &mut a.tree_list.top, a.tree.len(), h).enumerate() {
+            for (y, k) in a.tree_list.view(a.tree.len(), h).enumerate() {
                 let t = &a.tree[k];
+                spot(a, p, i, y, k, t.dir.then_some(t.depth as u16 * 2));
                 let col = match a.colour_of(&t.path) {
                     None => TEXT,
                     Some(None) => RUST,
@@ -479,8 +525,10 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
                 quiet(b, "Looking for work to review…")
             }
             let n = a.review.rows.len();
-            for (y, k) in window(&mut a.review.list.sel, &mut a.review.list.top, n, h).enumerate() {
+            for (y, k) in a.review.list.view(n, h).enumerate() {
                 let on = k == a.review.list.sel;
+                let folds = matches!(a.review.rows[k], ReviewRow::Work(w) if !a.review.works[w].files.is_empty());
+                spot(a, p, i, y, k, folds.then_some(0));
                 work_row(b, a, i, y, a.review.rows[k], on, focus, &find)
             }
         }
@@ -488,8 +536,9 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
             if a.commit.rows.is_empty() {
                 quiet(b, if a.commit.loaded { "Nothing to commit. All your work is saved in Git." } else { "Looking for changes…" })
             }
-            for (y, k) in window(&mut a.commit.list.sel, &mut a.commit.list.top, a.commit.rows.len(), h).enumerate() {
+            for (y, k) in a.commit.list.view(a.commit.rows.len(), h).enumerate() {
                 let t = &a.commit.rows[k];
+                spot(a, p, i, y, k, Some(t.depth as u16 * 2));
                 let (tick, col) = match a.tick_of(&t.files) {
                     Tick::On => ("[✓] ", GREEN),
                     Tick::Part => ("[–] ", HONEY),
@@ -506,7 +555,8 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
                 quiet(b, "This folder isn't a Git project.")
             }
             let n = a.branch_rows.len();
-            for (y, k) in window(&mut a.branch_list.sel, &mut a.branch_list.top, n, h).enumerate() {
+            for (y, k) in a.branch_list.view(n, h).enumerate() {
+                spot(a, p, i, y, k, matches!(a.branch_rows[k], BranchRow::Group(..)).then_some(0));
                 let l = branch_row(a, a.branch_rows[k], w, &find);
                 row(b, i, y, k == a.branch_list.sel, focus, l)
             }
@@ -518,10 +568,11 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
             {
                 quiet(b, if a.details.contains_key(&c.id) { "No changed files" } else { "Loading…" })
             }
+            let range = a.file_list.view(a.file_rows.len(), h);
             let kinds: Option<&Vec<FileChange>> = a.selected_commit().and_then(|c| a.details.get(&c.id));
-            let rows = &a.file_rows;
-            for (y, k) in window(&mut a.file_list.sel, &mut a.file_list.top, rows.len(), h).enumerate() {
-                let t = &rows[k];
+            for (y, k) in range.enumerate() {
+                let t = &a.file_rows[k];
+                spot(a, p, i, y, k, None);
                 let mut l = vec![Span::raw("  ".repeat(t.depth))];
                 file_name(&mut l, t, kinds.and_then(|d| d.get(t.files[0])).filter(|_| t.leaf).map(|f| f.kind), &find);
                 row(b, i, y, k == a.file_list.sel, focus, l)
@@ -531,6 +582,16 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R) -> Option<(u16, u16)> {
         Pane::Editor => return editor(b, a, i, focus),
     }
     None
+}
+
+/// Says where a row is, and where its triangle or box is, if it has one.
+fn spot(a: &App, p: Pane, i: R, y: usize, k: usize, fold: Option<u16>) {
+    let y = i.y + y as u16;
+    a.pointer.hot(area(R::new(i.x, y, i.width, 1)), Target::Row(p, k));
+    if let Some(x) = fold {
+        let x = x.min(i.width);
+        a.pointer.hot(area(R::new(i.x + x, y, (i.width - x).min(if p == Pane::Commit { 4 } else { 2 }), 1)), Target::Fold(p, k))
+    }
 }
 
 fn file_name(l: &mut Vec<Span<'static>>, t: &hexcomb_app::TreeRow, kind: Option<Kind>, find: &str) {
@@ -666,12 +727,13 @@ fn log(b: &mut Buffer, a: &mut App, i: R, focus: bool, find: &str) {
         };
         return put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled(cut(&t, w - 1), s(DIM)));
     }
-    let range = window(&mut a.log.list.sel, &mut a.log.list.top, n, h);
+    let range = a.log.list.view(n, h);
     let cells = a.log.graph.cells(&a.log.history, range.clone());
     let gw = cells.iter().map(Vec::len).max().unwrap_or(1).min(if w > 110 { 24 } else { 12 }) + 2;
     let (aw, dw) = (if w >= 84 { 17 } else { 0 }, if w >= 60 { 23 } else { 0 });
     let head = a.log.head.commit.and_then(|c| a.log.history.row(c));
     for (y, k) in range.enumerate() {
+        spot(a, Pane::Log, i, y, k, None);
         let Some(c) = a.commit_at(k) else { continue };
         let at = a.log.graph.row(k);
         let on = k == a.log.list.sel;
@@ -738,14 +800,15 @@ fn details(b: &mut Buffer, a: &mut App, i: R) {
 fn message(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> {
     let m = &a.commit;
     let h = i.height.saturating_sub(1).max(1);
-    let at = m.message.caret;
-    let top = (at.line + 1).saturating_sub(h as usize);
-    let side = (width(&m.message.lines()[at.line][..at.at]) + 3).saturating_sub(i.width as usize);
+    let caret = m.message.caret;
+    let top = (caret.line + 1).saturating_sub(h as usize);
+    let side = (width(&m.message.lines()[caret.line][..caret.at]) + 3).saturating_sub(i.width as usize);
     if m.message.lines().iter().all(|l| l.is_empty()) {
         put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("What did you change, and why?", s(FAINT)))
     }
     let sel = m.message.selection();
     for (y, l) in m.message.lines().iter().enumerate().skip(top).take(h as usize) {
+        a.pointer.hot(area(R::new(i.x + 1, i.y + (y - top) as u16, i.width.saturating_sub(1), 1)), Target::Text(Pane::Message, y, side));
         code(b, R::new(i.x + 1, i.y + (y - top) as u16, i.width.saturating_sub(1), 1), l, &[], side, &selected(sel, y, l), s(TEXT))
     }
     if i.height > 1 {
@@ -753,22 +816,20 @@ fn message(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)>
         let btn = |t: String, me: Spot| {
             Span::styled(format!(" {t} "), if focus && m.spot == me { s(WHITE).bg(SELECT) } else { s(TEXT).bg(REST) })
         };
-        put(
-            b,
-            i.x,
-            y,
-            i.width,
-            Line::from(vec![
-                btn(format!("[{}] Amend", if m.amend { "✓" } else { " " }), Spot::Amend),
-                Span::raw(" "),
-                btn("Commit".into(), Spot::Commit),
-                Span::raw(" "),
-                btn(if i.width < 44 { "Push".into() } else { "Commit and Push".into() }, Spot::Push),
-            ]),
-        )
+        let mut x = i.x;
+        for (t, me) in [
+            (btn(format!("[{}] Amend", if m.amend { "✓" } else { " " }), Spot::Amend), Spot::Amend),
+            (btn("Commit".into(), Spot::Commit), Spot::Commit),
+            (btn(if i.width < 44 { "Push".into() } else { "Commit and Push".into() }, Spot::Push), Spot::Push),
+        ] {
+            let w = (t.width() as u16).min(i.right().saturating_sub(x));
+            put(b, x, y, w, t);
+            a.pointer.hot(area(R::new(x, y, w, 1)), Target::Control(me));
+            x += w + 1
+        }
     }
     (focus && m.spot == Spot::Text)
-        .then(|| (i.x + 1 + (width(&m.message.lines()[at.line][..at.at]) - side) as u16, i.y + (at.line - top) as u16))
+        .then(|| (i.x + 1 + (width(&m.message.lines()[caret.line][..caret.at]) - side) as u16, i.y + (caret.line - top) as u16))
 }
 
 fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
@@ -776,7 +837,8 @@ fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
         return vec![Span::styled(" Editor ", if focus { bold(TEXT) } else { s(DIM) })];
     }
     // Start late enough that the current tab always fits.
-    let name = |i: usize| format!(" {}{} ", cut(&a.tabs[i].title, 36), if a.tabs[i].dirty() { " ●" } else { "" });
+    let close = if a.pointer.used { "× " } else { "" };
+    let name = |i: usize| format!(" {}{} {close}", cut(&a.tabs[i].title, 36), if a.tabs[i].dirty() { " ●" } else { "" });
     let room = (r.width as usize).saturating_sub(6);
     let mut first = a.tab;
     let mut used = width(&name(a.tab));
@@ -789,6 +851,7 @@ fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
         out.push(Span::styled("‹", s(DIM)))
     }
     let mut used = 0;
+    let mut x = r.x + 1 + u16::from(first > 0);
     for i in first..a.tabs.len() {
         let n = name(i);
         used += width(&n) + 1;
@@ -806,7 +869,15 @@ fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
         } else {
             s(TEXT).add_modifier(Modifier::UNDERLINED)
         };
-        out.push(Span::styled(n, st))
+        x += u16::from(i > first);
+        let w = (width(&n) as u16).min(r.right().saturating_sub(x + 1));
+        a.pointer.hot(area(R::new(x, r.y, w, 1)), Target::Tab(i));
+        if a.pointer.used && w > 3 {
+            a.pointer.hot(area(R::new(x + w - 2, r.y, 2, 1)), Target::CloseTab(i))
+        }
+        x += w;
+        out.push(Span::styled(n.strip_suffix(close).unwrap_or(&n).to_string(), st));
+        out.push(Span::styled(close, s(DIM)))
     }
     out
 }
@@ -906,17 +977,21 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
     }
     let caret = f.buffer.caret;
     let col = width(&lines[caret.line][..caret.at]);
-    if col < t.side {
-        t.side = col.saturating_sub(4)
-    }
-    if col >= t.side + room {
-        t.side = col + 5 - room.min(col + 5)
-    }
     let mut line = caret.line;
-    let range = window(&mut line, &mut t.top, lines.len(), h);
+    let range = view(&mut line, &mut t.top, &mut t.loose, lines.len(), h);
+    if t.loose.is_none() {
+        if col < t.side {
+            t.side = col.saturating_sub(4)
+        }
+        if col >= t.side + room {
+            t.side = col + 5 - room.min(col + 5)
+        }
+    }
     let sel = f.buffer.selection();
-    for (y, k) in range.enumerate() {
+    for (y, k) in range.clone().enumerate() {
         let yy = i.y + y as u16;
+        a.pointer.hot(area(R::new(i.x, yy, gutter.min(i.width), 1)), Target::Text(Pane::Editor, k, NONE));
+        a.pointer.hot(area(R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1)), Target::Text(Pane::Editor, k, t.side));
         let here = k == caret.line;
         if here && focus {
             b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(c(0x21242b)))
@@ -932,7 +1007,8 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
             s(TEXT),
         )
     }
-    (focus && col >= t.side).then(|| (i.x + gutter + (col - t.side) as u16, i.y + (caret.line - t.top) as u16))
+    (focus && range.contains(&caret.line) && (t.side..t.side + room + 1).contains(&col))
+        .then(|| (i.x + gutter + (col - t.side) as u16, i.y + (caret.line - t.top) as u16))
 }
 
 fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
@@ -971,11 +1047,12 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
     let digits = d.data.old.lines().max(d.data.new.lines()).to_string().len().max(3);
     let two = !d.unified && w >= 60;
     let n = d.lines.len();
-    let range = window(&mut d.sel, &mut t.top, n, h);
+    let range = view(&mut d.sel, &mut t.top, &mut t.loose, n, h);
     let now = d.change();
     for (y, k) in range.enumerate() {
         let yy = i.y + y as u16;
         let here = k == d.sel && focus;
+        a.pointer.hot(area(R::new(i.x, yy, i.width, 1)), Target::Row(Pane::Editor, k));
         let r = match &d.lines[k] {
             DiffLine::Note { text, last, .. } => {
                 b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(if here { SELECT } else { c(0x2b2718) }));
@@ -990,6 +1067,10 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             }
             DiffLine::Code(r) => *r,
         };
+        if r.change.is_some() && !matches!(d.source, Source::Commit { .. }) {
+            let x = if two { (i.width - 3) / 2 } else { 0 };
+            a.pointer.hot(area(R::new(i.x + x, yy, 3, 1)), Target::Mark(k))
+        }
         let ok = r.change.is_some_and(|c| done.get(c) == Some(&true));
         let kind = r.change.map(|c| &d.data.changes[c]);
         let both = kind.is_some_and(|c| !c.old.is_empty() && !c.new.is_empty());
@@ -1078,8 +1159,9 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
 
 // ---- Things that open over the windows ---------------------------------------------------------------------------------
 
-fn popup(b: &mut Buffer, r: R, t: &str) -> R {
+fn popup(b: &mut Buffer, a: &App, r: R, t: &str) -> R {
     let r = r.intersection(b.area);
+    a.pointer.hot(area(r), Target::Popup);
     Clear.render(r, b);
     let k = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1094,6 +1176,7 @@ fn popup(b: &mut Buffer, r: R, t: &str) -> R {
 fn menus(b: &mut Buffer, a: &App, root: Root, path: &[usize], panes: &[(Pane, hexcomb_app::Rect)]) {
     let (mut x, mut y) = match root {
         Root::Bar(i) => (4 + menu::MENUS[..i].iter().map(|m| width(m.0) as u16 + 2).sum::<u16>(), 1),
+        Root::Here(..) if a.pointer.menu.is_some() => a.pointer.menu.unwrap_or_default(),
         Root::Here(p, _) => panes.iter().find(|x| x.0 == p).map_or((4, 1), |(_, r)| {
             (r.x + 4, (r.y + 2 + (a.list_of(p).sel.saturating_sub(a.list_of(p).top) as u16).min(r.h / 2)).min(b.area.height / 2))
         }),
@@ -1107,7 +1190,7 @@ fn menus(b: &mut Buffer, a: &App, root: Root, path: &[usize], panes: &[(Pane, he
         let h = items.len() as u16 + 2;
         x = x.min(b.area.width.saturating_sub(w));
         y = y.min(b.area.height.saturating_sub(h + 1)).max(1);
-        let i = popup(b, R::new(x, y, w, h), "");
+        let i = popup(b, a, R::new(x, y, w, h), "");
         let sel = path[d - 1];
         let room = i.height as usize;
         let skip = if sel != NONE && sel >= room { sel + 1 - room } else { 0 };
@@ -1116,6 +1199,7 @@ fn menus(b: &mut Buffer, a: &App, root: Root, path: &[usize], panes: &[(Pane, he
                 put(b, i.x, i.y + (n - skip) as u16, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
                 continue;
             }
+            a.pointer.hot(area(R::new(i.x, i.y + (n - skip) as u16, i.width, 1)), Target::Item(d, n));
             let off = match it {
                 Item::Later(_) => true,
                 Item::Run(c) => a.why_not(*c).is_some(),
@@ -1166,7 +1250,7 @@ fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
         Picking::Branch => " Switch to Branch ",
         Picking::BranchFilter => " Show Only This Branch ",
     };
-    let i = popup(b, centred(full, (full.width * 6 / 10).clamp(50, 110), (full.height * 6 / 10).max(10)), title);
+    let i = popup(b, a, centred(full, (full.width * 6 / 10).clamp(50, 110), (full.height * 6 / 10).max(10)), title);
     if i.height < 3 {
         return None;
     }
@@ -1211,6 +1295,7 @@ fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
         let room = (list.width as usize).saturating_sub(width(&name) + width(&key) + 6);
         l.push(Span::styled(format!("   {}", cut(&more, room)), s(DIM)));
         row(b, list, y, k == was, true, l);
+        a.pointer.hot(area(R::new(list.x, list.y + y as u16, list.width, 1)), Target::Choice(k));
         right(b, R::new(list.x, list.y, list.width.saturating_sub(1), 1), list.y + y as u16, Line::styled(key, s(DIM)))
     }
     at
@@ -1218,7 +1303,7 @@ fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
 
 fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     let f = &a.finder;
-    let i = popup(b, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), " Find in Files ");
+    let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), " Find in Files ");
     if i.height < 4 {
         return None;
     }
@@ -1227,6 +1312,11 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     let fw = flags.width() as u16;
     put(b, i.x + 1, i.y, 2, Span::styled("⌕", s(HONEY)));
     let at = field(b, R::new(i.x + 3, i.y, i.width.saturating_sub(fw + 5), 1), &f.field, true);
+    let mut x = i.right().saturating_sub(fw);
+    for (n, t) in flags.spans.iter().enumerate() {
+        a.pointer.hot(area(R::new(x, i.y, t.width() as u16, 1)), Target::Switch(n as u8));
+        x += t.width() as u16
+    }
     right(b, R::new(i.x, i.y, i.width, 1), i.y, flags);
     let info = if let Some(p) = &f.problem {
         Span::styled(format!(" {p} "), s(RED))
@@ -1251,6 +1341,7 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     let (mut sel, mut top) = (f.sel, 0);
     for (y, k) in window(&mut sel, &mut top, f.hits.len(), list.height as usize).enumerate() {
         let h = &f.hits[k];
+        a.pointer.hot(area(R::new(list.x, list.y + y as u16, list.width, 1)), Target::Choice(k));
         let place = format!("{}:{} ", cut(&clean(&h.path), list.width as usize / 2), h.line);
         let pw = width(&place) as u16;
         row(b, list, y, k == sel, true, "");
@@ -1261,7 +1352,7 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     at
 }
 
-fn dialog(b: &mut Buffer, d: &Dialog, full: R) -> Option<(u16, u16)> {
+fn dialog(b: &mut Buffer, a: &App, d: &Dialog, full: R) -> Option<(u16, u16)> {
     let w = 74.min(full.width.saturating_sub(2));
     let inner = w.saturating_sub(4) as usize;
     let body: Vec<String> = d.body.iter().flat_map(|l| wrap(l, inner.max(1))).collect();
@@ -1271,7 +1362,7 @@ fn dialog(b: &mut Buffer, d: &Dialog, full: R) -> Option<(u16, u16)> {
     let bh = if stack { d.buttons.len() as u16 } else { 1 };
     let extra = u16::from(!body.is_empty()) + if fh > 0 { fh + 1 } else { 0 };
     let r = centred(full, w, body.len() as u16 + extra + bh + 3);
-    let i = popup(b, r, &format!(" {} ", cut(&clean(&d.title), inner.saturating_sub(2))));
+    let i = popup(b, a, r, &format!(" {} ", cut(&clean(&d.title), inner.saturating_sub(2))));
     let mut y = i.y;
     let last = i.bottom().saturating_sub(bh);
     let room = last.saturating_sub(y + extra) as usize;
@@ -1284,13 +1375,14 @@ fn dialog(b: &mut Buffer, d: &Dialog, full: R) -> Option<(u16, u16)> {
     if !body.is_empty() {
         y += 1
     }
-    let mut at = None;
+    let mut caret = None;
     if let Some(f) = &d.field
         && y + fh <= last
     {
         let r = R::new(i.x + 1, y, i.width.saturating_sub(2), fh);
         b.set_style(r, Style::new().bg(c(0x17181c)));
-        at = field(b, R::new(r.x + 1, r.y, r.width.saturating_sub(2), fh), f, d.in_field);
+        a.pointer.hot(area(r), Target::Field);
+        caret = field(b, R::new(r.x + 1, r.y, r.width.saturating_sub(2), fh), f, d.in_field);
         if f.lines {
             put(b, i.x + 1, y + fh, i.width.saturating_sub(2), Span::styled("Enter saves. Ctrl+J starts a new line.", s(DIM)))
         }
@@ -1307,13 +1399,15 @@ fn dialog(b: &mut Buffer, d: &Dialog, full: R) -> Option<(u16, u16)> {
         };
         let yy = if stack { last + n as u16 } else { last };
         if yy < i.bottom() {
-            put(b, x, yy, i.right().saturating_sub(x), Span::styled(format!(" {t} "), st))
+            let w = (width(t) as u16 + 2).min(i.right().saturating_sub(x));
+            a.pointer.hot(area(R::new(x, yy, w, 1)), Target::Button(n));
+            put(b, x, yy, w, Span::styled(format!(" {t} "), st))
         }
         if !stack {
             x += width(t) as u16 + 3
         }
     }
-    at
+    caret
 }
 
 fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
@@ -1341,12 +1435,25 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         }
         l.push(Default::default())
     }
+    if a.mouse {
+        let lines = [
+            ("Click, double click", "Choose something, or open it"),
+            ("Right click", "What can be done with it"),
+            ("Wheel", "Scroll what is under the pointer"),
+            ("Drag a border", "Make a window larger or smaller"),
+            ("Click a window's icon", "Open or hide it"),
+            ("Shift and drag", "Select text with the terminal. Some Mac terminals use Option or Fn"),
+        ];
+        l.push(("WITH A MOUSE".into(), String::new()));
+        l.extend(lines.map(|(k, t)| (k.into(), t.into())));
+        l.push(Default::default())
+    }
     let hidden = Cmd::ALL.iter().any(|c| a.keymap.all(*c).iter().any(|k| !a.term.passes(k.0)));
     if hidden {
         l.push(("Some other keys don't reach apps in this terminal, so they are left out here.".into(), String::new()))
     }
     l.push(("Every action is also in the menu, and Find Action finds it by name.".into(), String::new()));
-    let i = popup(b, centred(full, 92, full.height), " Keyboard Help ");
+    let i = popup(b, a, centred(full, 92, full.height), " Keyboard Help ");
     let h = i.height as usize;
     let top = top.min(l.len().saturating_sub(h));
     for (y, (k, t)) in l.iter().skip(top).take(h).enumerate() {

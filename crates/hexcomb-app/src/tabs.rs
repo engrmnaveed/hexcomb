@@ -16,6 +16,8 @@ pub struct Tab {
     pub body: Body,
     pub top: usize,
     pub side: usize,
+    /// As in `List`: the mouse wheel moved the view away from this line.
+    pub loose: Option<usize>,
 }
 pub enum Body {
     File(Box<FileView>),
@@ -72,6 +74,13 @@ impl DiffView {
 }
 
 impl Tab {
+    /// The line the user is on.
+    pub(crate) fn at(&self) -> usize {
+        match &self.body {
+            Body::File(f) => f.buffer.caret.line,
+            Body::Diff(d) => d.sel,
+        }
+    }
     pub fn dirty(&self) -> bool {
         matches!(&self.body, Body::File(f) if f.buffer.dirty())
     }
@@ -120,7 +129,7 @@ impl App {
     fn add_tab(&mut self, path: &str, title: String, body: Body) -> usize {
         self.ids += 1;
         let at = (self.tab + 1).min(self.tabs.len());
-        self.tabs.insert(at, Tab { id: self.ids, path: path.into(), title, body, top: 0, side: 0 });
+        self.tabs.insert(at, Tab { id: self.ids, path: path.into(), title, body, top: 0, side: 0, loose: None });
         self.tab = at;
         at
     }
@@ -165,10 +174,8 @@ impl App {
     pub(crate) fn centre(&mut self) {
         let page = self.page(Pane::Editor);
         if let Some(t) = self.tab_mut() {
-            let at = match &t.body {
-                Body::File(f) => f.buffer.caret.line,
-                Body::Diff(d) => d.sel,
-            };
+            let at = t.at();
+            t.loose = None;
             if at < t.top || at >= t.top + page {
                 t.top = at.saturating_sub(page / 3)
             }
