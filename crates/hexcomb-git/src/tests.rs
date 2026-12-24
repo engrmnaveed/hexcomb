@@ -49,8 +49,15 @@ fn folder() -> Temp {
     for (k, v) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")] {
         git(&d, &["config", k, v], "");
     }
-    Temp(d.canonicalize().unwrap())
+    // Git for Windows changes line endings unless told otherwise, and these tests compare exact bytes.
+    git(&d, &["config", "core.autocrlf", "false"], "");
+    Temp(crate::real(&d).unwrap())
 }
+
+/// Names that need care. Windows doesn't allow the worst ones.
+const QUOTED: &str = if cfg!(windows) { "new 'name'" } else { "new \"name\"" };
+const BROKEN: &str = if cfg!(windows) { "dir/é line" } else { "dir/é\nline" };
+const PATTERN: &str = if cfg!(windows) { "[b]b" } else { "[b]*" };
 
 fn write(d: &Temp, path: &str, text: &str) {
     let p = d.0.join(path);
@@ -252,8 +259,8 @@ fn status_understands_every_kind_of_change_and_odd_names() {
     git(&d.0, &["add", "both"], "");
     write(&d, "both", "more\n");
     std::fs::remove_file(d.0.join("gone")).unwrap();
-    git(&d.0, &["mv", "old name", "new \"name\""], "");
-    write(&d, "dir/é\nline", "new\n");
+    git(&d.0, &["mv", "old name", QUOTED], "");
+    write(&d, BROKEN, "new\n");
     let r = Repo::open(&d.0).unwrap();
     let s = r.status(&d.0).unwrap();
     let got: Vec<_> = s.iter().map(|s| (s.path.as_str(), s.kind, s.staged, s.unstaged)).collect();
@@ -262,22 +269,16 @@ fn status_understands_every_kind_of_change_and_odd_names() {
         [
             ("both", Kind::Changed, true, true),
             ("changed", Kind::Changed, false, true),
-            ("dir/é\nline", Kind::New, false, true),
+            (BROKEN, Kind::New, false, true),
             ("gone", Kind::Deleted, false, true),
-            ("new \"name\"", Kind::Renamed, true, false)
+            (QUOTED, Kind::Renamed, true, false)
         ]
     );
     assert_eq!(s[4].was.as_deref(), Some("old name"));
     let all = r.changed_since(&d.0, base).unwrap();
     assert_eq!(
         all.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(),
-        [
-            ("both", Kind::Changed),
-            ("changed", Kind::Changed),
-            ("dir/é\nline", Kind::New),
-            ("gone", Kind::Deleted),
-            ("new \"name\"", Kind::Renamed)
-        ]
+        [("both", Kind::Changed), ("changed", Kind::Changed), (BROKEN, Kind::New), ("gone", Kind::Deleted), (QUOTED, Kind::Renamed)]
     );
 }
 
@@ -328,7 +329,7 @@ fn opening_a_hostile_project_runs_nothing() {
 fn staging_and_committing_use_the_users_own_git() {
     let d = folder();
     write(&d, "a", "1\n2\n3\n");
-    write(&d, "[b]*", "1\n");
+    write(&d, PATTERN, "1\n");
     write(&d, "bb", "1\n");
     save(&d, "one");
     let r = trusted(&d);
@@ -336,9 +337,9 @@ fn staging_and_committing_use_the_users_own_git() {
     r.stage_text(&d.0, "a", 0o100755, "one\n2\n3\n").unwrap();
     assert_eq!(git(&d.0, &["diff", "--cached", "--numstat"], "").trim(), "1\t1\ta");
     assert_eq!(std::fs::read_to_string(d.0.join("a")).unwrap(), "one\n2\nthree\n");
-    write(&d, "[b]*", "2\n");
+    write(&d, PATTERN, "2\n");
     write(&d, "bb", "2\n");
-    r.stage(&d.0, &["[b]*".into()]).unwrap();
+    r.stage(&d.0, &[PATTERN.into()]).unwrap();
     assert!(!r.status(&d.0).unwrap().iter().find(|s| s.path == "bb").unwrap().staged, "names are never patterns");
     write(&d, ".git/hooks/commit-msg", "#!/bin/sh\ngrep -q ok \"$1\" || { echo 'Say ok first' >&2; exit 1; }\n");
     #[cfg(unix)]
@@ -404,7 +405,7 @@ fn worktrees_and_remotes() {
     assert_eq!(std::fs::read_to_string(d.0.join("a")).unwrap(), "2\n");
     let side = d.0.with_extension("side");
     git(&d.0, &["worktree", "add", "-q", "-b", "agent/x", side.to_str().unwrap(), &one.to_string()], "");
-    let side = Temp(side.canonicalize().unwrap());
+    let side = Temp(crate::real(&side).unwrap());
     let w = r.worktrees().unwrap();
     assert_eq!(
         w.iter().map(|w| (w.path.clone(), w.head.branch.as_deref(), w.main)).collect::<Vec<_>>(),

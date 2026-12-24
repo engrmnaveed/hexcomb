@@ -121,7 +121,7 @@ fn project(name: &str, files: usize, commits: usize) -> Temp {
     assert!(c.wait().unwrap().success());
     git(&["reset", "-q", "--hard"]);
     git(&["gc", "-q"]);
-    Temp(d.canonicalize().unwrap())
+    Temp(hexcomb_app::git::real(&d).unwrap())
 }
 
 struct Desk {

@@ -28,9 +28,10 @@ function Install-Hexcomb {
     # The user's own PATH, with names such as %USERPROFILE% left as they are.
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    $folders = @($path -split ';' | Where-Object { $_ })
-    function Save-Path([string[]]$Folders) {
-        $key.SetValue('Path', ($Folders -join ';'), 'ExpandString')
+    $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
+    $folders = $path -split ';'
+    function Save-Path([string]$New) {
+        $key.SetValue('Path', $New, $kind)
         # This also tells Windows, so that new windows know about it.
         [Environment]::SetEnvironmentVariable('HexcombInstaller', '1', 'User')
         [Environment]::SetEnvironmentVariable('HexcombInstaller', $null, 'User')
@@ -44,7 +45,9 @@ function Install-Hexcomb {
         }
         else { Write-Host "Hexcomb is not in $To" }
         if ($folders -contains $To) {
-            Save-Path ($folders | Where-Object { $_ -ne $To })
+            # Everything else stays exactly as it is, even an empty entry.
+            $us = [regex]::Escape($To)
+            Save-Path ($path -replace "(?<=^|;)$us;", '' -replace ";?(?<=^|;)$us$", '')
             Write-Host 'Took it out of your PATH'
         }
         $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
@@ -52,7 +55,8 @@ function Install-Hexcomb {
         return
     }
 
-    $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    # This program may run in emulation, so ask about the computer and not about the program.
+    $cpu = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
     $target = switch ($cpu) {
         'AMD64' { 'x86_64-pc-windows-msvc' }
         'ARM64' { 'aarch64-pc-windows-msvc' }
@@ -93,7 +97,7 @@ function Install-Hexcomb {
     finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
     if ($folders -notcontains $To) {
-        Save-Path ($folders + $To)
+        Save-Path $(if ($path -eq '') { $To } elseif ($path.EndsWith(';')) { "$path$To;" } else { "$path;$To" })
         Write-Host 'Added it to your PATH'
     }
     if (($env:Path -split ';') -notcontains $To) { $env:Path = "$env:Path;$To" }

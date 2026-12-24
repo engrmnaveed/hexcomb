@@ -9,7 +9,8 @@ $ProgressPreference = 'SilentlyContinue'
 $work = Join-Path ([IO.Path]::GetTempPath()) "hexcomb-check-$([guid]::NewGuid())"
 $to = Join-Path $work 'my tools'
 function Read-UserPath { [string][Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
-$before = Read-UserPath
+function Write-UserPath([string]$Path) { [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true).SetValue('Path', $Path, 'ExpandString') }
+$original = Read-UserPath
 $script = Invoke-RestMethod "$From/scripts/install.ps1"
 function Invoke-Installer([hashtable]$With = @{}, [string]$Source = $From) {
     $env:HEXCOMB_FROM = $Source
@@ -45,7 +46,15 @@ try {
 
     $said = Invoke-Installer @{ Uninstall = $true }
     Assert 'removes itself' (-not (Test-Path $exe)) $said
-    Assert 'leaves the PATH exactly as it was' ((Read-UserPath) -eq $before) $said
+    Assert 'leaves the PATH exactly as it was' ((Read-UserPath) -ceq $original) $said
+    foreach ($odd in '', 'C:\a', 'C:\a;', '%USERPROFILE%\bin;;C:\b;', ';C:\a') {
+        Write-UserPath $odd
+        Invoke-Installer | Out-Null
+        $there = @((Read-UserPath) -split ';' | Where-Object { $_ -eq $to }).Count
+        $said = Invoke-Installer @{ Uninstall = $true }
+        Assert "puts back a PATH such as '$odd'" ($there -eq 1 -and (Read-UserPath) -ceq $odd) "it is now '$(Read-UserPath)'"
+    }
+    Write-UserPath $original
 
     # The command people paste. Without options it uses the usual folder, so only an unused one is tried.
     if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Hexcomb'))) {
@@ -55,14 +64,12 @@ try {
         Assert 'works from Command Prompt' ((& $usual --version) -eq $is) $said
         $to = Split-Path $usual
         $said = Invoke-Installer @{ Uninstall = $true }
-        Assert 'leaves nothing behind' (-not (Test-Path $to) -and (Read-UserPath) -eq $before) $said
+        Assert 'leaves nothing behind' (-not (Test-Path $to) -and (Read-UserPath) -ceq $original) $said
     }
     Write-Host 'The installer works'
 }
 finally {
-    if ((Read-UserPath) -ne $before) {
-        [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true).SetValue('Path', $before, 'ExpandString')
-    }
+    if ((Read-UserPath) -cne $original) { Write-UserPath $original }
     $env:HEXCOMB_FROM = $null
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
