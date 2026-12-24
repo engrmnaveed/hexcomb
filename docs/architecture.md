@@ -23,7 +23,7 @@ flowchart TD
 
 ## How it runs
 
-1. A key press becomes a named **command**, such as `review.mark-reviewed`. Keymaps are data that map keys to commands.
+1. A key press becomes a named **command**, such as “Next Change to Review”. Keymaps are data that map keys to commands. A click ends in the same commands: while drawing, the interface notes what sits where, and the app looks up what is under the pointer.
 2. The app updates its state on a single thread, so there is one source of truth and no locking between features.
 3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
 4. The interface draws only what is visible.
@@ -66,6 +66,14 @@ The first version works with every agent, because it only looks at worktrees, br
 
 Older terminals can't tell some key combinations apart, and many shortcuts that use the Command key never reach a terminal app. Newer terminals solve part of this with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/). Hexcomb uses it where available. Every command also has a route that works in any terminal, through navigation mode, the menu or Find Action. The [interface design](interface.md) covers the keys.
 
+### Mouse: always ready, never needed
+
+Hexcomb asks the terminal to report clicks, drags and the wheel, and does nothing if none arrive. It doesn't look for a mouse or ask which system it runs on. That would add work and give the wrong answer over SSH, where the mouse belongs to a different computer than the one Hexcomb runs on. Movement without a button is left out, so an idle Hexcomb stays idle.
+
+### Installing: one command, one file
+
+The Linux program is linked with everything it needs, so one file runs on every distribution. A script finds the right download, checks it, and puts it in the user's own folder without sudo. [Releasing](releasing.md) covers the steps, and why Homebrew and `apt` wait.
+
 ### Desktop: leaning towards GPUI, not yet decided
 
 GPUI, the Rust interface library behind Zed, is the leading choice. Lenz, Kyde and Athas already use it. It is still before version 1.0, so we decide when stage 4 begins. The shared core means waiting costs us nothing.
@@ -107,7 +115,8 @@ When they arrive in stage 3, they will start only when needed, show their memory
 AI agents will write most of the code. The danger we most want to avoid is an agent changing a test to match wrong behaviour.
 
 - **Git is the referee.** Tests compare our history, branches, parents and file states with real `git`, on tangled histories made at random, so they can't be bent to fit a mistake.
-- **Whole pieces of work are tested,** from key presses to the result in the repository. Another test presses tens of thousands of random keys and checks that nothing breaks.
+- **Whole pieces of work are tested,** from key presses and clicks to the result in the repository. Another test presses tens of thousands of random keys and mouse buttons and checks that nothing breaks.
+- **What people download is what we test.** Every change builds the packages for all four systems, installs them on seven Linux distributions and macOS, and runs the workflow tests with the Git that comes with Debian and Ubuntu.
 - **Changed expectations stand out.** A change that edits an existing test's expected result must say why, and gets its own review.
 - **Every part explains itself.** Each crate starts with a few lines on what it does and what it must never do. Code may favour speed over line-by-line readability, but the design documents may not.
 - **Every change passes the same gate:** formatting, lint, tests on macOS and Linux, the dependency rule, license checks and memory limits.

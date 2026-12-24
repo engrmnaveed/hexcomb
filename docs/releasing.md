@@ -1,0 +1,45 @@
+# Releasing Hexcomb
+
+For maintainers: how a version reaches people, and what we have put off.
+
+## How people get it
+
+One short command, with curl or wget, on macOS and every Linux. The parts behind it:
+
+| Part | Where it is |
+|---|---|
+| Short address, `16xlabs.com/hexcomb` | A redirect on the 16xLabs server, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.sh` |
+| Installer | [`scripts/install.sh`](../scripts/install.sh), published with every release |
+| Programs | Four per release: macOS and Linux, each for Intel or AMD and for ARM |
+| Rust packages | All eight crates on [crates.io](https://crates.io), once a token is set up |
+
+The redirect always leads to the latest release, so it never needs changing. **Check it before you share the command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb | head -1
+```
+
+## Making a release
+
+1. Set the new version in `Cargo.toml`: once at the top, and in every `hexcomb-…` dependency.
+2. Describe it in `CHANGELOG.md`, under a heading such as `## 0.2.0`.
+3. Merge that to `main` and wait until all checks are green. They already build the packages and install them on seven Linux systems and macOS.
+4. Push a tag with the same version, such as `v0.2.0`.
+
+The tag builds and tests everything again, then publishes on GitHub and on crates.io. A version on crates.io can never be replaced or deleted, only marked as not to be used.
+
+## Setting up crates.io, once
+
+1. Sign in to [crates.io](https://crates.io) with GitHub and confirm your email address.
+2. Under **Account Settings › API Tokens**, make a token that may publish new crates and updates, limited to `hexcomb*`.
+3. In the GitHub repository, under **Settings › Environments**, make an environment called `release` and add the token to it as the secret `CARGO_REGISTRY_TOKEN`.
+
+Without the token, a release skips this step and says so. crates.io lets new packages in slowly, so the first release takes about half an hour there.
+
+Afterwards, change the Cargo command in [installing.md](installing.md) and in the installer to `cargo install --locked hexcomb`.
+
+## Not now, and why
+
+- **Homebrew.** For a command-line program it would add a second way that does the same as the first. Installing from our own tap also takes three commands (tap, trust, install), and every release would have to update the formula. It makes sense later, for people who keep everything up to date with `brew upgrade`, or if a desktop app needs it.
+- **Debian and Ubuntu packages (`apt`).** The install command already works there. A `.deb` file on its own doesn't update itself, and a real `apt` repository means keeping signing keys and a server. The next step would be `.deb` and `.rpm` files in each release, when people ask for them.
+- **Windows.** First Hexcomb itself has to work there.

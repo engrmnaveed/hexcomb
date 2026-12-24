@@ -56,7 +56,15 @@ impl Repo {
     pub(crate) fn ask_any<S: AsRef<OsStr>>(&self, folder: &Path, args: &[S]) -> Result<Output> {
         let mut c = self.command(folder);
         c.env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C").args(args);
-        self.go(c, None)
+        let out = self.go(c, None)?;
+        // Git ends this way when it doesn't know an option, which only happens if it is too old for Hexcomb.
+        if out.status.code() == Some(129) {
+            let mut c = self.command(folder);
+            c.arg("--version");
+            let has = self.go(c, None).map(|o| String::from_utf8_lossy(&o.stdout).trim().replace("git version ", "")).unwrap_or_default();
+            return Err(Error(format!("Hexcomb needs Git 2.38 or newer. This computer has {has}")));
+        }
+        Ok(out)
     }
 
     /// Makes a change with the user's own Git. Refused until the project is trusted.

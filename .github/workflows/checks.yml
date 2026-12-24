@@ -43,3 +43,20 @@ jobs:
       - run: cargo test --release --locked -p hexcomb --test limits -- --ignored --nocapture a_typical_project
       - if: ${{ !cancelled() }}
         run: cargo test --release --locked -p hexcomb --test limits -- --ignored --nocapture a_huge_project
+
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/*.sh
+      # Shows a missing description or a dependency without a version before a release does.
+      - run: cargo publish --workspace --locked --dry-run --no-verify
+
+  package:
+    name: Package
+    needs: test
+    uses: ./.github/workflows/package.yml
