@@ -40,6 +40,6 @@ Afterwards, change the Cargo command in [installing.md](installing.md) and in th
 
 ## Not now, and why
 
-- **Homebrew.** For a command-line program it would add a second way that does the same as the first. Installing from our own tap also takes three commands (tap, trust, install), and every release would have to update the formula. It makes sense later, for people who keep everything up to date with `brew upgrade`, or if a desktop app needs it.
+- **Homebrew.** For a command-line program it would add a second way that does the same as the first. Installing from our own tap also takes three commands (tap, trust, install), and every release would have to update the formula. It makes sense later, for people who keep everything up to date with `brew upgrade`.
 - **Debian and Ubuntu packages (`apt`).** The install command already works there. A `.deb` file on its own doesn't update itself, and a real `apt` repository means keeping signing keys and a server. The next step would be `.deb` and `.rpm` files in each release, when people ask for them.
-- **Windows.** First Hexcomb itself has to work there.
+- **An installer for Windows.** Hexcomb itself has to work there first, which is the next stage. It will be a PowerShell command with a short address of its own.

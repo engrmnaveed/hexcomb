@@ -8,6 +8,6 @@ The first version.
 - **History:** a branch graph, side-by-side comparisons, and filters by text, person, branch, date and path
 - **Search:** files, text in files, and every action
 - **Finishing the job:** small edits, committing whole files or single changes, merging and pushing
-- **Keyboard:** navigation and menu modes, with more than one key for most actions
-- **Mouse:** clicking, scrolling, selecting text, and resizing windows by their borders
+- **Keyboard:** everything works with it alone, through navigation and menu modes and more than one key for most actions
+- **Mouse:** works too, if you have one: clicking, scrolling, selecting text, and resizing windows by their borders
 - **Installing:** one command for macOS and Linux

@@ -4,10 +4,10 @@
 
 ## The idea in short
 
-Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute, and never need a mouse. Those who like a mouse can use one.
+Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute, and never need a mouse. If there is one, it works as well and makes some things quicker.
 
 1. **Look and behave like JetBrains.** The same windows in the same places, with the same names and habits.
-2. **Everything works from the keyboard.** Two modes make that easy to learn: one to move around, one for the menu.
+2. **Everything works with the keyboard alone.** Two modes make that easy to learn: one to move around, one for the menu. A mouse is an extra, never a requirement.
 3. **The screen shows the keys.** It only shows keys that your terminal can deliver.
 4. **Esc always steps out.** Nobody should ever feel stuck.
 
@@ -47,7 +47,7 @@ Press **Ctrl+N**. The current window gets a bright frame and everything else dim
 | R | Recent files |
 | . | Actions for this window |
 | Z, X | Fill the screen with this area, or hide the window |
-| + and - | Make it bigger or smaller |
+| + and - | Make this window bigger or smaller |
 | ? and Q | Show all keys, or quit |
 
 ## The menu
@@ -83,7 +83,7 @@ Merging first checks for conflicts, and warns about changes that are not reviewe
 
 ## With a mouse
 
-The keyboard comes first: everything on this page works without a mouse, and nothing needs one. If you have a mouse, it works the way you'd expect from an IDE:
+Nothing in Hexcomb needs a mouse. If you have one, it works the way you'd expect from an IDE, and some things are quicker with it, such as resizing windows or jumping to a line you can see:
 
 | Do this | To |
 |---|---|

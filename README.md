@@ -2,11 +2,11 @@
 
 **Review what your coding agents did, and land it, without leaving the terminal.**
 
-Hexcomb brings JetBrains-style history, branches and diffs to the terminal, across all of your agents' work at once. Everything works from the keyboard, and most of it with a mouse too.
+Hexcomb brings JetBrains-style history, branches and diffs to the terminal, across all of your agents' work at once. Everything works with the keyboard alone. If you have a mouse, it works too, and makes some things quicker.
 
 ![Reviewing an agent's change in Hexcomb](docs/images/main.png)
 
-This is an early version. It is the first step towards one lean IDE for all kinds of projects, in the terminal and later on the desktop. The [product direction](docs/product-direction.md) says where it is heading.
+This is an early version. It is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. Windows is next. The [product direction](docs/product-direction.md) says where it is heading.
 
 ## What it does
 
@@ -43,7 +43,7 @@ The first time, it asks whether you trust the project.
 
 **To update,** run the install command again. **To remove it,** run `curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall`.
 
-You need Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. On Windows, use it inside WSL. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
+You need Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. Windows itself isn't supported yet, so use it inside WSL there. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
 
 ## The keys to know
 
@@ -57,7 +57,7 @@ You need Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. On Windows, 
 | **F1** | All keys that work in your terminal |
 | **Ctrl+Q** | Quit |
 
-**With a mouse,** click, double-click and right-click as you would in any IDE, scroll with the wheel, and drag the borders to resize windows.
+**You never need a mouse.** If you have one, you can also click, double-click and right-click as in any IDE, scroll with the wheel, and drag the borders to resize windows.
 
 Most actions have more than one key, because terminals and other tools keep some for themselves. [The interface design](docs/interface.md) explains the choices and how to set your own.
 

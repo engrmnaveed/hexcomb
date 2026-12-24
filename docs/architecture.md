@@ -4,12 +4,11 @@
 
 ## The design in short
 
-Hexcomb is one Rust core with thin interfaces on top. The core holds all the behaviour: Git, diffs, search, review state, commands and keymaps. The terminal app only draws what the core gives it and passes key presses back. The desktop app will later do the same, so neither can drift away from the other.
+Hexcomb is one Rust core with a thin interface on top. The core holds all the behaviour: Git, diffs, search, review state, commands and keymaps. The terminal app only draws what the core gives it and passes keys and clicks back. That keeps the behaviour in one place, where it can be tested without a terminal.
 
 ```mermaid
 flowchart TD
     TUI["hexcomb-tui<br/>terminal interface"] --> APP
-    GUI["hexcomb-desktop<br/>later"] -.-> APP
     APP["hexcomb-app<br/>state, commands, keymaps, background jobs"]
     APP --> REVIEW["hexcomb-review<br/>reviewed marks, comments"]
     APP --> GIT["hexcomb-git<br/>history, branches, worktrees"]
@@ -19,7 +18,7 @@ flowchart TD
     DIFF --> TEXT
 ```
 
-**The one rule that protects this:** nothing below the interfaces may depend on a terminal or graphics library. An automated check enforces it on every change.
+**The one rule that protects this:** nothing below the interface may depend on a terminal or graphics library. An automated check enforces it on every change.
 
 ## How it runs
 
@@ -74,9 +73,14 @@ Hexcomb asks the terminal to report clicks, drags and the wheel, and does nothin
 
 The Linux program is linked with everything it needs, so one file runs on every distribution. A script finds the right download, checks it, and puts it in the user's own folder without sudo. [Releasing](releasing.md) covers the steps, and why Homebrew and `apt` wait.
 
-### Desktop: leaning towards GPUI, not yet decided
+### Windows: next
 
-GPUI, the Rust interface library behind Zed, is the leading choice. Lenz, Kyde and Athas already use it. It is still before version 1.0, so we decide when stage 4 begins. The shared core means waiting costs us nothing.
+We know what it needs, but none of it has run on Windows yet:
+
+- **What is already there:** the Git and search parts pass a compile check for Windows, and paths and Hexcomb's own files already follow its rules.
+- **Safety first:** the protection for projects that aren't trusted must be proven again with Git for Windows, with the same traps.
+- **The terminal:** the mouse, the clipboard and starting Git each need a Windows version. The older Command Prompt window may lack some of our symbols, so they need plain stand-ins.
+- **Installing:** a PowerShell command, because `sh` isn't there.
 
 ## Memory and speed
 
