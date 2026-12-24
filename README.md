@@ -39,9 +39,15 @@ Then open a new terminal, go to one of your projects, and start it:
 hexcomb
 ```
 
-The first time, it asks whether you trust the project.
+Or type **`hxc`** for short. The first time, Hexcomb asks whether you trust the project.
 
-**To update,** run the install command again. **To remove it,** run `curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall`.
+**To update,** run the install command again.
+
+**To remove it:**
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall
+```
 
 You need Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. Windows itself isn't supported yet, so use it inside WSL there. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
 

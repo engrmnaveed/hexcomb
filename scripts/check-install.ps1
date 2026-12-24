@@ -27,13 +27,15 @@ try {
     $exe = Join-Path $to 'hexcomb.exe'
     $is = & $exe --version
     Assert 'installs, and the program runs' ($is -match '^hexcomb \d') $said
+    $short = Join-Path $to 'hxc.exe'
+    Assert 'runs by its short name too' ((& $short --version) -eq $is) $said
     Assert 'is on the PATH once' (@((Read-UserPath) -split ';' | Where-Object { $_ -eq $to }).Count -eq 1) $said
     Assert 'can be started right away' ((Get-Command hexcomb).Source -eq $exe) $said
 
     $lock = [IO.File]::Open($exe, 'Open', 'Read', 'Read, Delete') # As if it were running.
     $said = Invoke-Installer
     $lock.Close()
-    Assert 'updates, even while it is in use' ((& $exe --version) -eq $is) $said
+    Assert 'updates, even while it is in use' ((& $exe --version) -eq $is -and (& $short --version) -eq $is) $said
     Assert 'is still on the PATH only once' (@((Read-UserPath) -split ';' | Where-Object { $_ -eq $to }).Count -eq 1) $said
 
     $said = Invoke-Installer @{ Version = 'v' + ($is -split ' ')[1] }
@@ -45,7 +47,13 @@ try {
     Assert 'keeps the working program after a failure' ((& $exe --version) -eq $is) $said
 
     $said = Invoke-Installer @{ Uninstall = $true }
-    Assert 'removes itself' (-not (Test-Path $exe)) $said
+    Assert 'removes itself' (-not (Test-Path $exe) -and -not (Test-Path $short)) $said
+    New-Item -ItemType Directory $to -Force | Out-Null
+    Set-Content $short 'mine'
+    Invoke-Installer | Out-Null
+    $said = Invoke-Installer @{ Uninstall = $true }
+    Assert 'leaves a hxc that belongs to something else alone' ((Get-Content $short) -eq 'mine' -and -not (Test-Path $exe)) $said
+    Remove-Item $short
     Assert 'leaves the PATH exactly as it was' ((Read-UserPath) -ceq $original) $said
     foreach ($odd in '', 'C:\a', 'C:\a;', '%USERPROFILE%\bin;;C:\b;', ';C:\a') {
         Write-UserPath $odd

@@ -1,5 +1,9 @@
 # Changes
 
+## Next version
+
+- **Short name:** `hxc` starts Hexcomb too, unless something else on your computer uses that name
+
 ## 0.1.0
 
 The first version.

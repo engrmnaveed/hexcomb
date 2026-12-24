@@ -24,6 +24,16 @@ function Install-Hexcomb {
     if (-not $To) { $To = Join-Path $env:LOCALAPPDATA 'Programs\Hexcomb' }
     $To = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
     $exe = Join-Path $To 'hexcomb.exe'
+    $short = Join-Path $To 'hxc.exe'
+    # Windows' own functions do this, because the commands for it are missing when Command Prompt was started from a
+    # newer PowerShell.
+    function Get-Sum([string]$File) {
+        $stream = [IO.File]::Open($File, 'Open', 'Read', 'Read, Delete')
+        try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-', '' }
+        finally { $stream.Dispose() }
+    }
+    # The short name is a second name for the very same file. Anything else called hxc belongs to someone else.
+    $ours = (Test-Path $short) -and (Test-Path $exe) -and (Get-Sum $short) -eq (Get-Sum $exe)
 
     # The user's own PATH, with names such as %USERPROFILE% left as they are.
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
@@ -38,6 +48,7 @@ function Install-Hexcomb {
     }
 
     if ($Uninstall) {
+        if ($ours) { Remove-Item $short }
         if (Test-Path $exe) {
             Remove-Item $exe
             Write-Host "Removed $exe"
@@ -79,11 +90,7 @@ function Install-Hexcomb {
             catch { throw "Hexcomb was not installed: $from/$f could not be downloaded." }
         }
         $want = ((Get-Content (Join-Path $temp "$file.sha256") -Raw) -split '\s+')[0]
-        # Windows' own functions do this, because the commands for it are missing when Command Prompt was started from
-        # a newer PowerShell.
-        $stream = [IO.File]::OpenRead((Join-Path $temp $file))
-        try { $got = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-', '' }
-        finally { $stream.Dispose() }
+        $got = Get-Sum (Join-Path $temp $file)
         if ($want -ne $got) { throw 'Hexcomb was not installed: the download is damaged. Please try again.' }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $temp $file), (Join-Path $temp 'new'))
@@ -94,10 +101,19 @@ function Install-Hexcomb {
         New-Item -ItemType Directory $To -Force | Out-Null
         # Windows can't replace a program that is running, but it can move it aside.
         Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
-        if (Test-Path $exe) { Move-Item $exe (Join-Path $To "hexcomb.old-$([guid]::NewGuid())") }
+        foreach ($f in @($exe) + @($short | Where-Object { $ours })) {
+            if (Test-Path $f) { Move-Item $f (Join-Path $To "hexcomb.old-$([guid]::NewGuid())") }
+        }
         Copy-Item $new $exe
         Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
         Write-Host "Installed $is in $To"
+        $start = 'hexcomb'
+        if ((Test-Path $short) -or (Get-Command hxc -ErrorAction SilentlyContinue)) {
+            Write-Host 'Note: hxc, the short name for Hexcomb, already means something else here, so it was left alone.'
+        }
+        else {
+            try { New-Item -ItemType HardLink -Path $short -Target $exe | Out-Null; $start = 'hexcomb, or hxc for short' } catch { }
+        }
     }
     finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
@@ -114,6 +130,6 @@ function Install-Hexcomb {
     elseif ((& $git.Source --version) -match '(\d+)\.(\d+)' -and [version]"$($Matches[1]).$($Matches[2])" -lt [version]'2.38') {
         Write-Host "Note: Hexcomb needs Git 2.38 or newer. This computer has $($Matches[0])."
     }
-    Write-Host "`nTo start, go to a project and run: hexcomb"
+    Write-Host "`nTo start, go to a project and run: $start"
 }
 Install-Hexcomb -Version $Version -To $To -Uninstall:$Uninstall
