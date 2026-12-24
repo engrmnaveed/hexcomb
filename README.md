@@ -1,8 +1,19 @@
-# Hexcomb
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-on-dark.svg">
+    <img src="docs/brand/logo-on-light.svg" alt="Hexcomb" width="328" height="58">
+  </picture>
+</h1>
 
 **Review what your coding agents did, and land it, without leaving the terminal.**
 
-Hexcomb brings JetBrains-style history, branches and diffs to the terminal, across all of your agents' work at once. Everything works with the keyboard alone. If you have a mouse, it works too, and makes some things quicker.
+Hexcomb brings side-by-side diffs, a branch graph and history to your terminal, across all of your agents' work at once. Everything works with the keyboard alone. If you have a mouse, it works too, and makes some things quicker.
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb | sh
+```
+
+For macOS and Linux. Then type `hexcomb` in one of your projects. [More about installing](#install)
 
 ![Reviewing an agent's change in Hexcomb](docs/images/main.png)
 
