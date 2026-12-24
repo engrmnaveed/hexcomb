@@ -79,9 +79,14 @@ function Install-Hexcomb {
             catch { throw "Hexcomb was not installed: $from/$f could not be downloaded." }
         }
         $want = ((Get-Content (Join-Path $temp "$file.sha256") -Raw) -split '\s+')[0]
-        $got = (Get-FileHash (Join-Path $temp $file) -Algorithm SHA256).Hash
+        # Windows' own functions do this, because the commands for it are missing when Command Prompt was started from
+        # a newer PowerShell.
+        $stream = [IO.File]::OpenRead((Join-Path $temp $file))
+        try { $got = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-', '' }
+        finally { $stream.Dispose() }
         if ($want -ne $got) { throw 'Hexcomb was not installed: the download is damaged. Please try again.' }
-        Expand-Archive (Join-Path $temp $file) (Join-Path $temp 'new')
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $temp $file), (Join-Path $temp 'new'))
         $new = Join-Path $temp 'new\hexcomb.exe'
         $is = & $new --version
         if ($LASTEXITCODE -ne 0) { throw "Hexcomb was not installed: the program doesn't run on this computer." }
