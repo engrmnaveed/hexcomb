@@ -43,7 +43,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **Look and feel:** as close to a JetBrains IDE as a terminal allows, with the same windows in the same places. [The interface design](interface.md) shows it.
 
-**Keyboard:** everything works without a mouse. A navigation mode and a menu mode make it simple to learn, and JetBrains shortcuts work alongside them. Some of those can't work in every terminal, so each gets a documented alternative.
+**Keyboard first, mouse welcome:** everything works without a mouse, and people who have one can click, scroll and drag. A navigation mode and a menu mode make it simple to learn, and JetBrains shortcuts work alongside them. Some of those can't work in every terminal, so each gets a documented alternative.
 
 **Platforms:** macOS and Linux first. Windows follows once those two are solid.
 
@@ -58,7 +58,9 @@ Until language intelligence arrives, we won't call Hexcomb a full IDE in public.
 | **1. Review and history** | The first version above | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
 | **2. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb |
 | **3. Code intelligence** | Go to definition, find usages and errors for the first languages, started only when needed | Memory limits still hold with language support on |
-| **4. Desktop** | A native window on the same core | Terminal and desktop pass the same behaviour tests |
+| **4. Desktop, if it is still needed** | A native window on the same core | Terminal and desktop pass the same behaviour tests |
+
+**About the desktop:** the terminal app now works with a mouse as well. We first want to see how far that takes people who prefer one. A separate desktop app has to offer something a terminal can't, such as real fonts, images and Markdown preview.
 
 These are stages, not dates. We can set a timeline once stage 1 is under way and we have a real pace to go by.
 

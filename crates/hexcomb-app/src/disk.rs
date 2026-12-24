@@ -61,7 +61,7 @@ pub fn save(p: &Path, text: &str, known: Option<Stamp>, force: bool) -> Result<O
     write(p, text.as_bytes()).map(|()| stamp(p)).map_err(Unsaved::Failed)
 }
 
-fn write(p: &Path, text: &[u8]) -> io::Result<()> {
+pub(crate) fn write(p: &Path, text: &[u8]) -> io::Result<()> {
     // Save through a link to the real file, instead of replacing the link.
     let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();

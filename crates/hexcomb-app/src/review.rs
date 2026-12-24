@@ -145,14 +145,14 @@ impl App {
         }
     }
 
-    /// Marks the change under the cursor and moves on to the next one that needs a look.
-    pub(crate) fn mark_change(&mut self) {
+    /// Marks the change under the cursor, and may move on to the next one that needs a look.
+    pub(crate) fn mark_change(&mut self, go_on: bool) {
         let Some(d) = self.tab().and_then(|t| t.diff()) else { return };
         let print = if d.data.changes.is_empty() { d.data.prints.first() } else { d.change().and_then(|c| d.data.prints.get(c)) }.copied();
         let Some(p) = print else { return self.say(format!("Move to a change first, with {}", self.key_for(crate::keys::Cmd::NextDiff))) };
         let yes = !self.notes.reviewed(&p);
         self.set_marks(&[p], yes);
-        if yes {
+        if yes && go_on {
             self.next_to_review()
         }
     }

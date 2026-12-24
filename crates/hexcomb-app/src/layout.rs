@@ -1,5 +1,5 @@
 //! Where each window sits, and how to move between them.
-use crate::{App, keys::Key};
+use crate::{App, Edge, keys::Key};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Pane {
@@ -67,6 +67,32 @@ pub struct Rect {
     pub w: u16,
     pub h: u16,
 }
+impl Rect {
+    pub fn contains(&self, x: u16, y: u16) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
+/// How far the user has moved each border from where it would be.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub left: i16,
+    pub git: i16,
+    pub branches: i16,
+    pub files: i16,
+    pub message: i16,
+    pub details: i16,
+}
+impl Edge {
+    /// Whether the border stands upright, so it moves left and right.
+    pub fn upright(self) -> bool {
+        matches!(self, Edge::Left | Edge::Branches | Edge::Files)
+    }
+}
+/// A size with the user's change, kept within limits. The upper limit wins on a tiny screen.
+fn moved(size: u16, by: i16, least: u16, most: u16) -> u16 {
+    (size as i32 + by as i32).max(least as i32).min(most as i32) as u16
+}
 
 /// The narrow strip of icons on the left edge.
 pub const STRIP: u16 = 4;
@@ -90,13 +116,10 @@ impl App {
             Some(_) => 0,
             None if !git => 0,
             None if h < 32 => {
-                if here.area() == Area::Git {
-                    h * 2 / 3
-                } else {
-                    h * 2 / 5
-                }
+                let usual = if here.area() == Area::Git { h * 2 / 3 } else { h * 2 / 5 };
+                if h < 16 { usual } else { moved(usual, self.moved.git, 5, h - 6) }
             }
-            None => (h as i16 * 54 / 100 + self.taller).clamp(8, h as i16 - 6) as u16,
+            None => moved(h * 54 / 100, self.moved.git, 8, h - 6),
         };
         let th = h - gh;
         if th > 0 {
@@ -108,11 +131,11 @@ impl App {
             let lw = match (left, only) {
                 (None, _) | (_, Some(Area::Editor | Area::Git)) => 0,
                 (_, Some(Area::Left)) => w,
-                _ => ((w as i16 * 24 / 100).clamp(28, 56) + self.wider).clamp(18, w as i16 / 2) as u16,
+                _ => moved((w * 24 / 100).clamp(28, 56), self.moved.left, 18, w / 2),
             };
             match left {
                 Some(Left::Commit) if lw > 0 => {
-                    let mh = if th < 14 { 0 } else { (th / 3).clamp(6, 12) };
+                    let mh = if th < 14 { 0 } else { moved((th / 3).clamp(6, 12), self.moved.message, 4, th - 5) };
                     if mh == 0 {
                         out.push((if here == Pane::Message { Pane::Message } else { Pane::Commit }, Rect { x, y, w: lw, h: th }))
                     } else {
@@ -130,16 +153,16 @@ impl App {
         if gh > 0 {
             let (y, wide) = (y + th, w >= 130);
             let bw = if wide {
-                (w * 18 / 100).clamp(24, 40)
+                moved((w * 18 / 100).clamp(24, 40), self.moved.branches, 14, w * 2 / 5)
             } else if here == Pane::Branches {
-                w * 2 / 5
+                moved(w * 2 / 5, self.moved.branches, 14.min(w), w * 3 / 4)
             } else {
                 0
             };
             let rw = if wide {
-                (w * 27 / 100).clamp(34, 64)
+                moved((w * 27 / 100).clamp(34, 64), self.moved.files, 18, w * 2 / 5)
             } else if bw == 0 && w >= 60 {
-                w * 2 / 5
+                moved(w * 2 / 5, self.moved.files, 18, w * 3 / 4)
             } else if matches!(here, Pane::Files | Pane::Details) {
                 w
             } else {
@@ -156,13 +179,67 @@ impl App {
                 if gh < 14 {
                     out.push((if here == Pane::Details { Pane::Details } else { Pane::Files }, Rect { x: rx, y, w: rw, h: gh }))
                 } else {
-                    let fh = gh * 52 / 100;
+                    let fh = moved(gh * 52 / 100, self.moved.details, 4, gh - 4);
                     out.push((Pane::Files, Rect { x: rx, y, w: rw, h: fh }));
                     out.push((Pane::Details, Rect { x: rx, y: y + fh, w: rw, h: gh - fh }))
                 }
             }
         }
         out
+    }
+
+    /// The borders between windows, each two cells thick, which can be dragged.
+    pub fn edges(&self) -> Vec<(Rect, Edge)> {
+        let all = self.layout();
+        let find = |p: Pane| all.iter().find(|x| x.0 == p).map(|x| x.1);
+        let side = |r: Rect, e| (Rect { x: r.x - 1, w: 2, ..r }, e);
+        let above = |r: Rect, e| (Rect { y: r.y - 1, h: 2, ..r }, e);
+        let git = all.iter().filter(|p| p.0.area() == Area::Git).map(|p| p.1).reduce(|a, b| Rect { w: a.w.max(b.x + b.w - a.x), ..a });
+        let mut out = vec![];
+        if let (Some(e), true) = (find(Pane::Editor), all.iter().any(|p| p.0.area() == Area::Left)) {
+            out.push(side(e, Edge::Left))
+        }
+        if let (Some(g), true) = (git, all.iter().any(|p| p.0.area() != Area::Git)) {
+            out.push(above(g, Edge::Git))
+        }
+        if let (Some(l), Some(_)) = (find(Pane::Log), find(Pane::Branches)) {
+            out.push(side(l, Edge::Branches))
+        }
+        if let (Some(f), Some(l)) = (find(Pane::Files).or(find(Pane::Details)), find(Pane::Log)) {
+            out.push(side(Rect { h: l.h, ..f }, Edge::Files))
+        }
+        if let (Some(m), Some(_)) = (find(Pane::Message), find(Pane::Commit)) {
+            out.push(above(m, Edge::Message))
+        }
+        if let (Some(d), Some(_)) = (find(Pane::Details), find(Pane::Files)) {
+            out.push(above(d, Edge::Details))
+        }
+        out
+    }
+
+    /// Moves a border so that it starts at a column or row, as far as there is room.
+    pub(crate) fn pull(&mut self, e: Edge, to: i32) {
+        let at = |a: &App| a.edges().into_iter().find(|x| x.1 == e).map(|x| if e.upright() { x.0.x } else { x.0.y } as i32);
+        let Some(was) = at(self) else { return };
+        // These windows are on the far side of their border, so they grow when it moves back.
+        let sign = if matches!(e, Edge::Git | Edge::Files | Edge::Message) { -1 } else { 1 };
+        let old = self.moved;
+        let set = |a: &mut App, by: i32| {
+            a.moved = old;
+            let m = match e {
+                Edge::Left => &mut a.moved.left,
+                Edge::Git => &mut a.moved.git,
+                Edge::Branches => &mut a.moved.branches,
+                Edge::Files => &mut a.moved.files,
+                Edge::Message => &mut a.moved.message,
+                Edge::Details => &mut a.moved.details,
+            };
+            *m = (*m as i32 + sign * by).clamp(-1000, 1000) as i16
+        };
+        set(self, to - was);
+        // Past the limit, only the part that had an effect counts. Otherwise dragging back would do nothing at first.
+        let now = at(self).unwrap_or(was);
+        set(self, now - was)
     }
 
     /// The nearest window in a direction, preferring the one that shares the longest edge.

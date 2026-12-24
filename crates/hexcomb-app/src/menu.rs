@@ -85,6 +85,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::Restore),
             Line,
             Run(Cmd::Unified),
+            Run(Cmd::Mouse),
         ],
     ),
     (

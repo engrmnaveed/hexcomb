@@ -4,7 +4,7 @@
 
 ## The idea in short
 
-Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute, and never need a mouse.
+Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute, and never need a mouse. Those who like a mouse can use one.
 
 1. **Look and behave like JetBrains.** The same windows in the same places, with the same names and habits.
 2. **Everything works from the keyboard.** Two modes make that easy to learn: one to move around, one for the menu.
@@ -80,6 +80,26 @@ Merging first checks for conflicts, and warns about changes that are not reviewe
 - **Typing letters** in a list jumps to a match, as in JetBrains. Up and Down then go to the next one.
 - **Enter** goes one step deeper: from a commit, to its files, to the differences in a file.
 - **Esc** steps out one level at a time: it clears the search, then leaves full screen, then returns to the editor, then opens navigation mode.
+
+## With a mouse
+
+The keyboard comes first: everything on this page works without a mouse, and nothing needs one. If you have a mouse, it works the way you'd expect from an IDE:
+
+| Do this | To |
+|---|---|
+| Click | Use a window, choose something in it, or put the cursor in text |
+| Double-click | Open what you clicked. In text, select a word, and with a third click the line |
+| Right-click | See what can be done with it |
+| Turn the wheel | Scroll what is under the pointer. Your place in the list doesn't change. With Shift, scroll sideways |
+| Drag a border | Make a window larger or smaller. Hexcomb remembers the sizes |
+| Click an icon on the left edge | Open or hide that window |
+| Double-click a window's title or a tab | Fill the screen with it, and back |
+| Click the mark beside a change | Mark it as reviewed, or tick it for the commit |
+| Drag over text | Select it |
+
+**You don't have to turn anything on.** A terminal reports the mouse only when someone uses one, so on a machine without a mouse nothing changes. It also works over SSH, where the mouse is on your side and not on the server. The small × buttons for closing tabs and windows appear after you first use the mouse, so keyboard users never see them.
+
+**Selecting text with the terminal itself** needs a key while the mouse works in Hexcomb: Shift in most terminals, Option in iTerm2, and Fn in Apple's Terminal. To give the mouse back to the terminal completely, choose **View › Mouse On or Off**.
 
 ## Why most actions have several keys
 

@@ -1,8 +1,10 @@
 //! Draws Hexcomb into an SVG file after playing some keys, for looking at the design without a terminal.
 //!
 //! cargo run --example picture -- 200x56 "f8 space" out.svg path/to/project
+//!
+//! Besides keys, it knows `type:some_text`, `click:x,y`, `right:x,y`, `wheel:x,y,lines` and `drag:x,y,x,y`.
 use hexcomb_app::{
-    App,
+    App, Mouse,
     git::Repo,
     jobs::Bench,
     keys::{Keymap, Press, Terminal},
@@ -47,9 +49,22 @@ fn main() {
     let mut screen = Screen::new(TestBackend::new(w, h)).unwrap();
     screen.draw(|f| draw(f, &mut app)).unwrap();
     for t in a[1].split_whitespace().filter(|t| !matches!(*t, "newterm" | "asktrust")) {
-        match t.strip_prefix("type:") {
-            Some(s) => s.replace('_', " ").chars().for_each(|c| app.press(Press::from(hexcomb_app::keys::Key::Char(c)))),
-            None => app.press(Press::parse(t).unwrap_or_else(|| panic!("no key {t}"))),
+        let n = |s: &str| s.split(',').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>();
+        let mut at = |m, v: &[i32]| app.mouse(m, v[0] as u16, v[1] as u16, false);
+        match t.split_once(':') {
+            Some(("type", s)) => s.replace('_', " ").chars().for_each(|c| app.press(Press::from(hexcomb_app::keys::Key::Char(c)))),
+            Some(("click", s)) => {
+                at(Mouse::Press, &n(s));
+                at(Mouse::Release, &n(s))
+            }
+            Some(("right", s)) => at(Mouse::Menu, &n(s)),
+            Some(("wheel", s)) => at(Mouse::Wheel(n(s)[2]), &n(s)),
+            Some(("drag", s)) => {
+                at(Mouse::Press, &n(s));
+                at(Mouse::Drag, &n(s)[2..]);
+                at(Mouse::Release, &n(s)[2..])
+            }
+            _ => app.press(Press::parse(t).unwrap_or_else(|| panic!("no key {t}"))),
         }
         settle(&mut app, &mut bench);
         screen.draw(|f| draw(f, &mut app)).unwrap();
