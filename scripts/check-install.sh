@@ -55,7 +55,7 @@ for shell in zsh bash fish sh; do
     if command -v "$shell" >/dev/null; then
         case "$shell" in zsh | bash | fish) start=-ic ;; *) start=-lc ;; esac
         found=$(env -i HOME="$home" PATH=/usr/bin:/bin TERM=dumb "$(command -v "$shell")" "$start" 'command -v hexcomb' 2>/dev/null || :)
-        [ "$found" = "$home/.local/bin/hexcomb" ] || bad "$shell: a new terminal finds it, but got “$found”"
+        [ "$found" = "$home/.local/bin/hexcomb" ] || bad "$shell: a new terminal finds it, but got '$found'"
     fi
     out=$(run "/bin/$shell" --uninstall) || bad "$shell: uninstall"
     [ ! -e "$home/.local/bin/hexcomb" ] || bad "$shell: the program is gone"
@@ -90,6 +90,7 @@ if out=$(run /bin/zsh); then bad "a missing version is refused"; fi
 ok "says so when a version doesn't exist"
 
 rm "$work/bin/uname"
+# shellcheck disable=SC2016 # The new script expands it, not this one.
 printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo riscv64 ;; esac\n' >"$work/bin/uname"
 chmod +x "$work/bin/uname"
 source=$from
