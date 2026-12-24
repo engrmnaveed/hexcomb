@@ -134,3 +134,39 @@ jobs:
           name: package-macos
           path: dist/*.tar.gz*
           if-no-files-found: error
+
+  windows:
+    name: ${{ matrix.target }}, build and install
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - run: scripts/package.sh ${{ matrix.target }}
+      # Whatever the tests below find, the program itself is worth trying by hand.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*.zip*
+          if-no-files-found: error
+      - name: Install, update and remove it with both kinds of PowerShell
+        run: |
+          scripts/serve.sh 8000 >/dev/null 2>&1 &
+          sleep 3
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-install.ps1 -From http://127.0.0.1:8000
+          pwsh -NoProfile -File scripts/check-install.ps1 -From http://127.0.0.1:8000
+      - name: Memory limits
+        run: |
+          cargo test --release --locked --target ${{ matrix.target }} -p hexcomb --test limits -- --ignored --nocapture a_typical_project
+          cargo test --release --locked --target ${{ matrix.target }} -p hexcomb --test limits -- --ignored --nocapture a_huge_project

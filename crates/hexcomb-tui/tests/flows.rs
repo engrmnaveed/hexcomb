@@ -627,7 +627,7 @@ fn every_action_can_be_found_by_name() {
 fn everything_works_with_only_the_keys_an_old_mac_terminal_can_send() {
     // From review to merge, without one key that such a terminal would swallow.
     let mut d = Desk::new();
-    d.app.term = Terminal { every_key: false, mac: true, zellij: false };
+    d.app.term = Terminal { mac: true, ..Terminal::default() };
     let t = d.app.term.clone();
     let go = |d: &mut Desk, keys: &str| {
         for k in keys.split(' ') {

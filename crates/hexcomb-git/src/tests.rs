@@ -419,3 +419,13 @@ impl Reader {
         self.head().commit.unwrap()
     }
 }
+
+#[test]
+fn windows_paths_are_given_in_their_ordinary_form() {
+    let to = |p: &str| crate::ordinary(p);
+    assert_eq!(to(r"\\?\C:\work\trees").as_deref(), Some(r"C:\work\trees"));
+    assert_eq!(to(r"\\?\UNC\server\share\trees").as_deref(), Some(r"\\server\share\trees"));
+    assert_eq!(to(r"C:\work"), None, "nothing to do");
+    assert_eq!(to(&format!(r"\\?\C:\{}", "x".repeat(300))), None, "long paths need the special form");
+    assert_eq!(to(r"\\?\Volume{b75e2c83}\x"), None);
+}

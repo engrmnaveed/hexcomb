@@ -1476,6 +1476,25 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
     top
 }
 
+/// A stand-in for a symbol that the fonts of the classic Windows console don't have.
+pub fn plainer(symbol: &str) -> Option<&'static str> {
+    Some(match symbol {
+        "☰" | "▤" => "≡",
+        "◎" => "◊",
+        "◆" => "♦",
+        "◉" => "○",
+        "⎇" => "├",
+        "✓" => "√",
+        "✎" => "¶",
+        "⌕" => "»",
+        "⟳" => "~",
+        "↗" => "↑",
+        "↙" => "↓",
+        "▎" => "▌",
+        _ => return None,
+    })
+}
+
 /// The nearest colour in the 256-colour palette, for terminals that don't show full colour.
 pub fn simpler(c: Color) -> Color {
     let Color::Rgb(r, g, b) = c else { return c };
