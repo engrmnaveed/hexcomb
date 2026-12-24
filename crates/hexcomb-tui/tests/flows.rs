@@ -348,8 +348,10 @@ fn the_wheel_scrolls_without_choosing() {
     let r = d.find(Target::Row(Pane::Log, 5));
     let sel = d.app.log.list.sel;
     (0..4).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
-    let top = d.find(Target::Row(Pane::Log, 12));
-    assert!(d.text_at(top).contains("Step 47"));
+    // Which commit that is depends on the clock, because an agent's commit may fall in the same second.
+    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.commit_at(12).unwrap().subject.clone());
+    assert_eq!(top.y, r.y - 5, "row 12 is the first one now");
+    assert!(d.text_at(top).contains(&first), "{first}");
     assert_eq!((d.app.log.list.sel, d.app.log.list.top), (sel, 12), "the same commit stays chosen");
     (0..90).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
     assert!(d.screen().contains("Start"), "it stops at the end");
