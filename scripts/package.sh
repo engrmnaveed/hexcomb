@@ -22,6 +22,13 @@ case "$target" in
             exit 1
         fi
         ;;
+    *-apple-darwin)
+        case "$target" in aarch64-*) cpu=arm64 ;; *) cpu=x86_64 ;; esac
+        if [ "$(lipo -archs "$program")" != "$cpu" ]; then
+            echo "The program is not for $cpu." >&2
+            exit 1
+        fi
+        ;;
 esac
 
 stage=dist/$target
