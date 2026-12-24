@@ -6,7 +6,7 @@ Hexcomb brings JetBrains-style history, branches and diffs to the terminal, acro
 
 ![Reviewing an agent's change in Hexcomb](docs/images/main.png)
 
-This is an early version. It is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. Windows is next. The [product direction](docs/product-direction.md) says where it is heading.
+This is an early version. It is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. The [product direction](docs/product-direction.md) says where it is heading.
 
 ## What it does
 
@@ -21,7 +21,9 @@ It doesn't understand code yet, as a full IDE does: there is no go to definition
 
 ## Install
 
-On **macOS or Linux**, run this. It needs no sudo:
+### macOS and Linux
+
+Run this. It needs no sudo:
 
 ```bash
 curl -fsSL https://16xlabs.com/hexcomb | sh
@@ -33,17 +35,49 @@ No curl? Use wget:
 wget -qO- https://16xlabs.com/hexcomb | sh
 ```
 
-Then open a new terminal, go to one of your projects, and start it:
+### Windows
+
+In **PowerShell**. It needs no administrator rights:
+
+```powershell
+irm https://16xlabs.com/hexcomb.ps1 | iex
+```
+
+In **Command Prompt**:
+
+```bat
+powershell -c "irm https://16xlabs.com/hexcomb.ps1 | iex"
+```
+
+### Start it
+
+Open a new terminal, go to one of your projects, and type:
 
 ```bash
 hexcomb
 ```
 
-The first time, it asks whether you trust the project.
+Or type **`hxc`** for short. The first time, Hexcomb asks whether you trust the project.
 
-**To update,** run the install command again. **To remove it,** run `curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall`.
+### Update or remove it
 
-You need Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. Windows itself isn't supported yet, so use it inside WSL there. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
+**To update,** run the install command again.
+
+**To remove it** on macOS or Linux:
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall
+```
+
+**To remove it** on Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://16xlabs.com/hexcomb.ps1))) -Uninstall
+```
+
+### What you need
+
+Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
 
 ## The keys to know
 

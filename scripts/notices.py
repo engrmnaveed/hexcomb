@@ -29,6 +29,7 @@ for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
 
 if len(packages) < 50:
     sys.exit("Too few packages were found, so something is wrong.")
+sys.stdout.reconfigure(encoding="utf-8")  # Windows would use an older one.
 print(f"Hexcomb includes {len(packages)} packages by other people. Their source code is at the addresses below and on https://crates.io.")
 for text, names in texts.items():
     print("\n" + "=" * 100 + "\n" + "\n".join(names) + "\n" + "-" * 100 + "\n" + text)

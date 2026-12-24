@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Only the chosen downloader can be found, as on a computer that has just that one.
 mkdir "$work/bin"
-for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed tail tar gzip dirname sha256sum shasum perl git printf "$with"; do
+for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed tail tar gzip dirname sha256sum shasum perl git printf ln readlink "$with"; do
     p=$(command -v "$t" 2>/dev/null) || continue
     case "$p" in /*) ln -s "$p" "$work/bin/$t" ;; esac
 done
@@ -47,6 +47,7 @@ for shell in zsh bash fish sh; do
     cp "$home/.bashrc" "$home/.zshrc"
     out=$(run "/bin/$shell") || bad "$shell: install"
     [ "$("$home/.local/bin/hexcomb" --version | cut -d ' ' -f 1)" = hexcomb ] || bad "$shell: the program runs"
+    [ "$("$home/.local/bin/hxc" --version)" = "$("$home/.local/bin/hexcomb" --version)" ] || bad "$shell: the short name runs it too"
     out=$(run "/bin/$shell") || bad "$shell: a second time, as an update"
     count=$(cat "$home"/.zshrc "$home"/.bashrc "$home"/.profile "$home"/.config/fish/conf.d/hexcomb.fish 2>/dev/null | grep -c 'Hexcomb installer')
     [ "$shell" = bash ] && lines=2 || lines=1
@@ -58,7 +59,7 @@ for shell in zsh bash fish sh; do
         [ "$found" = "$home/.local/bin/hexcomb" ] || bad "$shell: a new terminal finds it, but got '$found'"
     fi
     out=$(run "/bin/$shell" --uninstall) || bad "$shell: uninstall"
-    [ ! -e "$home/.local/bin/hexcomb" ] || bad "$shell: the program is gone"
+    [ ! -e "$home/.local/bin/hexcomb" ] && [ ! -L "$home/.local/bin/hxc" ] || bad "$shell: the program is gone"
     case "$shell" in
         zsh | bash) [ "$(cat "$home/.${shell}rc")" = 'alias keep=me' ] || bad "$shell: the user's own lines stay" ;;
     esac
@@ -71,6 +72,19 @@ path=$home/.local/bin:$work/bin
 out=$(run /bin/zsh) || bad "folder already on PATH"
 [ ! -e "$home/.zshrc" ] || bad "no shell file is touched when the folder is already on PATH"
 ok "leaves shell files alone when it can"
+
+fresh taken
+printf '#!/bin/sh\necho mine\n' >"$work/bin/hxc"
+chmod +x "$work/bin/hxc"
+out=$(run /bin/zsh) || bad "install where hxc means something else"
+[ ! -L "$home/.local/bin/hxc" ] || bad "somebody else's hxc keeps its name"
+rm "$work/bin/hxc"
+mkdir -p "$home/other"
+printf 'mine' >"$home/other/hxc"
+out=$(run /bin/zsh --to "$home/other") || bad "install beside another hxc"
+out=$(run /bin/zsh --to "$home/other" --uninstall) || bad "uninstall beside another hxc"
+[ "$(cat "$home/other/hxc")" = mine ] || bad "a file called hxc is never touched"
+ok "leaves a hxc that belongs to something else alone"
 
 fresh chosen
 version=$("$work/home-known/.local/bin/hexcomb" --version | cut -d ' ' -f 2)

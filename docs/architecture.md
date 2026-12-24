@@ -59,7 +59,7 @@ Marks and comments are stored in the user's own state folder, never inside the r
 
 ### Agents: worktrees first, connections later
 
-The first version works with every agent, because it only looks at worktrees, branches and files. Live status and sending comments straight to an agent come in stage 2, probably through the open [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol).
+The first version works with every agent, because it only looks at worktrees, branches and files. Live status and sending comments straight to an agent come in stage 3, probably through the open [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol).
 
 ### Keyboard: plan for terminal limits
 
@@ -73,14 +73,16 @@ Hexcomb asks the terminal to report clicks, drags and the wheel, and does nothin
 
 The Linux program is linked with everything it needs, so one file runs on every distribution. A script finds the right download, checks it, and puts it in the user's own folder without sudo. [Releasing](releasing.md) covers the steps, and why Homebrew and `apt` wait.
 
-### Windows: next
+### Windows: the same program, with a few parts of its own
 
-We know what it needs, but none of it has run on Windows yet:
+- **Paths.** Windows can give a path in a special form that Git doesn't accept. Hexcomb always uses the ordinary one.
+- **Safety.** The test with an untrusted project full of traps runs on Windows too, with Git for Windows.
+- **Git stays silent.** It runs without a console window, so it can't ask for anything in the middle of the screen.
+- **Keys.** The console reports every combination, so there is nothing to work around. Windows Terminal keeps some for itself, and the menus then show another key.
+- **Pasting.** Windows types pasted text key by key. Hexcomb recognises such a burst, so a pasted line break doesn't press a button.
+- **Symbols.** The classic console window can't borrow symbols from other fonts, so 13 of ours have plain stand-ins there.
 
-- **What is already there:** the Git and search parts pass a compile check for Windows, and paths and Hexcomb's own files already follow its rules.
-- **Safety first:** the protection for projects that aren't trusted must be proven again with Git for Windows, with the same traps.
-- **The terminal:** the mouse, the clipboard and starting Git each need a Windows version. The older Command Prompt window may lack some of our symbols, so they need plain stand-ins.
-- **Installing:** a PowerShell command, because `sh` isn't there.
+The whole path from review to merge was used by hand on Windows 11 on December 25, 2026, in Windows Terminal and in the classic console.
 
 ## Memory and speed
 
@@ -88,22 +90,22 @@ We know what it needs, but none of it has run on Windows yet:
 
 Tests build a project of each size, open it in the real app and measure the whole process.
 
-| Situation | Limit | Mac | Linux |
-|---|---|---|---|
-| A typical project: 1,000 files, 3,000 commits, one file open | 50 MB | 20 MB | 15 MB |
-| A huge project: 50,000 files, 300,000 commits, ten files open, one search done | 150 MB | 80 MB | 67 MB |
+| Situation | Limit | Mac | Linux | Windows |
+|---|---|---|---|---|
+| A typical project: 1,000 files, 3,000 commits, one file open | 50 MB | 20 MB | 15 MB | 17 MB |
+| A huge project: 50,000 files, 300,000 commits, ten files open, one search done | 150 MB | 80 MB | 67 MB | 65 MB |
 
-These were measured on December 24, 2026. In the huge project on the Mac, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took between 23 and 85 milliseconds, depending on how busy the Mac was.
+These were measured on December 24 and 25, 2026. For Windows, the table shows the ARM version, which uses a little more than the one for Intel and AMD. In the huge project on the Mac, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took between 23 and 85 milliseconds, depending on how busy the Mac was.
 
-**How far to trust this:** the projects are generated. The Mac is a fast Apple M5 Pro that was busy with other work, and the Linux machine is one of GitHub's test servers. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on a 4 GB machine yet.
+**How far to trust this:** the projects are generated. The Mac is a fast Apple M5 Pro that was busy with other work, and the Linux and Windows machines are GitHub's test servers. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on a 4 GB machine yet.
 
-The memory limits run on Linux for every change. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
+The memory limits run on Linux and Windows for every change. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
 
 ### Language servers are the real risk
 
 They run as separate programs, and they can use far more memory than Hexcomb itself. One OpenIDEA user [reported a TypeScript server reaching 7.7 GB](https://github.com/l0ng-ai/openidea/issues/8830) in a single project. We haven't measured any ourselves yet.
 
-When they arrive in stage 3, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
+When they arrive in stage 4, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
 
 ## Safety
 
@@ -120,10 +122,10 @@ AI agents will write most of the code. The danger we most want to avoid is an ag
 
 - **Git is the referee.** Tests compare our history, branches, parents and file states with real `git`, on tangled histories made at random, so they can't be bent to fit a mistake.
 - **Whole pieces of work are tested,** from key presses and clicks to the result in the repository. Another test presses tens of thousands of random keys and mouse buttons and checks that nothing breaks.
-- **What people download is what we test.** Every change builds the packages for all four systems, installs them on seven Linux distributions and macOS, and runs the workflow tests with the Git that comes with Debian and Ubuntu.
+- **What people download is what we test.** Every change builds all six packages, installs them on seven Linux distributions, macOS and Windows, and runs the workflow tests with the Git that comes with Debian and Ubuntu.
 - **Changed expectations stand out.** A change that edits an existing test's expected result must say why, and gets its own review.
 - **Every part explains itself.** Each crate starts with a few lines on what it does and what it must never do. Code may favour speed over line-by-line readability, but the design documents may not.
-- **Every change passes the same gate:** formatting, lint, tests on macOS and Linux, the dependency rule, license checks and memory limits.
+- **Every change passes the same gate:** formatting, lint, tests on macOS, Linux and Windows, the dependency rule, license checks and memory limits.
 
 ### Licensing
 
@@ -131,7 +133,7 @@ Hexcomb is Apache-2.0. Some similar projects are not: Fresh is GPL-3.0 and Athas
 
 ## What comes next
 
-Stage 1 is built, but not proven. Before stage 2:
+Stages 1 and 2 are built, but not proven. Before stage 3:
 
 1. **Use it on ourselves.** We review Hexcomb's own changes in Hexcomb.
 2. **Prove it on Linux,** including a real machine with 4 GB of memory.
@@ -151,4 +153,4 @@ Then come conflict resolution, rebase, live agent status and the Eclipse keymap.
 
 - Do the limits hold on a real 4 GB Linux machine?
 - Does the graph stay readable in a narrow terminal when many branches run side by side?
-- Which languages come first in stage 3?
+- Which languages come first in stage 4?

@@ -42,6 +42,30 @@ fn peak() -> f64 {
     u.ru_maxrss as f64 / 1_048_576.0
 }
 
+/// The most memory this process has used so far, in megabytes.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn peak() -> f64 {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak: usize,
+        rest: [usize; 7],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, out: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters { size, ..Counters::default() };
+    // SAFETY: Windows fills in a plain struct that we own, and knows its size.
+    assert!(unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } != 0);
+    c.peak as f64 / 1_048_576.0
+}
+
 /// Shows where memory goes, so a failure on another machine can be understood from its log.
 fn note(step: &str) {
     println!("  {:>4.0} MB after {step}", peak())
@@ -97,7 +121,7 @@ fn project(name: &str, files: usize, commits: usize) -> Temp {
     assert!(c.wait().unwrap().success());
     git(&["reset", "-q", "--hard"]);
     git(&["gc", "-q"]);
-    Temp(d.canonicalize().unwrap())
+    Temp(hexcomb_app::git::real(&d).unwrap())
 }
 
 struct Desk {

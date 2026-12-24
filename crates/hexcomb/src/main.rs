@@ -23,12 +23,13 @@ fn main() {
         fail("Hexcomb opens one project at a time. Try hexcomb --help")
     }
     let (path, line) = target(args.first().map_or(".", String::as_str));
-    let Ok(path) = path.canonicalize() else { fail(&format!("There is nothing at {}", path.display())) };
+    let Ok(path) = hexcomb_tui::real(&path) else { fail(&format!("There is nothing at {}", path.display())) };
     let (folder, file) = if path.is_dir() { (path, None) } else { (path.parent().unwrap_or(Path::new("/")).to_path_buf(), Some(path)) };
     // A file is opened by its place in the project, so its tab matches the project tree.
     let open = file.map(|f| {
         let root = hexcomb_tui::project(&folder);
-        (f.strip_prefix(&root).map(Path::to_path_buf).unwrap_or(f).to_string_lossy().into_owned(), line)
+        let name = f.strip_prefix(&root).map(Path::to_path_buf).unwrap_or(f).to_string_lossy().into_owned();
+        (if cfg!(windows) { name.replace('\\', "/") } else { name }, line)
     });
     if let Err(e) = hexcomb_tui::run(&folder, open) {
         fail(&e)

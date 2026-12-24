@@ -1,0 +1,3 @@
+# The same line endings everywhere, because a shell script with Windows ones does not run.
+* text=auto eol=lf
+*.png binary

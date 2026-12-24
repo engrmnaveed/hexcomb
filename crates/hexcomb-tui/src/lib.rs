@@ -3,6 +3,7 @@ mod clip;
 mod draw;
 
 pub use draw::draw;
+pub use hexcomb_app::git::real;
 
 use hexcomb_app::{
     App, Effect, Mouse,
@@ -13,8 +14,9 @@ use hexcomb_app::{
 };
 use ratatui::crossterm::{
     event::{
-        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers as M,
-        KeyboardEnhancementFlags as F, MouseButton, MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers as M, KeyboardEnhancementFlags as F, MouseButton, MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     },
     execute,
     terminal::supports_keyboard_enhancement,
@@ -25,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::{RecvTimeoutError, channel},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 enum Msg {
@@ -43,8 +45,12 @@ pub fn translate(k: KeyEvent, every_key: bool) -> Option<Press> {
     if k.kind == KeyEventKind::Release {
         return None;
     }
-    let (ctrl, alt, mut shift) =
+    let (mut ctrl, mut alt, mut shift) =
         (k.modifiers.intersects(M::CONTROL | M::SUPER), k.modifiers.contains(M::ALT), k.modifiers.contains(M::SHIFT));
+    // Windows reports the AltGr key as Ctrl with Alt. On many keyboards it types characters such as @ and {.
+    if cfg!(windows) && ctrl && alt && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric()) {
+        (ctrl, alt) = (false, false)
+    }
     let key = match k.code {
         KeyCode::Up => Key::Up,
         KeyCode::Down => Key::Down,
@@ -109,24 +115,50 @@ pub fn point(m: MouseEvent) -> Option<Mouse> {
 /// Asks the terminal to report clicks, drags and the wheel. Without a mouse, nothing ever arrives, so this is safe everywhere.
 /// Plain movement is left out, because it would wake Hexcomb for nothing.
 fn listen(mouse: bool) {
+    // Windows has a call of its own for this.
+    if cfg!(windows) {
+        let _ = if mouse { execute!(io::stdout(), EnableMouseCapture) } else { execute!(io::stdout(), DisableMouseCapture) };
+        return;
+    }
     let codes = if mouse { "\x1b[?1000h\x1b[?1002h\x1b[?1006h" } else { "\x1b[?1006l\x1b[?1002l\x1b[?1000l" };
     let mut out = io::stdout();
     let _ = out.write_all(codes.as_bytes()).and_then(|()| out.flush());
+}
+
+/// The text, if keys that arrived together can only have been pasted: many at once, or a line break with more after it.
+fn pasted(run: &[Press]) -> Option<String> {
+    let text: Option<String> = (run.iter())
+        .map(|p| match p.key {
+            _ if p.ctrl || p.alt => None,
+            Key::Char(c) => Some(c),
+            Key::Enter if !p.shift => Some('\n'),
+            Key::Tab if !p.shift => Some('\t'),
+            _ => None,
+        })
+        .collect();
+    text.filter(|t| t.chars().count() >= 10 || t.trim_end_matches('\n').contains('\n') && t.chars().count() >= 4)
 }
 
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default().to_lowercase()
 }
 fn full_colour() -> bool {
-    matches!(env("COLORTERM").as_str(), "truecolor" | "24bit")
+    cfg!(windows)
+        || matches!(env("COLORTERM").as_str(), "truecolor" | "24bit")
         || ["direct", "kitty", "ghostty", "alacritty", "wezterm"].iter().any(|t| env("TERM").contains(t))
         || ["iterm.app", "wezterm", "ghostty", "vscode"].contains(&env("TERM_PROGRAM").as_str())
+}
+
+/// The window that Windows itself opens for programs, unless Windows Terminal took its place. It can't borrow symbols from other fonts.
+fn classic_console() -> bool {
+    cfg!(windows) && ["WT_SESSION", "TERM_PROGRAM", "TERM", "ConEmuANSI"].iter().all(|v| env(v).is_empty())
 }
 
 /// The user's own keys, from a file such as `~/.config/hexcomb/keys.json`.
 fn own_keys() -> (Keymap, Vec<String>) {
     let home = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let Some(p) = home("XDG_CONFIG_HOME").or_else(|| Some(home("HOME")?.join(".config"))).map(|d| d.join("hexcomb/keys.json")) else {
+    let usual = || if cfg!(windows) { home("APPDATA") } else { Some(home("HOME")?.join(".config")) };
+    let Some(p) = home("XDG_CONFIG_HOME").or_else(usual).map(|d| d.join("hexcomb").join("keys.json")) else {
         return Keymap::with(&HashMap::new());
     };
     match std::fs::read_to_string(&p) {
@@ -155,25 +187,37 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     };
     let root = repo.as_ref().map_or_else(|| folder.to_path_buf(), |r| r.root().to_path_buf());
     let mut term = ratatui::try_init().map_err(|e| format!("Hexcomb needs a terminal to run in: {e}"))?;
-    let every_key = supports_keyboard_enhancement().unwrap_or(false);
+    let extended = supports_keyboard_enhancement().unwrap_or(false);
+    // Windows reports every key by itself, without being asked.
+    let every_key = extended || cfg!(windows);
     let restore = move || {
-        if every_key {
+        if extended {
             let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
         }
         listen(false);
-        let _ = execute!(io::stdout(), DisableBracketedPaste);
+        if !cfg!(windows) {
+            let _ = execute!(io::stdout(), DisableBracketedPaste);
+        }
     };
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         restore();
         before(p)
     }));
-    if every_key {
+    if extended {
         let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(F::DISAMBIGUATE_ESCAPE_CODES));
     }
-    let _ = execute!(io::stdout(), EnableBracketedPaste);
+    // On Windows the markers around pasted text would arrive as keys. `pasted` recognises it there.
+    if !cfg!(windows) {
+        let _ = execute!(io::stdout(), EnableBracketedPaste);
+    }
     let (keymap, bad) = own_keys();
-    let terminal = Terminal { every_key, mac: cfg!(target_os = "macos"), zellij: std::env::var_os("ZELLIJ").is_some() };
+    let terminal = Terminal {
+        every_key,
+        mac: cfg!(target_os = "macos"),
+        zellij: std::env::var_os("ZELLIJ").is_some(),
+        windows_terminal: std::env::var_os("WT_SESSION").is_some(),
+    };
     let mut app = App::new(root.clone(), repo.clone(), state_folder(), terminal, keymap);
     if let Some(b) = bad.first() {
         app.say(format!("Your keys file: {b}"))
@@ -188,12 +232,34 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     let sink = tx.clone();
     let runner = Runner::new(root, repo, move |e| drop(sink.send(Msg::Done(e))));
     thread::spawn(move || {
+        let mut next = None;
         loop {
-            let m = match event::read() {
-                Ok(Event::Key(k)) => match translate(k, every_key) {
-                    Some(p) => Msg::Key(p),
-                    None => continue,
-                },
+            let m = match next.take().map_or_else(event::read, Ok) {
+                Ok(Event::Key(k)) => {
+                    let Some(p) = translate(k, every_key) else { continue };
+                    let mut run = vec![p];
+                    // Windows types pasted text key by key, faster than any person, so what is waiting is looked at together.
+                    while cfg!(windows) && event::poll(Duration::from_millis(if run.len() > 4 { 5 } else { 0 })).unwrap_or(false) {
+                        match event::read() {
+                            Ok(Event::Key(k)) => run.extend(translate(k, every_key)),
+                            Ok(e) => {
+                                next = Some(e);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    match pasted(&run) {
+                        Some(t) => Msg::Paste(t),
+                        None => {
+                            let last = run.pop();
+                            if run.into_iter().any(|p| tx.send(Msg::Key(p)).is_err()) {
+                                return;
+                            }
+                            Msg::Key(last.unwrap())
+                        }
+                    }
+                }
                 Ok(Event::Paste(t)) => Msg::Paste(t),
                 Ok(Event::Mouse(m)) => match point(m) {
                     Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
@@ -209,7 +275,7 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
             }
         }
     });
-    let colour = full_colour();
+    let (colour, classic) = (full_colour(), classic_console());
     let mut end = Ok(());
     let (mut listening, mut later) = (false, None);
     while !app.quit {
@@ -222,9 +288,12 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
         }
         let drawn = term.draw(|f| {
             draw(f, &mut app);
-            if !colour {
-                for c in &mut f.buffer_mut().content {
+            for c in &mut f.buffer_mut().content {
+                if !colour {
                     (c.fg, c.bg) = (draw::simpler(c.fg), draw::simpler(c.bg))
+                }
+                if classic && let Some(s) = draw::plainer(c.symbol()) {
+                    c.set_symbol(s);
                 }
             }
         });
@@ -270,4 +339,36 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     restore();
     ratatui::restore();
     end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pasting_is_told_apart_from_typing() {
+        let run = |t: &str| {
+            let key = |c| match c {
+                '\n' => Key::Enter,
+                '\t' => Key::Tab,
+                c => Key::Char(c),
+            };
+            pasted(&t.chars().map(|c| Press::from(key(c))).collect::<Vec<_>>())
+        };
+        for typed in ["j", "ab", "jjjj", "a\n", "yes\n"] {
+            assert_eq!(run(typed), None, "{typed:?}")
+        }
+        for text in ["fn one() {}", "a\n\tb\n", "one\ntwo"] {
+            assert_eq!(run(text).as_deref(), Some(text))
+        }
+        let mut keys: Vec<Press> = "a long line of text".chars().map(|c| Key::Char(c).into()).collect();
+        keys.push(Press::parse("Ctrl+S").unwrap());
+        assert_eq!(pasted(&keys), None, "commands are never swallowed");
+    }
+    #[test]
+    fn every_symbol_that_consolas_lacks_has_a_stand_in() {
+        for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "⟳"] {
+            let p = draw::plainer(s).unwrap_or_else(|| panic!("{s} has no stand-in"));
+            assert_eq!((p.chars().count(), draw::plainer(p)), (1, None));
+        }
+    }
 }

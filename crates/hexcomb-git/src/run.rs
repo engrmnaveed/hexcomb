@@ -88,6 +88,7 @@ fn guards(root: &Path) -> Vec<String> {
             .collect();
     let mut c = Command::new("git");
     c.arg("-C").arg(root).args(["config", "--includes", "--list", "--name-only", "-z"]).stdin(Stdio::null()).stderr(Stdio::null());
+    away_from_the_terminal(&mut c);
     for key in c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default().split('\0') {
         let Some(rest) = key.strip_prefix("filter.") else { continue };
         for (end, off) in [(".clean", ""), (".smudge", ""), (".process", ""), (".required", "false")] {
@@ -113,5 +114,11 @@ fn away_from_the_terminal(c: &mut Command) {
         });
     }
 }
-#[cfg(not(unix))]
+/// On Windows, a program without a console window has nowhere to ask.
+#[cfg(windows)]
+fn away_from_the_terminal(c: &mut Command) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(c, CREATE_NO_WINDOW);
+}
+#[cfg(not(any(unix, windows)))]
 fn away_from_the_terminal(_: &mut Command) {}

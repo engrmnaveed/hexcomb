@@ -84,7 +84,22 @@ remove_from_path() {
     done
 }
 
+# Whether the short name in our folder is the one this script made.
+short_is_ours() { [ "$(readlink "$to/hxc" 2>/dev/null || :)" = hexcomb ]; }
+
+# Adds the short name, unless something else on this computer already uses it.
+add_short_name() {
+    if short_is_ours; then
+        start='hexcomb, or hxc for short'
+    elif [ -e "$to/hxc" ] || [ -L "$to/hxc" ] || has hxc; then
+        say "Note: hxc, the short name for Hexcomb, already means something else here, so it was left alone."
+    elif ln -s hexcomb "$to/hxc" 2>/dev/null; then
+        start='hexcomb, or hxc for short'
+    fi
+}
+
 uninstall() {
+    if short_is_ours; then rm -f "$to/hxc"; fi
     if [ -f "$to/hexcomb" ]; then
         rm -f "$to/hexcomb"
         say "Removed $to/hexcomb"
@@ -167,6 +182,8 @@ install() {
     new=
 
     say "Installed $is in $to"
+    start=hexcomb
+    add_short_name
     case ":$PATH:" in
         *":$to:"*) found=true ;;
         *)
@@ -192,9 +209,9 @@ install() {
     fi
     say ""
     if "$found"; then
-        say "To start, go to a project and run: hexcomb"
+        say "To start, go to a project and run: $start"
     else
-        say "To start, open a new terminal, go to a project and run: hexcomb"
+        say "To start, open a new terminal, go to a project and run: $start"
     fi
 }
 

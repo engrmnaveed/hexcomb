@@ -2,7 +2,7 @@
 use std::{collections::BTreeSet, process::Command};
 
 /// The systems Hexcomb is made for.
-const SYSTEMS: [&str; 3] = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+const SYSTEMS: [&str; 4] = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
 
 /// Every package that a crate really uses on those systems, however deep, with its licence. Tools used only for tests don't count.
 /// Packages for the other systems may have to be downloaded first, so this can't insist on working offline.
