@@ -45,7 +45,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **Keyboard and mouse:** everything works with the keyboard alone. If there is a mouse, it works as well, and adds convenience: clicking, scrolling, selecting and resizing. A navigation mode and a menu mode make it simple to learn, and JetBrains shortcuts work alongside them. Some of those can't work in every terminal, so each gets a documented alternative.
 
-**Platforms:** macOS and Linux now, on Intel, AMD and ARM. Windows is the next step.
+**Platforms:** macOS, Linux and Windows, on Intel, AMD and ARM.
 
 **What it leaves out:** language servers, debugging, a plugin system, a built-in AI agent and database tools. Hexcomb works beside any agent and doesn't replace it.
 
