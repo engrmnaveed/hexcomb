@@ -336,6 +336,30 @@ fn every_border_can_be_dragged_and_stays_there() {
 }
 
 #[test]
+fn every_window_can_be_resized_with_the_keyboard_alone() {
+    let mut d = Desk::new();
+    d.keys("Alt+0");
+    let size = |d: &Desk, p: Pane| d.app.layout().into_iter().find(|x| x.0 == p).map(|x| (x.1.w, x.1.h)).unwrap();
+    for (p, wide) in [
+        (Pane::Commit, true),
+        (Pane::Message, false),
+        (Pane::Editor, false),
+        (Pane::Log, false),
+        (Pane::Branches, true),
+        (Pane::Files, true),
+        (Pane::Details, false),
+    ] {
+        d.app.go(p);
+        let before = size(&d, p);
+        let more = |n: u16| if wide { (before.0 + n, before.1) } else { (before.0, before.1 + n) };
+        d.keys("Ctrl+N + + Esc");
+        assert_eq!(size(&d, p), more(4), "{p:?} grows");
+        d.keys("Ctrl+N - - Esc");
+        assert_eq!(size(&d, p), before, "{p:?} shrinks again");
+    }
+}
+
+#[test]
 fn the_wheel_scrolls_without_choosing() {
     let mut d = Desk::new();
     put(&d.home, "long.txt", &(1..=300).map(|n| format!("line {n}\n")).collect::<String>());

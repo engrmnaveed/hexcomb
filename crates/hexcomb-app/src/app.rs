@@ -415,14 +415,10 @@ impl App {
                     stay(self, to)
                 }
                 c @ ('+' | '=' | '-') => {
-                    let d = if c == '-' { -2 } else { 2 };
-                    match at.area() {
-                        Area::Left => self.moved.left = (self.moved.left + d).clamp(-40, 80),
-                        Area::Git => self.moved.git = (self.moved.git + d).clamp(-60, 60),
-                        Area::Editor => self.moved.git = (self.moved.git - d).clamp(-60, 60),
-                    }
-                    self.keep_settings();
-                    stay(self, at)
+                    // What is on screen depends on the window pointed at, so that comes first.
+                    stay(self, at);
+                    self.grow(at, if c == '-' { -2 } else { 2 });
+                    self.keep_settings()
                 }
                 _ => stay(self, at),
             },

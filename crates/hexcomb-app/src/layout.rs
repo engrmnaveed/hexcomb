@@ -217,6 +217,26 @@ impl App {
         out
     }
 
+    /// Makes a window larger or smaller, by the border that belongs to it. Together these reach every border.
+    pub(crate) fn grow(&mut self, p: Pane, by: i32) {
+        let own = match p {
+            Pane::Branches => (Edge::Branches, by),
+            Pane::Files => (Edge::Files, -by),
+            Pane::Details => (Edge::Details, -by),
+            Pane::Message => (Edge::Message, -by),
+            Pane::Editor => (Edge::Git, by),
+            Pane::Log => (Edge::Git, -by),
+            Pane::Project | Pane::Review | Pane::Commit => (Edge::Left, by),
+        };
+        // On a small screen a window may have no border of its own. Then the whole area changes.
+        let area = if p.area() == Area::Left { (Edge::Left, by) } else { (Edge::Git, -by) };
+        let edges = self.edges();
+        let hit = [own, area].into_iter().find_map(|(e, by)| edges.iter().find(|x| x.1 == e).map(|x| (x.0, e, by)));
+        if let Some((r, e, by)) = hit {
+            self.pull(e, if e.upright() { r.x } else { r.y } as i32 + by)
+        }
+    }
+
     /// Moves a border so that it starts at a column or row, as far as there is room.
     pub(crate) fn pull(&mut self, e: Edge, to: i32) {
         let at = |a: &App| a.edges().into_iter().find(|x| x.1 == e).map(|x| if e.upright() { x.0.x } else { x.0.y } as i32);
