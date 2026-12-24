@@ -271,6 +271,23 @@ fn a_double_click_cannot_answer_the_question_it_opened() {
 }
 
 #[test]
+fn a_double_click_stays_with_what_it_first_hit() {
+    let mut d = Desk::new();
+    d.app.size = (120, 30);
+    // Going to the log makes it taller, which moves its rows away from under the pointer.
+    d.app.go(Pane::Review);
+    let first = d.find(Target::Row(Pane::Log, 0));
+    let r = d.find(Target::Row(Pane::Log, 1));
+    assert!(d.text_at(r).contains("Plant more") || d.text_at(r).contains("Start"), "{}", d.text_at(r));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    d.app.mouse(Mouse::Release, r.x, r.y, false);
+    assert_eq!((d.app.focus, d.app.list_of(Pane::Log).sel), (Pane::Log, 1));
+    assert_ne!(d.find(Target::Row(Pane::Log, 0)), first, "the log has grown");
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    assert_eq!((d.app.focus, d.app.list_of(Pane::Log).sel), (Pane::Files, 1), "opens the commit that was clicked first");
+}
+
+#[test]
 fn commit_with_the_mouse() {
     let mut d = Desk::new();
     put(&d.home, "src/tree.rs", &TREE.replace("plant(1)", "plant(7)"));

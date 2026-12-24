@@ -78,6 +78,15 @@ enum Drag {
     Text(Pane, Pos),
 }
 
+/// The last click: when, where, what it hit, and how many quick clicks in a row that makes.
+#[derive(Clone, Copy)]
+struct Click {
+    at: Instant,
+    place: (u16, u16),
+    hit: (Rect, Target),
+    times: u8,
+}
+
 /// Two clicks on the same thing within this time are a double click.
 const TWICE: Duration = Duration::from_millis(500);
 
@@ -89,7 +98,7 @@ pub struct Pointer {
     pub menu: Option<(u16, u16)>,
     targets: RefCell<Vec<(Rect, Target)>>,
     drag: Option<Drag>,
-    last: Option<(Instant, Target, u8)>,
+    last: Option<Click>,
     /// Where and when a click opened a question.
     asked: Option<(Instant, u16, u16)>,
 }
@@ -180,14 +189,22 @@ impl App {
     fn choose(&mut self, x: u16, y: u16, shift: bool) {
         self.note = None;
         self.pointer.drag = None;
-        let hit = self.pointer.under(x, y);
         let now = Instant::now();
-        let times = match (hit, self.pointer.last) {
+        let last = self.pointer.last.filter(|l| now - l.at < TWICE);
+        let mut hit = self.pointer.under(x, y);
+        // Going to a window can resize the others, which moves something else under the pointer. The second half of a
+        // double click still belongs to what the first half hit.
+        if let Some(l) = last.filter(|l| l.times == 1 && l.place == (x, y) && self.uncovered())
+            && matches!(l.hit.1, Target::Title(_) | Target::Row(..) | Target::Fold(..) | Target::Text(..))
+        {
+            hit = Some(l.hit)
+        }
+        let times = match (hit, last) {
             // A third click means something only in text, where it selects the line.
-            (Some((_, t)), Some((at, was, n))) if t == was && now - at < TWICE => n % if matches!(t, Target::Text(..)) { 3 } else { 2 } + 1,
+            (Some((_, t)), Some(l)) if t == l.hit.1 => l.times % if matches!(t, Target::Text(..)) { 3 } else { 2 } + 1,
             _ => 1,
         };
-        self.pointer.last = hit.map(|h| (now, h.1, times));
+        self.pointer.last = hit.map(|hit| Click { at: now, place: (x, y), hit, times });
         let target = hit.map(|h| h.1);
         if let Some(d) = &mut self.dialog {
             match target {
