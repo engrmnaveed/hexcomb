@@ -502,6 +502,8 @@ impl Bench {
                         f.old_mode,
                         f.new_mode,
                         if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
+                        // Errors can be seen only when the grammar is there.
+                        Language::of(&f.path).is_some_and(|l| self.grammars.knows(l)),
                     )
                         .hash(&mut h);
                     let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
