@@ -1,8 +1,9 @@
 //! Whole pieces of work, from keys and clicks to results, in real Git repositories.
 use hexcomb_app::{
-    App, Area, Body, DiffLine, Edge, Effect, Left, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
+    App, Area, Body, DiffLine, Edge, Effect, Left, MergeLine, MergeView, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
+    diff::Side,
     git::Repo,
-    jobs::{Bench, Runner},
+    jobs::{Bench, Event, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
     menu,
 };
@@ -763,8 +764,8 @@ fn merging_warns_first_and_refuses_conflicts() {
     d.app.run(Cmd::MergeReviewed);
     d.settle();
     assert!(d.asked().contains("conflicts with main") && d.asked().contains("README.md"));
-    d.keys("Enter");
-    assert_eq!(main(&d), before2);
+    d.keys("Esc");
+    assert_eq!((main(&d), d.app.unfinished.is_none()), (before2.clone(), true), "looking changes nothing");
     put(&d.agent("a"), "loose.txt", "x");
     d.look();
     d.choose_work("agent/a");
@@ -779,6 +780,271 @@ fn merging_warns_first_and_refuses_conflicts() {
     d.keys("Left Enter");
     assert_ne!(main(&d), before2);
     assert!(d.home.join("src/new.rs").exists() && !d.home.join("loose.txt").exists());
+}
+
+// ---- Resolving conflicts -----------------------------------------------------------------------------------------------
+
+const OURS: &str = "use std::fs;\n\nfn one() {\n    plant(11);\n}\n\nfn two() {\n    plant(2);\n}\n\nfn three() {\n    plant(33);\n}\n";
+
+impl Desk {
+    /// `agent/a` and `main` both changed `one` and `three` in the same file, and both added `notes.md`.
+    fn torn() -> Desk {
+        let mut d = Desk::new();
+        put(&d.agent("a"), "notes.md", "theirs\n");
+        save(&d.agent("a"), "Notes");
+        put(&d.home, "src/tree.rs", OURS);
+        put(&d.home, "notes.md", "ours\n");
+        save(&d.home, "Plant differently");
+        d.look();
+        d
+    }
+    /// Merges `agent/a` as far as the first conflict.
+    fn start_merge(&mut self) {
+        self.choose_work("agent/a");
+        self.app.run(Cmd::MergeReviewed);
+        self.settle();
+        assert!(self.asked().contains("notes.md") && self.asked().contains("src/tree.rs"), "{}", self.asked());
+        let i = self.app.dialog.as_ref().unwrap().buttons.iter().position(|b| b.0 == "Merge and Resolve").unwrap();
+        self.app.dialog.as_mut().unwrap().at = i;
+        self.keys("Enter");
+        assert!(self.app.dialog.is_none(), "{}", self.asked())
+    }
+    fn merge(&self) -> &MergeView {
+        self.app.tab().and_then(|t| t.merge()).unwrap_or_else(|| panic!("no merge window: {} {:?}", self.asked(), self.app.note))
+    }
+    fn on_disk(&self, f: &str) -> String {
+        fs::read_to_string(self.home.join(f)).unwrap()
+    }
+}
+
+#[test]
+fn conflicts_are_resolved_with_single_keys() {
+    let mut d = Desk::torn();
+    d.start_merge();
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("notes.md", 1));
+    let s = d.screen();
+    assert!(s.contains("main · yours") && s.contains("agent/a · theirs") && s.contains("Result · 1 conflict left"), "{s}");
+    assert!(s.contains("Merging agent/a · 2 files to resolve"), "{s}");
+    d.keys("B");
+    assert!(d.asked().contains("Every conflict in notes.md has an answer"));
+    d.keys("Enter");
+    assert_eq!(d.on_disk("notes.md"), "ours\ntheirs\n");
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("src/tree.rs", 2), "the next file opens by itself");
+    d.keys("T");
+    assert_eq!(d.merge().merge.open(), 1);
+    d.keys("Y Enter");
+    assert_eq!(d.on_disk("src/tree.rs"), OURS.replace("plant(11)", "plant(10)"));
+    assert!(d.asked().contains("Finish merging agent/a into main?"), "{}", d.asked());
+    d.keys("Enter");
+    assert!(d.note().contains("Merged agent/a into main"), "{}", d.note());
+    assert_eq!((d.app.unfinished.is_none(), d.app.tabs.iter().any(|t| t.merge().is_some())), (true, false));
+    assert_eq!(git(&d.home, &["log", "-1", "--format=%s %P"]).split_whitespace().count(), 5, "a merge has two parents");
+    assert_eq!(git(&d.home, &["status", "--porcelain"]), "");
+    assert!(d.home.join("src/new.rs").exists(), "what had no conflict came along");
+}
+
+#[test]
+fn conflicts_are_resolved_with_the_mouse_alone() {
+    let mut d = Desk::torn();
+    d.app.go(Pane::Review);
+    let row = d.work_row("agent/a");
+    let r = d.find(Target::Row(Pane::Review, row));
+    d.mouse(Mouse::Menu, r.x + 4, r.y);
+    d.item(Cmd::MergeReviewed);
+    d.button("Merge and Resolve");
+    let first = |d: &Desk| d.merge().merge.takes.iter().position(|t| *t == hexcomb_app::diff::Take::Open).unwrap();
+    let c = first(&d);
+    d.click(Target::Take(c, Side::Theirs));
+    d.button("Save the Result");
+    assert_eq!(d.on_disk("notes.md"), "theirs\n");
+    for side in [Side::Ours, Side::Theirs] {
+        let c = first(&d);
+        d.click(Target::Take(c, side))
+    }
+    d.button("Save the Result");
+    assert_eq!(d.on_disk("src/tree.rs"), OURS.replace("plant(33)", "plant(30)"));
+    d.button("Finish the Merge");
+    assert!(d.app.unfinished.is_none() && d.note().contains("Merged"), "{}", d.note());
+}
+
+#[test]
+fn an_answer_can_be_changed_undone_and_written_by_hand() {
+    let mut d = Desk::torn();
+    d.start_merge();
+    d.keys("Y Esc");
+    assert_eq!(d.merge().merge.open(), 0, "Esc only closes the question");
+    assert!(d.app.tab().unwrap().dirty());
+    d.keys("Y");
+    assert_eq!(d.merge().merge.open(), 1, "the same key again takes the answer back");
+    d.keys("Ctrl+S");
+    assert!(d.note().contains("1 conflict still needs an answer"), "{}", d.note());
+    assert!(d.on_disk("notes.md").contains("<<<<<<<"), "nothing is saved until everything has an answer");
+    d.keys("Ctrl+Z");
+    assert_eq!(d.merge().merge.result().as_deref(), Some("ours\n"));
+    d.keys("Ctrl+Z");
+    assert_eq!(d.merge().merge.open(), 1);
+    d.keys("Ctrl+R");
+    assert_eq!(d.merge().merge.result().as_deref(), Some("ours\n"));
+    d.keys("Ctrl+Z B Esc");
+    assert_eq!(d.merge().merge.result().as_deref(), Some("ours\ntheirs\n"));
+    d.keys("B");
+    assert_eq!(d.merge().merge.result().as_deref(), Some("theirs\nours\n"), "again turns the order round");
+    d.keys("B");
+    assert_eq!(d.merge().merge.open(), 1, "and once more takes the answer back");
+    d.keys("E");
+    let s = d.screen();
+    assert!(s.contains("Write this part yourself") && s.contains("Ctrl+S uses this text"), "{s}");
+    d.keys("Ctrl+A");
+    d.write("one");
+    d.keys("Enter");
+    d.write("two");
+    d.keys("Ctrl+S");
+    assert_eq!(d.merge().merge.result().as_deref(), Some("one\ntwo\n"));
+    d.keys("Esc Ctrl+S");
+    assert_eq!(d.on_disk("notes.md"), "one\ntwo\n");
+}
+
+#[test]
+fn a_merge_can_be_cancelled_and_everything_is_as_before() {
+    let mut d = Desk::torn();
+    put(&d.home, "log.txt", "loose\n");
+    let before = git(&d.home, &["rev-parse", "HEAD"]);
+    d.start_merge();
+    d.keys("Y Enter");
+    d.app.run(Cmd::CancelMerge);
+    assert!(d.asked().contains("Cancel merging agent/a?") && d.asked().contains("copies of the 1 file"), "{}", d.asked());
+    d.keys("Enter");
+    assert!(d.app.unfinished.is_some(), "a quick Enter goes on merging");
+    d.app.run(Cmd::CancelMerge);
+    d.keys("Left Enter");
+    assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.unfinished.is_none()), (before, true));
+    assert_eq!((d.on_disk("notes.md"), d.on_disk("src/tree.rs")), ("ours\n".into(), OURS.into()));
+    assert_eq!(d.on_disk("log.txt"), "loose\n", "work that had nothing to do with it stays");
+    assert_eq!(d.app.max, None, "the other windows are back");
+    assert!(!d.app.tabs.iter().any(|t| t.merge().is_some()));
+    let kept = d.top.join("notes/rolled-back");
+    assert_eq!(fs::read_dir(&kept).unwrap().count(), 1, "the resolved file was kept");
+}
+
+/// Answers come from several threads, so one that was asked for earlier can arrive after the merge moved on.
+#[test]
+fn an_old_answer_does_not_lead_back_to_a_resolved_file() {
+    let mut d = Desk::torn();
+    // Does only what the user asked for, and then lets an older answer in.
+    let act = |d: &mut Desk, old: Vec<Event>| {
+        for j in std::mem::take(&mut d.app.jobs) {
+            let out = Mutex::new(vec![]);
+            d.bench.run(j, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
+            out.into_inner().unwrap().into_iter().for_each(|e| d.app.take(e))
+        }
+        old.into_iter().for_each(|e| d.app.take(e));
+        d.settle()
+    };
+    d.choose_work("agent/a");
+    d.app.run(Cmd::MergeReviewed);
+    d.settle();
+    let before = d.app.commit.status.clone();
+    let i = d.app.dialog.as_ref().unwrap().buttons.iter().position(|b| b.0 == "Merge and Resolve").unwrap();
+    d.app.dialog.as_mut().unwrap().at = i;
+    d.app.press(Key::Enter.into());
+    act(&mut d, vec![Event::Unfinished(None), Event::Status(Ok(before))]);
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("notes.md", 1));
+    let (during, merging) = (d.app.commit.status.clone(), d.app.unfinished.clone());
+    d.app.press(Press::parse("Y").unwrap());
+    d.app.press(Key::Enter.into());
+    act(&mut d, vec![Event::Unfinished(merging), Event::Status(Ok(during))]);
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("src/tree.rs", 2));
+}
+
+#[test]
+fn a_merge_started_elsewhere_is_picked_up_and_handwork_is_kept() {
+    let mut d = Desk::torn();
+    let _ = Command::new("git").arg("-C").arg(&d.home).args(["merge", "-q", "agent/a"]).output();
+    let by_hand = d.on_disk("src/tree.rs").replace("use std::fs;", "use std::fs; // looked at by hand");
+    put(&d.home, "src/tree.rs", &by_hand);
+    put(&d.home, "notes.md", "settled\n");
+    d.look();
+    assert!(d.note().contains("A merge is waiting for you: 2 files with conflicts"), "{}", d.note());
+    d.keys("Ctrl+K");
+    assert!(d.screen().contains("[!]"));
+    let c = &mut d.app.commit;
+    c.list.sel = c.rows.iter().position(|r| r.leaf && c.status[r.files[0]].path == "notes.md").unwrap();
+    d.keys("Space");
+    assert!(d.note().contains("Resolve the conflicts first"), "{}", d.note());
+    d.keys("Enter");
+    assert!(d.asked().contains("may be resolved already"), "{}", d.asked());
+    d.keys("Enter");
+    assert_eq!(git(&d.home, &["show", ":notes.md"]), "settled\n");
+    assert_eq!(d.app.tab().unwrap().path, "src/tree.rs", "and on to the next file");
+    d.keys("Y T Enter");
+    assert!(d.note().contains("by hand") || d.asked().contains("Finish"), "{} {}", d.note(), d.asked());
+    let kept = d.top.join("notes/rolled-back");
+    let copy = fs::read_dir(&kept).unwrap().next().unwrap().unwrap().path().join("src/tree.rs");
+    assert_eq!(fs::read_to_string(copy).unwrap(), by_hand);
+    d.keys("Enter");
+    assert!(d.app.unfinished.is_none());
+}
+
+#[test]
+fn deleted_and_binary_files_are_kept_or_taken_whole() {
+    let mut d = Desk::new();
+    let a = d.agent("a");
+    fs::write(a.join("log.txt"), "x").unwrap();
+    fs::write(a.join("picture"), [0, 1, 2]).unwrap();
+    fs::remove_file(a.join("README.md")).unwrap();
+    save(&a, "Theirs");
+    fs::write(d.home.join("picture"), [0, 9, 9, 9]).unwrap();
+    put(&d.home, "README.md", "# Trees and more\n");
+    save(&d.home, "Ours");
+    d.look();
+    d.choose_work("agent/a");
+    d.app.run(Cmd::MergeReviewed);
+    d.settle();
+    d.keys("Left Enter");
+    let mut seen = vec![];
+    while !d.asked().contains("All conflicts are resolved") {
+        let q = d.asked();
+        let answer = if q.contains("README.md") && q.contains("agent/a deleted this file, and main changed it") {
+            "Keep It"
+        } else if q.contains("picture") && q.contains("binary file") {
+            "Take Theirs"
+        } else {
+            assert_eq!(d.merge().merge.open(), 1, "{q}");
+            d.keys("T Enter");
+            continue;
+        };
+        seen.push(answer);
+        assert_eq!(d.app.dialog.as_ref().unwrap().at, 2, "a quick Enter must not decide anything: {q}");
+        d.button(answer)
+    }
+    assert_eq!(seen, ["Keep It", "Take Theirs"]);
+    assert_eq!(d.on_disk("README.md"), "# Trees and more\n");
+    assert_eq!(fs::read(d.home.join("picture")).unwrap(), [0, 1, 2]);
+    d.button("Finish the Merge");
+    assert!(d.app.unfinished.is_none(), "{}", d.asked());
+}
+
+#[test]
+fn a_narrow_window_shows_both_versions_below_each_other() {
+    let mut d = Desk::torn();
+    d.app.size = (80, 30);
+    d.start_merge();
+    let s = d.screen();
+    let at = |t: &str| s.lines().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} is missing\n{s}"));
+    assert!(at("» main · yours") < at("1  ours") && at("1  ours") < at("» agent/a · theirs"), "{s}");
+    assert!(d.merge().lines.iter().any(|l| matches!(l, MergeLine::Head { .. })));
+    let c = d.merge().chunk().unwrap();
+    d.click(Target::Take(c, Side::Theirs));
+    d.keys("Esc");
+    let s = d.screen();
+    assert!(s.contains("✓ Taken: agent/a · theirs"), "{s}");
+    d.keys("U");
+    d.app.size = (200, 50);
+    d.screen();
+    assert!(d.merge().narrow, "one column stays when the user asked for it");
+    d.keys("U");
+    d.screen();
+    assert!(!d.merge().narrow);
 }
 
 // ---- Editing and committing --------------------------------------------------------------------------------------------
@@ -1178,6 +1444,73 @@ fn random_keys_in_safe_mode_change_nothing_1() {
 #[test]
 fn random_keys_in_safe_mode_change_nothing_2() {
     random_keys(6, false)
+}
+
+/// The same in the middle of a merge, mostly with the keys that mean something there.
+fn random_keys_in_a_merge(part: u64) {
+    let mut seed = 0x51_7cc1 * (part + 1);
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let keys =
+        ["y", "t", "b", "e", "u", "x", "é", "Ctrl+Z", "Ctrl+R", "Ctrl+S", "Enter", "Esc", "Tab", "F7", "Shift+F7", "F8", "Up", "Down"];
+    let more = [
+        "Left",
+        "Right",
+        "Home",
+        "End",
+        "Shift+Down",
+        "Shift+F10",
+        "F10",
+        "Ctrl+K",
+        "Space",
+        "Ctrl+C",
+        "Ctrl+A",
+        "Backspace",
+        "Ctrl+F",
+        "F4",
+    ];
+    for _ in 0..3 {
+        let mut d = Desk::torn();
+        d.start_merge();
+        d.app.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
+        let mut s = Screen::new(TestBackend::new(d.app.size.0, d.app.size.1)).unwrap();
+        for _ in 0..250 {
+            match next(5) {
+                0 => {
+                    let m = [Mouse::Press, Mouse::Press, Mouse::Release, Mouse::Menu, Mouse::Wheel(3), Mouse::Wheel(-3)][next(6)];
+                    let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                    d.app.mouse(m, x, y, false);
+                    d.settle()
+                }
+                1 => d.keys(more[next(more.len())]),
+                _ => d.keys(keys[next(keys.len())]),
+            }
+            s.draw(|f| draw(f, &mut d.app)).unwrap();
+            if let Some(m) = d.app.tab().and_then(|t| t.merge()).filter(|m| m.ready) {
+                assert!(m.sel < m.lines.len().max(1) && m.merge.takes.len() == m.merge.chunks.len())
+            }
+            if d.app.quit {
+                break;
+            }
+        }
+        // Whatever was pressed, a saved file never contains a conflict that nobody answered.
+        for f in ["notes.md", "src/tree.rs"] {
+            let open = git(&d.home, &["ls-files", "-u", "--", f]);
+            assert_eq!(open.is_empty(), !d.on_disk(f).contains("<<<<<<<"), "{f}\n{open}")
+        }
+    }
+}
+#[test]
+fn random_keys_in_a_merge_1() {
+    random_keys_in_a_merge(1)
+}
+#[test]
+fn random_keys_in_a_merge_2() {
+    random_keys_in_a_merge(2)
 }
 
 /// A longer search for trouble, worth running after changes to drawing or keys:

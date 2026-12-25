@@ -1,12 +1,14 @@
 //! Slow work, done away from the screen. A small, fixed number of threads each take one kind of job.
 use crate::disk;
-use hexcomb_diff::{Change, changes};
-use hexcomb_git::{FileChange, Filter, Graph, Head, History, Id, Kind, Ref, RefKind, Repo, Status, Track, Worktree};
+use hexcomb_diff::{Change, Merge, changes};
+use hexcomb_git::{
+    FileChange, Filter, Graph, Head, History, Id, Kind, Ref, RefKind, Repo, Stage, Stages, Status, Track, Unfinished, Worktree,
+};
 use hexcomb_review::{Print, prints};
 use hexcomb_search::{Hit, Names, Query, Total};
 use hexcomb_text::{Colours, Language, Text, colour};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
@@ -45,6 +47,11 @@ pub enum Job {
     Compare {
         source: Source,
         file: FileChange,
+    },
+    /// Reads the three versions of a file with conflicts.
+    Merge {
+        path: String,
+        stages: Stages,
     },
     Find {
         query: Query,
@@ -103,6 +110,30 @@ pub enum Act {
         branch: String,
         into: String,
         folder: PathBuf,
+        /// Stop at conflicts so they can be resolved, instead of leaving everything as it was.
+        stop: bool,
+    },
+    /// Ends the conflict in some files with one stored version each. `keep` is for copies of what someone did by hand.
+    Take {
+        files: Vec<(String, Stages, Stage)>,
+        keep: Option<PathBuf>,
+    },
+    /// Ends the conflict in a file with the result of the merge window.
+    Resolve {
+        path: String,
+        stages: Stages,
+        mode: u32,
+        text: String,
+        keep: Option<PathBuf>,
+    },
+    FinishMerge {
+        from: String,
+        into: String,
+    },
+    CancelMerge {
+        /// Files resolved so far, which are copied before they go back.
+        paths: Vec<String>,
+        keep: Option<PathBuf>,
     },
     Push {
         branch: String,
@@ -123,6 +154,9 @@ impl Act {
             Act::NewBranch { name, .. } => format!("Creating {name}…"),
             Act::CheckMerge { branch, .. } => format!("Checking {branch}…"),
             Act::Merge { branch, .. } => format!("Merging {branch}…"),
+            Act::Take { .. } | Act::Resolve { .. } => "Saving the result…".into(),
+            Act::FinishMerge { .. } => "Finishing the merge…".into(),
+            Act::CancelMerge { .. } => "Cancelling the merge…".into(),
             Act::Push { branch, .. } => format!("Pushing {branch}…"),
             Act::Fetch => "Fetching…".into(),
             Act::Update => "Updating…".into(),
@@ -174,7 +208,12 @@ pub enum Event {
     History(Result<Loaded, String>),
     Tracking(Vec<Track>),
     Moved,
+    Unfinished(Option<Unfinished>),
     Status(Result<Vec<Status>, String>),
+    /// The versions of a file with conflicts, or why there are no lines to choose between.
+    Merge(String, Stages, Box<Result<Ready, String>>),
+    /// Colours for the version before, ours and theirs.
+    MergePainted(String, Stages, Box<[Colours; 3]>),
     /// The branch finished work goes into, and all the work there is.
     Review(Result<(Option<String>, Vec<Work>), String>),
     Pulsed {
@@ -196,6 +235,14 @@ pub enum Event {
     },
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
+}
+
+/// A file with conflicts, ready to be resolved.
+#[derive(Debug)]
+pub struct Ready {
+    pub merge: Merge,
+    /// The file in the folder has no conflict marks left, so someone may have resolved it already.
+    pub settled: bool,
 }
 
 /// What jobs work on, and what they remember between runs.
@@ -262,6 +309,7 @@ impl Bench {
                     send(Event::Moved)
                 }
                 if status {
+                    send(Event::Unfinished(repo.unfinished()));
                     send(Event::Status(words(repo.status(repo.root()))))
                 }
                 if review {
@@ -294,6 +342,14 @@ impl Bench {
                 if let Some(l) = Language::of(&file.path) {
                     let [a, b] = sides.map(|t| colour(&t, l, None));
                     send(Event::Painted(source, file.path, a, b))
+                }
+            }
+            Job::Merge { path, stages } => {
+                let r = three(&repo, &path, &stages);
+                let sides = r.as_ref().ok().map(|r| [&r.merge.base, &r.merge.ours, &r.merge.theirs].map(|t| t.raw().to_string()));
+                send(Event::Merge(path.clone(), stages, Box::new(r)));
+                if let (Some(sides), Some(l)) = (sides, Language::of(&path)) {
+                    send(Event::MergePainted(path, stages, Box::new(sides.map(|t| colour(&t, l, None).unwrap_or_default()))))
                 }
             }
             Job::Act(act) => {
@@ -503,6 +559,50 @@ fn compare(repo: &Repo, source: &Source, f: &FileChange) -> Compared {
     c
 }
 
+/// Reads the versions behind a conflict. What isn't text can only be taken as a whole.
+fn three(repo: &Repo, path: &str, s: &Stages) -> Result<Ready, String> {
+    let r = repo.reader();
+    let mut read = [s.base, s.ours, s.theirs].into_iter().map(|v| {
+        let b = v.map_or(Ok(vec![]), |(_, id)| words(r.blob(id)))?;
+        if disk::is_binary(&b) {
+            return Err("This is a binary file, so only one whole version can stay.".to_string());
+        }
+        String::from_utf8(b).map(Text::new).map_err(|_| "This file isn't UTF-8 text, so only one whole version can stay.".to_string())
+    });
+    let mut next = || read.next().unwrap();
+    let (base, ours, theirs) = (next()?, next()?, next()?);
+    let now = std::fs::read(repo.root().join(path)).unwrap_or_default();
+    let settled = !now.split(|b| *b == b'\n').any(|l| l.starts_with(b"<<<<<<<"));
+    Ok(Ready { merge: Merge::new(base, ours, theirs), settled })
+}
+
+/// Whether a file with conflicts has something that came from neither side, so someone worked on it by hand.
+fn by_hand(repo: &Repo, path: &str, s: &Stages) -> bool {
+    let Ok(now) = std::fs::read(repo.root().join(path)) else { return false };
+    let r = repo.reader();
+    let sides: Vec<Vec<u8>> = [s.base, s.ours, s.theirs].into_iter().flatten().filter_map(|(_, id)| r.blob(id).ok()).collect();
+    if sides.contains(&now) {
+        return false;
+    }
+    let end = |l: &[u8]| l.strip_suffix(b"\r").unwrap_or(l).to_vec();
+    let known: HashSet<Vec<u8>> = sides.iter().flat_map(|b| b.split(|b| *b == b'\n')).map(end).collect();
+    let mark = |l: &[u8]| [b"<<<<<<<", b"=======", b">>>>>>>", b"|||||||"].iter().any(|m| l.starts_with(*m));
+    now.split(|b| *b == b'\n').any(|l| !mark(l) && !known.contains(&end(l)))
+}
+
+/// Keeps a copy of a file that someone worked on by hand before it is replaced. Returns what to tell the user.
+fn save_handwork(repo: &Repo, path: &str, s: &Stages, keep: &Option<PathBuf>) -> hexcomb_git::Result<Option<String>> {
+    if !by_hand(repo, path, s) {
+        return Ok(None);
+    }
+    let Some(keep) = keep else {
+        return Err(hexcomb_git::Error(format!("Someone edited {path} by hand, and there is no place to keep a copy of that.")));
+    };
+    disk::keep_copies(repo.root(), keep, &[path.to_string()], false)
+        .map_err(|e| hexcomb_git::Error(format!("Nothing was changed, because the safety copy could not be made: {e}")))?;
+    Ok(Some(format!("Saved. Someone had edited {path} by hand, and a copy of that is in {}", keep.display())))
+}
+
 fn size(n: usize) -> String {
     if n < 1024 {
         format!("{n} bytes")
@@ -589,7 +689,24 @@ fn act_on(repo: &Repo, act: &Act, send: &(dyn Fn(Event) + Sync)) -> Option<Resul
             }
             Err(e) => Err(e),
         },
-        Act::Merge { branch, into, folder } => repo.merge(folder, branch).map(|_| format!("Merged {branch} into {into}")),
+        Act::Merge { branch, into, folder, stop } => {
+            repo.merge(folder, branch, *stop).map(|done| if done { format!("Merged {branch} into {into}") } else { String::new() })
+        }
+        Act::Take { files, keep } => files.iter().try_fold(String::new(), |said, (path, stages, version)| {
+            let kept = save_handwork(repo, path, stages, keep)?;
+            repo.take(root, path, *version).map(|()| kept.unwrap_or(said))
+        }),
+        Act::Resolve { path, stages, mode, text, keep } => save_handwork(repo, path, stages, keep)
+            .and_then(|kept| repo.resolve(root, path, *mode, text).map(|()| kept.unwrap_or_else(|| format!("Resolved {path}")))),
+        Act::FinishMerge { from, into } => repo.finish_merge(root).map(|()| format!("Merged {from} into {into}")),
+        Act::CancelMerge { paths, keep } => {
+            let copied = match keep {
+                Some(k) if !paths.is_empty() => disk::keep_copies(root, k, paths, false)
+                    .map_err(|e| hexcomb_git::Error(format!("The merge goes on, because the safety copies could not be made: {e}"))),
+                _ => Ok(()),
+            };
+            copied.and_then(|()| repo.cancel_merge(root)).map(|()| "Cancelled. Everything is as it was before the merge".into())
+        }
         Act::Push { branch, folder } => repo.push(folder, branch).map(|_| format!("Pushed {branch}")),
         Act::Fetch => repo.fetch().map(|_| "Fetched the latest from all remotes".into()),
         Act::Update => repo
@@ -623,7 +740,7 @@ const LANES: usize = 6;
 fn lane(j: &Job) -> usize {
     match j {
         Job::History | Job::Search(..) => 0,
-        Job::Details { .. } | Job::Compare { .. } => 1,
+        Job::Details { .. } | Job::Compare { .. } | Job::Merge { .. } => 1,
         Job::Pulse { .. } | Job::Ignored => 2,
         Job::Find { .. } | Job::Files => 3,
         Job::Colour { .. } => 4,
@@ -640,6 +757,7 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Find { .. } => Some(4),
         Job::Files => Some(5),
         Job::Pulse { .. } => Some(6),
+        Job::Merge { .. } => Some(7),
         Job::Ignored | Job::Colour { .. } | Job::Act(_) => None,
     }
 }

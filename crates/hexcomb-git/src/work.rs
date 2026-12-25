@@ -39,6 +39,34 @@ pub struct Status {
     pub head: Option<Id>,
     pub index: Option<Id>,
     pub mode: u32,
+    /// The versions a merge could not bring together.
+    pub stages: Option<Stages>,
+}
+
+/// One version of a file: its mode and content, or nothing where the file doesn't exist.
+pub type Stage = Option<(u32, Id)>;
+
+/// The versions behind a conflict: before both changes, ours and theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stages {
+    pub base: Stage,
+    pub ours: Stage,
+    pub theirs: Stage,
+}
+
+/// Something Git has started and not finished, because it waits for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfinished {
+    pub what: What,
+    /// What is being brought in: a branch, or the start of a commit id.
+    pub theirs: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +180,7 @@ impl Repo {
                             head: None,
                             index: None,
                             mode: 0o100644,
+                            stages: None,
                         });
                     }
                     continue;
@@ -178,8 +207,13 @@ impl Repo {
             };
             let mode = |s: &str| u32::from_str_radix(s, 8).unwrap_or(0);
             let (head, index) = if fields == 11 { (None, None) } else { (id(f[6]), id(f[7])) };
+            let stages = (fields == 11).then(|| {
+                let at = |n: usize| id(f[7 + n]).map(|i| (mode(f[3 + n]), i));
+                Stages { base: at(0), ours: at(1), theirs: at(2) }
+            });
             let mode = [mode(f[4]), mode(f[3])].into_iter().find(|m| *m != 0).unwrap_or(0o100644);
-            out.push(Status { path: f[fields - 1].into(), was, kind, staged: xy[0] != b'.', unstaged: xy[1] != b'.', head, index, mode });
+            let (staged, unstaged) = if stages.is_some() { (false, true) } else { (xy[0] != b'.', xy[1] != b'.') };
+            out.push(Status { path: f[fields - 1].into(), was, kind, staged, unstaged, head, index, mode, stages });
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
@@ -336,18 +370,69 @@ impl Repo {
         }
     }
 
-    pub fn merge(&self, folder: &Path, branch: &str) -> Result<String> {
+    /// Merges a branch. Returns false if it stopped at conflicts, which only happens if `stop` allows it.
+    pub fn merge(&self, folder: &Path, branch: &str, stop: bool) -> Result<bool> {
         // A merge the user started elsewhere must never be touched, so check before anything that might clean up.
-        if ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"]
-            .iter()
-            .any(|h| self.ask(folder, &["rev-parse", "--verify", "--quiet", h]).is_ok())
-        {
+        let head = |h: &str| self.ask(folder, &["rev-parse", "--verify", "--quiet", h]).is_ok();
+        if ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"].into_iter().any(head) {
             return Err(Error("Another merge or rebase is already in progress there. Finish or cancel it first.".into()));
         }
-        self.act(folder, &["merge", "--no-edit", "--no-ff", "--end-of-options", branch], None).map(|o| said(&o)).inspect_err(|_| {
-            // Never leave a half-finished merge behind. If none was started, this does nothing.
-            let _ = self.act(folder, &["merge", "--abort"], None);
-        })
+        match self.act(folder, &["merge", "--no-edit", "--no-ff", "--end-of-options", branch], None) {
+            Ok(_) => Ok(true),
+            Err(_) if stop && head("MERGE_HEAD") && self.status(folder)?.iter().any(|s| s.kind == Kind::Conflict) => Ok(false),
+            Err(e) => {
+                // Never leave a half-finished merge behind. If none was started, this does nothing.
+                let _ = self.act(folder, &["merge", "--abort"], None);
+                Err(e)
+            }
+        }
+    }
+
+    /// What Git has started in this folder and not finished.
+    pub fn unfinished(&self) -> Option<Unfinished> {
+        let read = |n: &str| std::fs::read_to_string(self.git_dir().join(n)).ok();
+        let short = |n: &str| read(n).map(|t| t.trim().chars().take(8).collect::<String>());
+        let named = |t: &str| t.lines().next().and_then(|l| l.split('\'').nth(1)).map(String::from);
+        if let Some(id) = short("MERGE_HEAD") {
+            return Some(Unfinished { what: What::Merge, theirs: read("MERGE_MSG").and_then(|m| named(&m)).unwrap_or(id) });
+        }
+        if ["rebase-merge", "rebase-apply"].iter().any(|d| self.git_dir().join(d).is_dir()) {
+            return Some(Unfinished { what: What::Rebase, theirs: short("REBASE_HEAD").unwrap_or_default() });
+        }
+        [("CHERRY_PICK_HEAD", What::CherryPick), ("REVERT_HEAD", What::Revert)]
+            .into_iter()
+            .find_map(|(n, what)| short(n).map(|theirs| Unfinished { what, theirs }))
+    }
+
+    /// Ends the conflict in a file with one stored version, or without the file. Git writes the file, so line endings
+    /// and filters come out as they always do. The caller must have made sure that nothing in the old file is still needed.
+    pub fn take(&self, folder: &Path, path: &str, version: Stage) -> Result<()> {
+        let Some((mode, id)) = version else {
+            return self.act(folder, &["rm", "-q", "-f", "--", path], None).map(drop);
+        };
+        self.act(folder, &["update-index", "--add", "--cacheinfo", &format!("{mode:o},{id},{path}")], None)?;
+        // A submodule is a folder with a repository of its own. Only its id is recorded here.
+        if mode != 0o160000 {
+            self.act(folder, &["checkout-index", "-q", "-f", "-u", "--", path], None)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the conflict in a file with a text of its own.
+    pub fn resolve(&self, folder: &Path, path: &str, mode: u32, content: &str) -> Result<()> {
+        let out = self.act(folder, &["hash-object", "-w", "--stdin"], Some(content.as_bytes()))?;
+        let new = id(text(&out.stdout).trim()).ok_or_else(|| Error("Git could not store the result".into()))?;
+        self.take(folder, path, Some((mode, new)))
+    }
+
+    /// Records a merge whose conflicts are all resolved, with the message Git prepared for it.
+    pub fn finish_merge(&self, folder: &Path) -> Result<()> {
+        self.act(folder, &["commit", "--no-edit", "--cleanup=strip"], None).map(drop)
+    }
+
+    /// Goes back to how things were before a merge that isn't finished.
+    pub fn cancel_merge(&self, folder: &Path) -> Result<()> {
+        self.act(folder, &["merge", "--abort"], None).map(drop)
     }
 
     pub fn fetch(&self) -> Result<String> {

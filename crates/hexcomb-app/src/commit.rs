@@ -90,7 +90,7 @@ impl App {
         let on = self.tick_of(&r.files) != Tick::On;
         let files: Vec<&Status> = r.files.iter().map(|f| &self.commit.status[*f]).collect();
         if files.iter().any(|s| s.kind == Kind::Conflict) {
-            return self.say("Resolve the conflicts in this file first");
+            return self.say("Resolve the conflicts first. Enter opens a file that has some");
         }
         // A renamed file is two paths to Git: the old one that goes, and the new one that comes.
         let paths = files.iter().flat_map(|s| s.was.iter().chain([&s.path])).cloned().collect();
@@ -101,6 +101,10 @@ impl App {
         let Some(r) = self.commit.rows.get(self.commit.list.sel) else { return };
         let i = r.files.iter().copied().next().filter(|_| r.leaf);
         let Some(i) = i else { return };
+        if self.commit.status[i].kind == Kind::Conflict {
+            let p = self.commit.status[i].path.clone();
+            return self.open_conflict(&p);
+        }
         let f = change(&self.commit.status[i]);
         self.compare(Source::Work, f)
     }
@@ -156,11 +160,18 @@ impl App {
     pub(crate) fn make_commit(&mut self, push: bool) {
         let message = self.commit.message.plain();
         let amend = self.commit.amend;
+        if self.conflicts().next().is_some() {
+            return self.say("Resolve the conflicts first");
+        }
+        // Git has prepared a message for a merge.
+        if message.trim().is_empty() && !push && self.why_not(crate::keys::Cmd::FinishMerge).is_none() {
+            return self.ask_finish();
+        }
         if message.trim().is_empty() {
             self.commit.spot = Spot::Text;
             return self.say("Write a message first");
         }
-        if !amend && !self.commit.status.iter().any(|s| s.staged) {
+        if !amend && self.unfinished.is_none() && !self.commit.status.iter().any(|s| s.staged) {
             return self.say("Tick at least one file first, with Space");
         }
         let push = if push {
@@ -186,11 +197,9 @@ impl App {
             return;
         }
         if files.iter().any(|s| s.kind == Kind::Conflict) {
-            return self.say("Resolve the conflicts first");
+            return self.say("Resolve the conflicts first, or cancel the merge");
         }
-        let Some(keep) =
-            self.state.as_ref().map(|s| s.join("rolled-back").join(chrono::Local::now().format("%Y-%m-%d %H.%M.%S").to_string()))
-        else {
+        let Some(keep) = self.safe_place() else {
             return self.say("There is no place to keep safety copies, so nothing was rolled back");
         };
         let (mut tracked, mut new) = (vec![], vec![]);

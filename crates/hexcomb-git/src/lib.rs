@@ -10,7 +10,7 @@ mod work;
 
 pub use graph::{Cell, Graph};
 pub use history::{CUT, History, NONE};
-pub use work::{FileChange, Filter, Kind, Status, Track, Worktree};
+pub use work::{FileChange, Filter, Kind, Stage, Stages, Status, Track, Unfinished, What, Worktree};
 
 use gix::bstr::{BStr, ByteSlice};
 use std::{

@@ -370,19 +370,107 @@ fn merging_checks_first_and_never_leaves_a_mess() {
     let at = |b: &str| r.reader().refs().unwrap().into_iter().find(|r| r.name == b).unwrap().target;
     assert_eq!(r.conflicts(ours, at("clean")).unwrap(), Vec::<String>::new());
     assert_eq!(r.conflicts(ours, at("clash")).unwrap(), ["a"]);
-    assert!(r.merge(&d.0, "clash").is_err());
+    assert!(r.merge(&d.0, "clash", false).is_err());
     assert_eq!((r.reader().head().commit, r.status(&d.0).unwrap().len()), (Some(ours), 0));
     let _ = Command::new("git").arg("-C").arg(&d.0).args(["merge", "-q", "clash"]).output();
-    assert!(r.merge(&d.0, "clean").unwrap_err().0.contains("already in progress"));
+    assert!(r.merge(&d.0, "clean", true).unwrap_err().0.contains("already in progress"));
     assert!(d.0.join(".git/MERGE_HEAD").exists(), "a merge the user started is left alone");
     git(&d.0, &["merge", "--abort"], "");
     assert_eq!(r.distance(at("clean"), ours), 1);
-    r.merge(&d.0, "clean").unwrap();
+    assert!(r.merge(&d.0, "clean", true).unwrap());
     assert_eq!(git(&d.0, &["log", "-1", "--format=%P"], "").split_whitespace().count(), 2);
     for bad in ["-f", "--orphan", "a b", "a..b", ""] {
         assert!(r.new_branch(bad, ours).is_err(), "{bad:?}");
     }
     assert!(r.switch("--detach").is_err());
+}
+
+/// Every kind of conflict, each ended in its own way, and Git has to agree that nothing is left.
+#[test]
+fn a_merge_can_stop_at_conflicts_and_be_finished_or_cancelled() {
+    let d = folder();
+    for f in ["both", "gone here", "gone there", "same"] {
+        write(&d, f, "1\n2\n3\n");
+    }
+    save(&d, "one");
+    let r = trusted(&d);
+    r.new_branch("agent/x", r.reader().file_at_head()).unwrap();
+    write(&d, "both", "1\ntheirs\n3\n");
+    write(&d, "gone here", "1\n2\n3\n4\n");
+    write(&d, "added", "theirs\n");
+    write(&d, "clean", "new\n");
+    std::fs::remove_file(d.0.join("gone there")).unwrap();
+    save(&d, "theirs");
+    r.switch("main").unwrap();
+    write(&d, "both", "1\nours\n3\n");
+    write(&d, "gone there", "0\n1\n2\n3\n");
+    write(&d, "added", "ours\n");
+    std::fs::remove_file(d.0.join("gone here")).unwrap();
+    let before = save(&d, "ours");
+    write(&d, "same", "loose work\n");
+    assert_eq!(r.unfinished(), None);
+
+    let paths = |r: &Repo| {
+        let s = r.status(&d.0).unwrap();
+        s.into_iter().filter(|s| s.kind == Kind::Conflict).map(|s| (s.path, s.stages.unwrap())).collect::<Vec<_>>()
+    };
+    for round in 0..2 {
+        assert!(!r.merge(&d.0, "agent/x", true).unwrap());
+        assert_eq!(r.unfinished(), Some(Unfinished { what: What::Merge, theirs: "agent/x".into() }));
+        let c = paths(&r);
+        assert_eq!(c.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["added", "both", "gone here", "gone there"]);
+        let there = |s: &Stages| (s.base.is_some(), s.ours.is_some(), s.theirs.is_some());
+        assert_eq!(
+            c.iter().map(|c| there(&c.1)).collect::<Vec<_>>(),
+            [(false, true, true), (true, true, true), (true, false, true), (true, true, false)]
+        );
+        let read = |s: Stage| String::from_utf8(r.reader().blob(s.unwrap().1).unwrap()).unwrap();
+        assert_eq!((read(c[1].1.ours), read(c[1].1.theirs)), ("1\nours\n3\n".into(), "1\ntheirs\n3\n".into()));
+        assert!(r.finish_merge(&d.0).is_err(), "Git refuses while something is open");
+        if round == 0 {
+            r.cancel_merge(&d.0).unwrap();
+            assert_eq!((r.reader().head().commit, r.unfinished(), paths(&r).len()), (Some(before), None, 0));
+            assert_eq!(std::fs::read_to_string(d.0.join("same")).unwrap(), "loose work\n", "other work stays as it was");
+            continue;
+        }
+        r.take(&d.0, "added", c[0].1.theirs).unwrap();
+        r.resolve(&d.0, "both", 0o100644, "1\nours and theirs\n3\n").unwrap();
+        r.take(&d.0, "gone here", c[2].1.ours).unwrap();
+        r.take(&d.0, "gone there", c[3].1.ours).unwrap();
+        assert_eq!(paths(&r), []);
+        r.finish_merge(&d.0).unwrap();
+    }
+    assert_eq!(r.unfinished(), None);
+    let show = |f: &str| git(&d.0, &["show", &format!("HEAD:{f}")], "");
+    assert_eq!((show("added"), show("both")), ("theirs\n".into(), "1\nours and theirs\n3\n".into()));
+    assert_eq!((show("gone there"), show("clean")), ("0\n1\n2\n3\n".into(), "new\n".into()));
+    assert!(!d.0.join("gone here").exists());
+    assert_eq!(std::fs::read_to_string(d.0.join("both")).unwrap(), "1\nours and theirs\n3\n");
+    assert_eq!(git(&d.0, &["log", "-1", "--format=%B"], "").trim(), "Merge branch 'agent/x'", "no list of conflicts in the message");
+    assert_eq!(git(&d.0, &["log", "-1", "--format=%P"], "").split_whitespace().count(), 2);
+    assert_eq!(git(&d.0, &["status", "--porcelain"], ""), " M same\n", "only the loose work is left");
+}
+
+/// Files that Git keeps differently in the folder must come out of a conflict the same way.
+#[test]
+fn a_resolved_file_keeps_its_mode_and_line_endings() {
+    let d = folder();
+    write(&d, ".gitattributes", "*.bat text eol=crlf\n");
+    write(&d, "go.bat", "one\r\n");
+    save(&d, "one");
+    #[cfg(unix)]
+    git(&d.0, &["update-index", "--chmod=+x", "go.bat"], "");
+    let r = trusted(&d);
+    let mode = if cfg!(unix) { 0o100755 } else { 0o100644 };
+    r.resolve(&d.0, "go.bat", mode, "one\ntwo\n").unwrap();
+    assert_eq!(std::fs::read_to_string(d.0.join("go.bat")).unwrap(), "one\r\ntwo\r\n");
+    assert_eq!(git(&d.0, &["show", ":go.bat"], ""), "one\ntwo\n");
+    assert_eq!(git(&d.0, &["diff", "--name-only"], ""), "", "Git sees no difference between the file and what it stored");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(std::fs::metadata(d.0.join("go.bat")).unwrap().permissions().mode() & 0o100, 0);
+    }
 }
 
 #[test]

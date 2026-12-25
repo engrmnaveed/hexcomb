@@ -22,6 +22,7 @@ pub struct Tab {
 pub enum Body {
     File(Box<FileView>),
     Diff(Box<DiffView>),
+    Merge(Box<crate::MergeView>),
 }
 
 pub struct FileView {
@@ -79,10 +80,23 @@ impl Tab {
         match &self.body {
             Body::File(f) => f.buffer.caret.line,
             Body::Diff(d) => d.sel,
+            Body::Merge(m) => m.sel,
+        }
+    }
+    /// How many lines a comparison or a merge has on screen. A file has a caret instead.
+    pub(crate) fn rows(&self) -> usize {
+        match &self.body {
+            Body::File(_) => 0,
+            Body::Diff(d) => d.lines.len(),
+            Body::Merge(m) => m.lines.len(),
         }
     }
     pub fn dirty(&self) -> bool {
-        matches!(&self.body, Body::File(f) if f.buffer.dirty())
+        match &self.body {
+            Body::File(f) => f.buffer.dirty(),
+            Body::Diff(_) => false,
+            Body::Merge(m) => m.dirty(),
+        }
     }
     pub fn diff(&self) -> Option<&DiffView> {
         match &self.body {
@@ -126,7 +140,7 @@ impl App {
         self.root.join(path)
     }
 
-    fn add_tab(&mut self, path: &str, title: String, body: Body) -> usize {
+    pub(crate) fn add_tab(&mut self, path: &str, title: String, body: Body) -> usize {
         self.ids += 1;
         let at = (self.tab + 1).min(self.tabs.len());
         self.tabs.insert(at, Tab { id: self.ids, path: path.into(), title, body, top: 0, side: 0, loose: None });
@@ -221,6 +235,7 @@ impl App {
             Some(t) => match &t.body {
                 Body::File(f) => f.why.unwrap_or("").to_string(),
                 Body::Diff(_) => format!("This is a comparison. Press {} to edit the file", self.key_for(crate::keys::Cmd::EditSource)),
+                Body::Merge(_) => format!("To write a part yourself, press {}", self.key_for(crate::keys::Cmd::WritePart)),
             },
         };
         self.say(why)
@@ -302,6 +317,17 @@ impl App {
 
     pub(crate) fn close_tab(&mut self, i: usize) {
         let Some(t) = self.tabs.get(i) else { return };
+        if t.dirty() && t.merge().is_some() {
+            self.dialog = Some(
+                Dialog::new(
+                    "Close without saving?",
+                    "Your answers in this file will be lost. Its conflicts stay, so you can start again.",
+                    vec![("Close", Then::CloseTab { id: t.id, save: false }), ("Go On", Then::Close)],
+                )
+                .careful(),
+            );
+            return;
+        }
         if t.dirty() {
             self.dialog = Some(Dialog::new(
                 format!("Save {}?", t.title),
@@ -437,6 +463,10 @@ impl App {
     }
 
     pub(crate) fn next_diff(&mut self, down: bool) {
+        if self.tab().is_some_and(|t| t.merge().is_some()) {
+            self.focus = Pane::Editor;
+            return self.next_part(down);
+        }
         self.focus = if self.tab().is_some_and(|t| t.diff().is_some()) {
             Pane::Editor
         } else {

@@ -7,6 +7,7 @@ use crate::{
     keys::{Cmd, Key},
     menu::{self, Item},
 };
+use hexcomb_diff::{Side, Take};
 use hexcomb_text::{Buffer, Pos, width};
 use std::{
     cell::RefCell,
@@ -26,6 +27,8 @@ pub enum Target {
     Text(Pane, usize, usize),
     /// The mark beside a changed line in a comparison.
     Mark(usize),
+    /// The arrow that takes one side of a part into the result of a merge.
+    Take(usize, Side),
     Tab(usize),
     CloseTab(usize),
     Control(Spot),
@@ -295,6 +298,10 @@ impl App {
                     _ => {}
                 }
             }
+            Target::Take(chunk, side) => {
+                self.enter_pane(Pane::Editor);
+                self.decide(chunk, Take::One(side))
+            }
             Target::Tab(i) if i < self.tabs.len() => {
                 self.tab = i;
                 self.enter_pane(Pane::Editor);
@@ -478,7 +485,7 @@ impl App {
         t.loose = Some(t.at());
         let far = match &t.body {
             Body::File(f) => f.buffer.lines().iter().skip(t.top).take(page + 2).map(|l| width(l)).max().unwrap_or(0).saturating_sub(8),
-            Body::Diff(_) => usize::MAX,
+            Body::Diff(_) | Body::Merge(_) => usize::MAX,
         };
         t.side = t.side.saturating_add_signed(by as isize).min(far.max(t.side))
     }

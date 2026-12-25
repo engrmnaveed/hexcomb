@@ -57,6 +57,12 @@ A "reviewed" mark is tied to the content of a change, not to its line number. If
 
 Marks and comments are stored in the user's own state folder, never inside the repository. All worktrees of a repository share them, and two open windows don't overwrite each other's marks.
 
+### Conflicts: Git merges, Hexcomb helps to decide
+
+Git starts, records and cancels every merge. Hexcomb reads the three versions of each file with conflicts from Git's index and compares them itself, with the same method Git uses. That way it can show who changed what, and not only the parts that clash. Tests compare the outcome with `git merge-file` on files made at random.
+
+A result goes to Git first, as the resolved version. Git then writes the file, so line endings, filters and permissions come out as they always do.
+
 ### Agents: worktrees first, connections later
 
 The first version works with every agent, because it only looks at worktrees, branches and files. Live status and sending comments straight to an agent come in stage 3, probably through the open [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol).
@@ -97,7 +103,18 @@ Tests build a project of each size, open it in the real app and measure the whol
 
 These were measured on December 24 and 25, 2026. For Windows, the table shows the ARM version, which uses a little more than the one for Intel and AMD. In the huge project on the Mac, the first commits appeared after 5 milliseconds and the whole history 0.6 seconds later. The slowest of 300 pages through the log took between 23 and 85 milliseconds, depending on how busy the Mac was.
 
-**How far to trust this:** the projects are generated. The Mac is a fast Apple M5 Pro that was busy with other work, and the Linux and Windows machines are GitHub's test servers. The memory figures don't include the short-lived `git` processes that Hexcomb starts. We have not measured on a 4 GB machine yet.
+**How far to trust this:** the projects are generated. The Mac is a fast Apple M5 Pro that was busy with other work, and the Linux and Windows machines are GitHub's test servers. The memory figures don't include the short-lived `git` processes that Hexcomb starts.
+
+**With 4 GB of memory,** version 0.2.0 was tried on December 25, 2026, in a virtual machine with Debian 13 and two processors. The projects were the same sizes as above, and nothing of them or of Hexcomb was in memory yet, as after a restart:
+
+| | Typical project | Huge project |
+|---|---|---|
+| First picture | 0.03 seconds | 0.02 seconds |
+| First commits | 0.08 seconds | 0.6 seconds |
+| Answer to a key, usually and at worst | 1 and 16 milliseconds | 1 and 41 milliseconds |
+| Memory at most, with no file open | 8 MB | 60 MB |
+
+It was just as quick with only 600 MB of the 4 GB left. **This says nothing about old processors,** because the virtual machine ran on the fast M5 Pro. That still needs a real old computer.
 
 The memory limits run on Linux and Windows for every change. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
 
@@ -112,7 +129,7 @@ When they arrive in stage 4, they will start only when needed, show their memory
 - **Opening a project runs nothing from it.** Until the user trusts it, Hexcomb switches off every program that the project's Git settings could start, and refuses to change anything with Git. A test opens a project full of such traps and checks that none of them springs.
 - **File contents can't control the terminal.** Special control codes in files, diffs and commit messages are shown as visible text.
 - **Hard-to-undo actions ask first,** and a quick Enter cancels them. Rolled-back files are copied to the state folder before they change.
-- **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict is refused before it starts, and a merge already in progress is left alone.
+- **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to the state folder before a result replaces it.
 - **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
 - **No usage tracking,** and no network access unless the user starts it.
 
@@ -136,10 +153,10 @@ Hexcomb is Apache-2.0. Some similar projects are not: Fresh is GPL-3.0 and Athas
 Stages 1 and 2 are built, but not proven. Before stage 3:
 
 1. **Use it on ourselves.** We review Hexcomb's own changes in Hexcomb.
-2. **Prove it on Linux,** including a real machine with 4 GB of memory.
+2. **Prove it on Linux,** including a real old computer.
 3. **Let others try it,** and fix what gets in their way.
 
-Then come conflict resolution, rebase, live agent status and the Eclipse keymap.
+Conflict resolution, the first part of stage 3, is built. Rebase, live agent status and the Eclipse keymap come after the three steps above.
 
 ## Known gaps
 
@@ -151,6 +168,6 @@ Then come conflict resolution, rebase, live agent status and the Eclipse keymap.
 
 ## Open questions
 
-- Do the limits hold on a real 4 GB Linux machine?
+- Is it quick enough on a real old computer? Memory is no problem with 4 GB, but the processor was a new one.
 - Does the graph stay readable in a narrow terminal when many branches run side by side?
 - Which languages come first in stage 4?
