@@ -65,6 +65,7 @@ impl Watch {
             Tool::Php => &["composer.json"],
             Tool::Go => &["go.mod", "go.sum", "go.work"],
             Tool::Swift => &["Package.resolved"],
+            Tool::Rust => &["Cargo.toml", "Cargo.lock"],
         };
         Language::of(p).and_then(Tool::of) == Some(self.tool) || settings.iter().any(|s| p.ends_with(s))
     }
@@ -81,7 +82,7 @@ impl Watch {
                 }
                 Tool::Php => out.push(d.join("vendor/composer/installed.json")),
                 // They get packages by themselves.
-                Tool::Go | Tool::Swift => {}
+                Tool::Go | Tool::Swift | Tool::Rust => {}
                 Tool::Python => {
                     for v in [".venv", "venv"].map(|v| d.join(v)) {
                         let lib = fs::read_dir(v.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));

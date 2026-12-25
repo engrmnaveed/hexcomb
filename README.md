@@ -102,7 +102,7 @@ Syntax errors are marked while you type, and next to the agent that left them.
 
 **Languages:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts are part of Hexcomb. For Kotlin, Scala, C#, Ruby, Dart and SQL, it gets a small grammar by itself when a project needs it. [What works in which language](docs/interface.md#finding-your-way-in-code)
 
-**Exact answers, if you want them:** in TypeScript, JavaScript, Python, PHP, Go and Swift projects, Hexcomb offers the language's own tool. It finds wrong types and unknown names while you type and while you review, and always the right definition. Nothing is downloaded or started before you say yes. [How it works](docs/interface.md#exact-answers-for-typescript-python-php-go-and-swift)
+**Exact answers, if you want them:** in TypeScript, JavaScript, Python, PHP, Go, Swift and Rust projects, Hexcomb offers the language's own tool. It finds wrong types and unknown names while you type and while you review, and always the right definition. Nothing is downloaded or started before you say yes. [How it works](docs/interface.md#exact-answers-for-typescript-python-php-go-swift-and-rust)
 
 ## The keys to know
 

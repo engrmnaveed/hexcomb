@@ -118,5 +118,46 @@
       ],
       "newer": 68557798
     }
+  },
+  "rust": {
+    "version": "2026-12-21",
+    "files": {
+      "linux-aarch64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-unknown-linux-gnu.gz",
+        "size": 15277638,
+        "sum": "sha256:4f541d0f7a0d2960bceb84429d4bf572ae50bc5aca9dc05034cb5529e3ab257d",
+        "needs": "/lib/ld-linux-aarch64.so.1"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-unknown-linux-musl.gz",
+        "size": 16078310,
+        "sum": "sha256:713349d63265548d9b8cebceb0e7d129fde41b3af468a46477641a7a9b59a250"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-apple-darwin.gz",
+        "size": 14555362,
+        "sum": "sha256:eb71f5344cb3ab3c91ebd392390388d829c82fe2629a421871cc7247534aad7d"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-apple-darwin.gz",
+        "size": 15263093,
+        "sum": "sha256:fab6a5fbfcfd6acfd5367de920f25b2cc48a2be6fb20eb3e6a15afdd1db04bd1"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-pc-windows-msvc.zip",
+        "size": 16423287,
+        "sum": "sha256:2ef63798abd7aa687d9db8a049c98f586855e393780ae67117e26878d2eedbac"
+      },
+      "windows-x86_64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-pc-windows-msvc.zip",
+        "size": 18325094,
+        "sum": "sha256:7017954a289487bf62a7d72a95f122ad70278a24bbbb8914b30492bb73ab7138"
+      }
+    },
+    "source": {
+      "url": "https://static.rust-lang.org/dist/rust-src-{}.tar.gz",
+      "size": 9641102,
+      "folder": "rust-src-{}/rust-src/lib/rustlib/src/rust/library"
+    }
   }
 }

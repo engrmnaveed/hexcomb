@@ -13,8 +13,8 @@ use hexcomb_code::{Answer, Grammars, Place};
 use hexcomb_search::Names;
 use hexcomb_text::{Language, clean};
 use hexcomb_tools::{
-    Client, Found, Problem, Spot, Tool, Watch, Weight, Whose, find, is_covered, is_settings, judge, of_this_computer, old_settings,
-    own_rules,
+    Client, Found, Problem, Rust, Spot, Tool, Watch, Weight, Whose, find, is_covered, is_settings, judge, of_this_computer, old_settings,
+    own_rules, prepare,
 };
 use std::{
     collections::HashMap,
@@ -80,6 +80,8 @@ pub struct Checked {
     pub memory: u64,
     /// It is still reading the project.
     pub busy: bool,
+    /// Why it can't work as it should, in its own words.
+    pub trouble: Option<String>,
 }
 
 impl Toolbox {
@@ -116,11 +118,60 @@ impl Toolbox {
         self.watches.lock().unwrap().remove(&t);
         drop(old)
     }
+    /// The version of Rust whose source code the project needs, and isn't here yet.
+    fn lacks_source(&self, t: Tool) -> Option<String> {
+        if t != Tool::Rust {
+            return None;
+        }
+        let r = Rust::of(&self.main).filter(|r| !r.has_source && r.is_release())?;
+        (self.folder.is_some() && self.source(&r).is_none()).then_some(r.version)
+    }
+    /// Where Hexcomb keeps the source code of a version of Rust.
+    fn source_home(&self, version: &str) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.join("sources").join(format!("rust-{version}")))
+    }
+    fn source(&self, r: &Rust) -> Option<PathBuf> {
+        Some(self.source_home(&r.version)?.join("library")).filter(|d| d.join("std").is_dir())
+    }
+    /// Looks for a tool, and says how much must be downloaded before it can start. Without both, it can't be had here.
+    fn look_for(&self, t: Tool) -> (Tool, Option<Found>, Option<u64>) {
+        // Cargo runs programs that a project names, so nobody but the user may start this.
+        if t == Tool::Rust && (!self.own || Rust::of(&self.main).is_none()) {
+            return (t, None, None);
+        }
+        let found = self.find(t, &self.main);
+        let source = self.lacks_source(t).and_then(|_| self.makers.source_size(t));
+        let get = match &found {
+            Some(_) => source,
+            None => self.makers.size(t).map(|n| n + source.unwrap_or(0)),
+        };
+        (t, found, get)
+    }
+    fn get(&self, t: Tool, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
+        let folder = self.folder.as_ref().ok_or("there is no place to keep it")?;
+        let mut done = 0;
+        if self.find(t, &self.main).is_none() {
+            self.makers.fetch(t, folder, stop, so_far)?;
+            done = self.makers.size(t).unwrap_or(0)
+        }
+        if let Some((v, home)) = self.lacks_source(t).and_then(|v| Some((v.clone(), self.source_home(&v)?))) {
+            self.makers.fetch_source(t, &v, &home, stop, &|n| so_far(done + n))?
+        }
+        Ok(())
+    }
     fn start(&self, t: Tool, root: &Path, stop: &AtomicBool) -> Result<Found, String> {
         self.stop(t);
         let mut f = self.find(t, root).ok_or("it isn't on this computer any more")?;
         if let (Tool::Swift, Some(d)) = (t, &self.folder) {
             f.args = vec!["--scratch-path".into(), build_folder(&d.join("builds"), root).to_string_lossy().into_owned()]
+        }
+        if let (Tool::Rust, Some(d)) = (t, &self.folder) {
+            let r = Rust::of(root).ok_or("the Rust that this project asks for isn't installed")?;
+            let source = if r.has_source { None } else { self.source(&r) };
+            if let Some(s) = source.as_ref().and_then(|s| s.parent()) {
+                keep(s)
+            }
+            prepare(&mut f, root, &r, source.as_deref(), &build_folder(&d.join("builds"), root))
         }
         // What changes from now on is what it has to be told.
         let w = Watch::new(t, root, stop);
@@ -137,14 +188,11 @@ impl Toolbox {
     pub(crate) fn run(&self, order: Order, send: &(dyn Fn(Event) + Sync)) {
         match order {
             Order::Seek(tools) => {
-                let all = tools.into_iter().map(|t| (t, self.find(t, &self.main))).collect();
+                let all = tools.into_iter().map(|t| self.look_for(t)).collect();
                 send(Event::Sought(all, of_this_computer()))
             }
             Order::Get(t, stop) => {
-                let r = match &self.folder {
-                    Some(d) => self.makers.fetch(t, d, &stop, &|n| send(Event::Getting(t, n))),
-                    None => Err("there is no place to keep it".into()),
-                };
+                let r = self.get(t, &stop, &|n| send(Event::Getting(t, n)));
                 send(Event::Got(t, r))
             }
             Order::Start(t, root, stop) => {
@@ -197,6 +245,7 @@ impl Toolbox {
                     without_packages: without,
                     memory,
                     busy: client.busy(),
+                    trouble: client.trouble(),
                 })))
             }
         }
@@ -299,6 +348,10 @@ pub struct ToolView {
     pub now: Doings,
     /// The one that is there already, as soon as someone has looked.
     pub found: Option<Found>,
+    /// How many bytes must be downloaded before it can start.
+    pub get: Option<u64>,
+    /// Why it can't work as it should, in its own words.
+    pub trouble: Option<String>,
     sought: bool,
     /// Bytes of memory.
     pub memory: u64,
@@ -314,17 +367,23 @@ pub struct ToolView {
     stop: Arc<AtomicBool>,
 }
 
-/// The folder where Swift builds a project, so that nothing changes in the project itself. Those that nobody used for a month go.
+/// Our folder for a project. Swift builds there, and Rust keeps notes there, so that nothing changes in the project itself.
 fn build_folder(all: &Path, root: &Path) -> PathBuf {
     let name = |p: &Path| hexcomb_review::Print::of(&p.to_string_lossy(), &[]).short();
     let mine = all.join(format!("{:016x}", name(root)));
+    let _ = fs::create_dir_all(&mine);
+    keep(&mine);
+    mine
+}
+/// Notes that a folder is in use, and removes those beside it that nobody used for a month.
+fn keep(mine: &Path) {
     let month = Duration::from_secs(30 * 24 * 3600);
     let old = |p: &Path| fs::metadata(p.join("used")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > month));
-    for d in fs::read_dir(all).into_iter().flatten().flatten().map(|d| d.path()).filter(|d| *d != mine && old(d)) {
+    let all = mine.parent().and_then(|p| fs::read_dir(p).ok());
+    for d in all.into_iter().flatten().flatten().map(|d| d.path()).filter(|d| *d != mine && old(d)) {
         let _ = fs::remove_dir_all(d);
     }
-    let _ = fs::create_dir_all(&mine).and_then(|()| fs::write(mine.join("used"), root.to_string_lossy().as_bytes()));
-    mine
+    let _ = fs::write(mine.join("used"), "");
 }
 
 /// Without a key or a click for this long, tools give their memory back.
@@ -343,6 +402,8 @@ impl App {
                     on: self.notes.tool(t.id()),
                     now: Doings::Off,
                     found: None,
+                    get: None,
+                    trouble: None,
                     sought: false,
                     memory: 0,
                     without_packages: false,
@@ -364,15 +425,15 @@ impl App {
             self.jobs.push(Job::Tool(Order::Seek(new)))
         }
     }
-    pub(crate) fn sought(&mut self, all: Vec<(Tool, Option<Found>)>, computer: Option<u64>) {
+    pub(crate) fn sought(&mut self, all: Vec<(Tool, Option<Found>, Option<u64>)>, computer: Option<u64>) {
         self.computer = computer;
-        for (t, f) in all {
+        for (t, f, get) in all {
             if let Some(v) = self.tool_mut(t) {
-                (v.found, v.sought) = (f, true)
+                (v.found, v.get, v.sought) = (f, get, true)
             }
         }
         // What can't be had isn't offered.
-        let can = |v: &ToolView| v.found.is_some() || self.toolbox.makers.size(v.tool).is_some();
+        let can = |v: &ToolView| v.found.is_some() || v.get.is_some();
         let gone: Vec<Tool> = self.tools.iter().filter(|v| v.sought && !can(v)).map(|v| v.tool).collect();
         self.tools.retain(|v| !gone.contains(&v.tool));
         if self.tools.iter().any(|v| v.on.is_none()) {
@@ -394,7 +455,7 @@ impl App {
             return;
         }
         if self.tools.is_empty() {
-            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python, PHP, Go and Swift");
+            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python, PHP, Go, Swift and Rust");
             return;
         }
         // The one that needs attention comes first.
@@ -447,7 +508,7 @@ impl App {
                 v.now = Doings::Off
             }
             // It may have been installed in the meantime.
-            v.sought = v.found.is_some();
+            v.sought = v.found.is_some() && v.get.is_none();
             self.seek_tools();
             return self.mind_tools();
         }
@@ -516,14 +577,14 @@ impl App {
         let get: Vec<Tool> = self
             .tools
             .iter()
-            .filter(|v| v.on == Some(true) && v.sought && v.found.is_none() && matches!(v.now, Doings::Off | Doings::Resting))
+            .filter(|v| v.on == Some(true) && v.sought && v.get.is_some() && matches!(v.now, Doings::Off | Doings::Resting))
             .map(|v| v.tool)
             .collect();
         get.into_iter().for_each(|t| self.get_tool(t));
         let Some(mut c) = self.checkable() else { return };
         let (t, away) = (c.tool, self.last_key.elapsed() >= REST);
         let Some(v) = self.tool_mut(t) else { return };
-        if v.on != Some(true) || v.found.is_none() {
+        if v.on != Some(true) || v.found.is_none() || v.get.is_some() {
             return;
         }
         match v.now {
@@ -551,7 +612,7 @@ impl App {
         }
     }
     fn get_tool(&mut self, t: Tool) {
-        let Some(size) = self.toolbox.makers.size(t) else { return };
+        let Some(size) = self.tool(t).and_then(|v| v.get) else { return };
         let stop: Arc<AtomicBool> = Arc::default();
         self.begin(Doing::Tool(t), format!("Getting the {} tool", t.name()), Some(stop.clone()));
         self.progress(Doing::Tool(t), 0, size);
@@ -577,7 +638,7 @@ impl App {
 
     // ---- What comes back ------------------------------------------------------------------------------------------------------
     pub(crate) fn getting(&mut self, t: Tool, n: u64) {
-        if let Some(size) = self.toolbox.makers.size(t) {
+        if let Some(size) = self.tool(t).and_then(|v| v.get) {
             self.progress(Doing::Tool(t), n, size)
         }
     }
@@ -622,6 +683,7 @@ impl App {
         if v.now != Doings::Ready {
             return;
         }
+        v.trouble = c.trouble.map(|t| clean(t.lines().next().unwrap_or("")));
         (v.waiting, v.busy, v.memory, v.without_packages, v.tries) = (false, c.busy, c.memory, c.without_packages, 0);
         if c.memory > most {
             return self.tool_failed(c.tool, "this project needs more than half of this computer's memory".into());
@@ -725,6 +787,14 @@ impl ToolView {
     pub fn reads(&self) -> bool {
         self.now == Doings::Ready && (self.busy || self.waiting && self.memory == 0)
     }
+    /// What it needs besides itself, in words.
+    pub fn also(&self, makers: &Makers) -> Option<String> {
+        let get = self.get?;
+        if self.found.is_some() {
+            return Some(format!("Rust's own source code is missing. That is {:.1} MB to download.", get as f64 / 1e6));
+        }
+        (Some(get) > makers.size(self.tool)).then(|| "The download includes Rust's own source code, which isn't installed.".into())
+    }
     /// Where it comes from, in words.
     pub fn from(&self, makers: &Makers) -> String {
         let (program, maker) = self.tool.made();
@@ -739,7 +809,7 @@ impl ToolView {
             }
             None => {
                 let then = if makers.builds(self.tool) { ", then built here with your Go" } else { "" };
-                let size = makers.size(self.tool).map_or(String::new(), |s| format!(", {:.1} MB to download{then}", s as f64 / 1e6));
+                let size = self.get.map_or(String::new(), |s| format!(", {:.1} MB to download{then}", s as f64 / 1e6));
                 format!("{program} {} by {maker}{size}", makers.version(self.tool))
             }
         }
@@ -780,9 +850,16 @@ mod tests {
         fs::write(d.join("a.py"), "x = 1\n").unwrap();
         let mut a = App::new(d.clone(), None, None, Terminal::default(), Keymap::default());
         let orders = |a: &mut App| a.jobs.drain(..).filter_map(|j| if let Job::Tool(o) = j { Some(o) } else { None }).collect::<Vec<_>>();
-        let found = Found { program: "ty".into(), version: "1".into(), whose: Whose::Computer, settings: vec![], args: vec![] };
+        let found = Found {
+            program: "ty".into(),
+            version: "1".into(),
+            whose: Whose::Computer,
+            settings: vec![],
+            args: vec![],
+            options: Default::default(),
+        };
         a.tools_wanted(vec![Tool::Python]);
-        a.take(Event::Sought(vec![(Tool::Python, Some(found.clone()))], None));
+        a.take(Event::Sought(vec![(Tool::Python, Some(found.clone()), None)], None));
         a.set_tool(Tool::Python, true);
         assert!(!orders(&mut a).iter().any(|o| matches!(o, Order::Start(..))), "nothing runs before a file needs it");
         a.open_file("a.py", None);

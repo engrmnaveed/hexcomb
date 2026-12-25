@@ -1,5 +1,6 @@
 //! Finds a tool that is already there: first the project's own, then the computer's, then the one Hexcomb downloaded.
-use crate::{Tool, memory::of_this_computer, watch::folders};
+use crate::{Tool, memory::of_this_computer, rust, watch::folders};
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -25,6 +26,8 @@ pub struct Found {
     pub settings: Vec<(String, String)>,
     /// Words to start it with, besides those that it always needs.
     pub args: Vec<String>,
+    /// What it is told in its first message.
+    pub options: Value,
 }
 
 /// Looks for a tool for a folder. `main` is the project's own folder, which may have what an agent's folder doesn't.
@@ -59,10 +62,17 @@ pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathB
         }
         // It runs the project's Package.swift, so it is only for projects that the user said to trust.
         Tool::Swift => own.then(swift)?.map(|p| (p, Whose::Computer)),
+        // A project can name programs that Cargo runs, and even its own Rust.
+        Tool::Rust => {
+            own.then(|| on_the_computer("cargo"))??;
+            rust::analyzer().and_then(|p| version_of(p, &["--version"], "rust-analyzer ")).map(|p| (p, Whose::Computer))
+        }
     };
     let ours = || ours.filter(|o| o.0.is_file()).map(|o| (o, Whose::Hexcomb));
     let ((program, version), whose) = there.or_else(ours)?;
-    Some(Found { program, version, whose, settings: settings(tool, root, main), args: vec![] })
+    // Without this, gopls only sends errors when it wants to.
+    let options = if tool == Tool::Go { json!({ "pullDiagnostics": true }) } else { Value::Null };
+    Some(Found { program, version, whose, settings: settings(tool, root, main), args: vec![], options })
 }
 
 const BIN: &str = if cfg!(windows) { "Scripts" } else { "bin" };
@@ -94,7 +104,7 @@ fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
             let all: Vec<PathBuf> = [root, main].into_iter().flat_map(folders).flat_map(|d| environments(&d)).collect();
             all.first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
         }
-        Tool::Python | Tool::Php | Tool::Swift => vec![],
+        Tool::Python | Tool::Php | Tool::Swift | Tool::Rust => vec![],
     }
 }
 
@@ -132,9 +142,12 @@ fn installed(environment: &Path) -> Option<String> {
 }
 /// What the user's own program says when it is started with these words.
 fn said(program: &Path, args: &[&str]) -> Option<String> {
-    let mut c = Command::new(program);
     // Not in the project, because some programs read settings where they are started.
-    c.args(args).current_dir(env::temp_dir()).stdin(Stdio::null()).stderr(Stdio::null());
+    said_in(&env::temp_dir(), program, args, &[])
+}
+pub(crate) fn said_in(folder: &Path, program: &Path, args: &[&str], settings: &[(&str, &str)]) -> Option<String> {
+    let mut c = Command::new(program);
+    c.args(args).envs(settings.iter().copied()).current_dir(folder).stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
     let o = c.output().ok().filter(|o| o.status.success())?;
@@ -201,7 +214,7 @@ pub fn is_covered(tool: Tool, root: &Path, path: &str) -> bool {
     tool.needs().is_none_or(|n| above().any(|d| d.join(n).is_file()))
 }
 
-fn on_the_computer(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_the_computer(name: &str) -> Option<PathBuf> {
     let ends: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ""] } else { &[""] };
     env::split_paths(&env::var_os("PATH")?)
         .filter(|d| d.is_absolute())
@@ -234,7 +247,7 @@ pub fn without_packages(tool: Tool, root: &Path, main: &Path, path: &str) -> boo
             needs && !own.join("vendor/composer").is_dir()
         }
         // Go says so itself, and Swift gets them.
-        Tool::Go | Tool::Swift => false,
+        Tool::Go | Tool::Swift | Tool::Rust => false,
         Tool::Python => {
             let set = |k: &str| env::var_os(k).is_some_and(|v| !v.is_empty());
             !set("VIRTUAL_ENV") && !set("CONDA_PREFIX") && [root, main].into_iter().flat_map(folders).all(|d| environments(&d).is_empty())

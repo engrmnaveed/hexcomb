@@ -61,15 +61,8 @@ impl Shop {
         if hex(&Sha256::digest(&packed)) != file.sha256 {
             return Err("what arrived is not what we published, so it was thrown away".into());
         }
-        let mut whole = vec![0; file.unpacked as usize];
-        let gzip = zlib_rs::InflateConfig { window_bits: 16 + 15 };
-        let (got, code) = zlib_rs::decompress_slice(&mut whole, &packed, gzip);
-        if code != zlib_rs::ReturnCode::Ok || got.len() as u64 != file.unpacked {
-            return Err("what arrived could not be unpacked".into());
-        }
-        fs::write(&part, &whole).map_err(trouble)?;
-        #[cfg(unix)]
-        fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(trouble)?;
+        let whole = gunzip(&packed).filter(|w| w.len() as u64 == file.unpacked).ok_or("what arrived could not be unpacked")?;
+        write_program(&part, &whole).map_err(trouble)?;
         match fs::rename(&part, program) {
             // The other window was quicker. On Windows, a program that runs can't be replaced.
             Err(_) if program.is_file() => {}
@@ -78,6 +71,33 @@ impl Shop {
         forget_older(folder);
         Ok(())
     }
+}
+
+/// Unpacks a single file. Its size stands at the end.
+fn gunzip(packed: &[u8]) -> Option<Vec<u8>> {
+    let size = u32::from_le_bytes(*packed.last_chunk()?) as usize;
+    let mut whole = vec![0; Some(size).filter(|s| *s < 512 << 20)?];
+    let gzip = zlib_rs::InflateConfig { window_bits: 16 + 15 };
+    let (got, code) = zlib_rs::decompress_slice(&mut whole, packed, gzip);
+    (code == zlib_rs::ReturnCode::Ok && got.len() == size).then_some(whole)
+}
+fn write_program(to: &Path, whole: &[u8]) -> io::Result<()> {
+    fs::write(to, whole)?;
+    #[cfg(unix)]
+    fs::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
+}
+/// Unpacks an archive, or only one folder of it.
+fn untar(folder: &Path, archive: &Path, to: &str, only: Option<&str>) -> Result<(), String> {
+    // Every system has this program. On Windows, it can open ZIP files too.
+    let mut c = quiet(if cfg!(windows) { r"C:\Windows\System32\tar.exe" } else { "tar" });
+    c.current_dir(folder).arg("-xf").arg(archive.file_name().unwrap_or_default()).args(["-C", to]).args(only);
+    let o = c.output().map_err(|e| format!("it could not be unpacked: {e}"))?;
+    if !o.status.success() {
+        let said = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("").to_string();
+        return Err(format!("it could not be unpacked: {said}"));
+    }
+    Ok(())
 }
 
 fn hex(sum: &[u8]) -> String {
@@ -94,6 +114,17 @@ struct Made {
     files: HashMap<String, Archive>,
     /// For a tool that is published only as source code: how the user's own Go builds it.
     module: Option<Module>,
+    /// The source code of the language itself, if the tool needs it.
+    source: Option<Source>,
+}
+/// It is published for every version of the language, each with its own checksum beside it. `{}` stands for the version.
+#[derive(Clone, Debug, Deserialize)]
+struct Source {
+    url: String,
+    /// About how much there is to download.
+    size: u64,
+    /// The folder in it that counts.
+    folder: String,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct Module {
@@ -166,6 +197,7 @@ impl Makers {
         fs::create_dir_all(folder).map_err(trouble)?;
         let mine = format!(".{}-{}", t.id(), std::process::id());
         // The ending tells the unpacker what it is.
+        let single = a.url.ends_with(".gz") && !a.url.ends_with(".tar.gz");
         let part = folder.join(format!("{mine}{}", if a.url.ends_with(".zip") { ".zip" } else { ".tar.gz" }));
         let open = folder.join(&mine);
         let _clean = (Remove(&part), Remove(&open));
@@ -181,16 +213,48 @@ impl Makers {
         }
         let _ = fs::remove_dir_all(&open);
         fs::create_dir_all(&open).map_err(trouble)?;
-        // Every system has this program. On Windows, it can open ZIP files too.
-        let tar = if cfg!(windows) { r"C:\Windows\System32\tar.exe" } else { "tar" };
-        let mut c = quiet(tar);
-        c.current_dir(folder).arg("-xf").arg(part.file_name().unwrap_or_default()).arg("-C").arg(&mine);
-        let o = c.output().map_err(|e| format!("it could not be unpacked: {e}"))?;
-        if !o.status.success() {
-            let said = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("").to_string();
-            return Err(format!("it could not be unpacked: {said}"));
+        if single {
+            // Nothing but the program itself.
+            let whole = gunzip(&packed).ok_or("what arrived could not be unpacked")?;
+            write_program(&open.join(t.inside()), &whole).map_err(trouble)?
+        } else {
+            untar(folder, &part, &mine, None)?
         }
         self.settle(t, folder, &open)
+    }
+
+    /// How large the source code of a language is, if a tool needs it.
+    pub fn source_size(&self, t: Tool) -> Option<u64> {
+        Some(self.0.get(t.id())?.source.as_ref()?.size)
+    }
+    /// Downloads the source code of a version of a language into a folder of its own.
+    pub fn fetch_source(&self, t: Tool, version: &str, home: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
+        let s = self.0.get(t.id()).and_then(|m| m.source.as_ref()).ok_or("nobody publishes its source code")?;
+        let folder = home.parent().ok_or("there is no place to keep it")?;
+        let trouble = |e: io::Error| format!("it could not be saved: {e}");
+        fs::create_dir_all(folder).map_err(trouble)?;
+        let mine = format!(".{}-{}", t.id(), std::process::id());
+        let (part, sum, open) = (folder.join(format!("{mine}.tar.gz")), folder.join(format!("{mine}.sum")), folder.join(&mine));
+        let _clean = (Remove(&part), Remove(&sum), Remove(&open));
+        let url = s.url.replace("{}", version);
+        load(&format!("{url}.sha256"), &sum, 4096, stop, &|_| {})?;
+        // The size differs a little from version to version.
+        load(&url, &part, s.size * 3, stop, &|n| so_far(n.min(s.size)))?;
+        let right = fs::read_to_string(&sum).map_err(trouble)?;
+        if right.split_whitespace().next() != Some(&hex(&Sha256::digest(fs::read(&part).map_err(trouble)?))) {
+            return Err("what arrived is not what its makers published, so it was thrown away".into());
+        }
+        let _ = fs::remove_dir_all(&open);
+        fs::create_dir_all(&open).map_err(trouble)?;
+        let inside = s.folder.replace("{}", version);
+        untar(folder, &part, &mine, Some(&inside))?;
+        fs::create_dir_all(home).map_err(trouble)?;
+        let last = home.join(open.join(&inside).file_name().unwrap_or_default());
+        match fs::rename(open.join(&inside), &last) {
+            // Another window was quicker.
+            Err(_) if last.is_dir() => Ok(()),
+            r => r.map_err(trouble),
+        }
     }
 
     /// Lets the user's own Go download a tool and build it. Go compares everything with its public list of checksums, and the tool

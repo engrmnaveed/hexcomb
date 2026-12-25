@@ -129,7 +129,7 @@ Hexcomb marks what breaks the rules of a language while you type, and in everyth
 - **What was in the last commit already is only marked in grey.** Committed code works, so Hexcomb is most likely the one who doesn't know something.
 - **C, C++, HTML and Markdown get no marks.** Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
 
-### Exact answers for TypeScript, Python, PHP, Go and Swift
+### Exact answers for TypeScript, Python, PHP, Go, Swift and Rust
 
 ![Wrong types, marked in the code](images/types.png)
 
@@ -150,6 +150,14 @@ In Python and PHP, only what is almost certainly wrong counts as an error, such 
 - **Swift's** tool comes with Swift, so on a Mac with Apple's developer tools there is nothing to download. It works for packages, which have a `Package.swift`, and not for apps made with Xcode. Building runs code of the project, so Hexcomb offers this only in Git projects that you trust. The first time, it builds the package, which can take minutes. It does that in a folder of Hexcomb's own, so nothing appears in your project. Older versions, such as 6.1, find errors and definitions but don't list usages, so those are found by name.
 - **While they read the project,** the word at the top says so. Until they are done, usages are found by name.
 - **Both download what the project depends on,** as Go and Swift always do.
+
+**Rust** needs Cargo and a `Cargo.toml`, and a Git project that you trust. Hexcomb uses rust-analyzer in its lightest form:
+
+- **It only reads.** Nothing is built and no program of the project runs, so your computer stays free for the real build.
+- **It doesn't know code that macros write,** such as what `#[derive(Serialize)]` adds. Hexcomb leaves out the errors that come from that. The compiler still has the last word.
+- **It needs Rust's own source code,** about 10 MB. If that isn't installed, Hexcomb keeps a copy in its own folder. Your Rust stays as it is.
+- **It takes a lot of memory:** about 620 MB even for a small project, because the standard library alone needs that much.
+- **Your `Cargo.lock` stays as it is.** Rust older than 1.97 can't look packages up without writing one. If your project has none, there are definitions and usages then, but no errors.
 
 ## What is loading
 
