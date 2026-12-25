@@ -56,7 +56,16 @@ fn git(at: &Path, args: &[&str]) {
 }
 const MAIN: &str = "import { plant, gone } from \"./tree\";\nimport \"./style.css\";\nexport const t = plant(\"apple\");\nexport const n: number = t.kind;\ngone;\n";
 const TREE: &str = "export interface Tree {\n  kind: string;\n}\nexport function plant(kind: string): Tree {\n  return { kind };\n}\n";
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 10] = [
+    ("composer.json", "{ \"autoload\": { \"psr-4\": { \"Orchard\\\\\": \"shop/\" } } }\n"),
+    (
+        "shop/main.php",
+        "<?php\nnamespace Orchard;\n\nfunction main(): int\n{\n    $t = new Tree();\n    echo $missing;\n    return $t->grow(1);\n}\n",
+    ),
+    (
+        "shop/Tree.php",
+        "<?php\nnamespace Orchard;\n\nclass Tree\n{\n    public function grow(int $by): int\n    {\n        return $by;\n    }\n}\n",
+    ),
     ("node_modules/.package-lock.json", "{}\n"),
     ("package.json", "{ \"devDependencies\": { \"typescript\": \"^5.4.0\" } }\n"),
     ("src/main.ts", MAIN),
@@ -476,4 +485,36 @@ fn typescript_the_whole_way() {
 fn python_the_whole_way() {
     let grown = "def plant(kind: str) -> int:\n    return len(kind)\n\n\ngone = 1\n";
     whole_way(Tool::Python, "tools/main.py", "tools/tree.py", 0, (2, 10), grown)
+}
+
+#[test]
+#[ignore = "downloads the tool from its makers"]
+fn php_the_whole_way() {
+    let mut d = Desk::open(Makers::ours(), true);
+    d.trust();
+    d.until("the offer", |a| a.offering());
+    assert!(d.top_line().contains("Exact answers for TypeScript, Python and PHP?"), "{}", d.top_line());
+    d.app.run(Cmd::Tools);
+    d.keys("Down Down Enter Esc");
+    d.app.open_file("shop/main.php", None);
+    let errors = |a: &App| {
+        let p = a.tab().unwrap().file().unwrap().problems.as_ref();
+        p.map_or(vec![], |p| p.iter().filter(|p| p.weight == Weight::Error).map(|p| p.line).collect::<Vec<_>>())
+    };
+    d.until("the unknown variable", move |a| errors(a) == [6]);
+    let go = |d: &mut Desk, line, col| {
+        d.app.open_file("shop/main.php", None);
+        let Body::File(f) = &mut d.app.tab_mut().unwrap().body else { panic!() };
+        f.buffer.go_to(line, col)
+    };
+    go(&mut d, 7, 16);
+    d.app.run(Cmd::Definition);
+    d.until("the definition", |a| a.tab().unwrap().path == "shop/Tree.php");
+    d.app.run(Cmd::Usages);
+    d.until("the usages", |a| matches!(a.mode, Mode::Leads) && !a.leads.busy);
+    assert!(d.app.leads.exact && d.app.leads.places.len() == 2, "{:?}", d.app.leads.places);
+    d.keys("Esc");
+    go(&mut d, 6, 18);
+    " echo $other;".chars().for_each(|c| d.app.press(Key::Char(c).into()));
+    d.until("the new error", move |a| errors(a).len() == 2);
 }

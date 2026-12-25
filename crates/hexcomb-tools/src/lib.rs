@@ -24,13 +24,15 @@ use hexcomb_text::Language;
 pub enum Tool {
     TypeScript,
     Python,
+    Php,
 }
 impl Tool {
-    pub const ALL: [Tool; 2] = [Tool::TypeScript, Tool::Python];
+    pub const ALL: [Tool; 3] = [Tool::TypeScript, Tool::Python, Tool::Php];
     pub fn of(l: Language) -> Option<Tool> {
         match l {
             Language::TypeScript | Language::Tsx | Language::JavaScript => Some(Tool::TypeScript),
             Language::Python => Some(Tool::Python),
+            Language::Php => Some(Tool::Php),
             _ => None,
         }
     }
@@ -39,6 +41,7 @@ impl Tool {
         match self {
             Tool::TypeScript => "typescript",
             Tool::Python => "python",
+            Tool::Php => "php",
         }
     }
     /// The language it is for.
@@ -46,6 +49,7 @@ impl Tool {
         match self {
             Tool::TypeScript => "TypeScript",
             Tool::Python => "Python",
+            Tool::Php => "PHP",
         }
     }
     /// What the program itself is called, and who makes it.
@@ -53,6 +57,7 @@ impl Tool {
         match self {
             Tool::TypeScript => ("TypeScript", "Microsoft"),
             Tool::Python => ("ty", "Astral"),
+            Tool::Php => ("PHPantom", "its open-source community"),
         }
     }
     /// How much memory it took in our measurements, in megabytes, from a small to a large project.
@@ -60,6 +65,7 @@ impl Tool {
         match self {
             Tool::TypeScript => (160, 390),
             Tool::Python => (200, 280),
+            Tool::Php => (40, 500),
         }
     }
     /// Where the program is in what its makers publish.
@@ -69,12 +75,15 @@ impl Tool {
             (Tool::TypeScript, true) => "package/lib/tsc.exe",
             (Tool::Python, false) => "ty",
             (Tool::Python, true) => "ty.exe",
+            (Tool::Php, false) => "phpantom_lsp",
+            (Tool::Php, true) => "phpantom_lsp.exe",
         }
     }
     pub(crate) fn args(self) -> &'static [&'static str] {
         match self {
             Tool::TypeScript => &["--lsp", "--stdio"],
             Tool::Python => &["server"],
+            Tool::Php => &["--stdio"],
         }
     }
 }
@@ -86,6 +95,7 @@ fn id_of(l: Language) -> &'static str {
         Language::Tsx => "typescriptreact",
         Language::JavaScript => "javascript",
         Language::Python => "python",
+        Language::Php => "php",
         Language::Json => "jsonc",
         _ => "plaintext",
     }

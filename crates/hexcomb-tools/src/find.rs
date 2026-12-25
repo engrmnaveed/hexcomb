@@ -43,8 +43,10 @@ pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathB
             own.find_map(|v| Some((v.join(BIN).join(&name), installed(&v)?)))
                 .filter(|p| p.0.is_file())
                 .map(|p| (p, Whose::Project))
-                .or_else(|| Some((ty(on_the_computer("ty")?)?, Whose::Computer)))
+                .or_else(|| version_of(on_the_computer("ty"), "ty ").map(|p| (p, Whose::Computer)))
         }
+        // Nobody installs this one in a project.
+        Tool::Php => version_of(on_the_computer("phpantom_lsp"), "phpantom_lsp ").map(|p| (p, Whose::Computer)),
     };
     let ours = || ours.filter(|o| o.0.is_file()).map(|o| (o, Whose::Hexcomb));
     let ((program, version), whose) = there.or_else(ours)?;
@@ -69,7 +71,7 @@ fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
         Tool::Python if env::var_os("VIRTUAL_ENV").is_none() && environments(root).is_empty() => {
             environments(main).first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
         }
-        Tool::Python => vec![],
+        Tool::Python | Tool::Php => vec![],
     }
 }
 
@@ -106,11 +108,12 @@ fn installed(environment: &Path) -> Option<String> {
     all.filter_map(|d| Some(d.file_name().to_str()?.strip_prefix("ty-")?.strip_suffix(".dist-info")?.to_string())).next()
 }
 /// Asks the user's own program for its version.
-fn ty(program: PathBuf) -> Option<(PathBuf, String)> {
+fn version_of(program: Option<PathBuf>, name: &str) -> Option<(PathBuf, String)> {
+    let program = program?;
     let o = Command::new(&program).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     let said = String::from_utf8_lossy(&o.stdout).into_owned();
     // Something else could have the same short name.
-    let version = said.strip_prefix("ty ")?.split_whitespace().next()?.to_string();
+    let version = said.strip_prefix(name)?.split_whitespace().next()?.to_string();
     version.starts_with(|c: char| c.is_ascii_digit()).then_some((program, version))
 }
 
@@ -135,6 +138,16 @@ pub fn without_packages(tool: Tool, root: &Path, main: &Path, path: &str) -> boo
                 fs::read(own.join("package.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             let needs = ["dependencies", "devDependencies"].iter().any(|k| v[k].as_object().is_some_and(|o| !o.is_empty()));
             needs && !own.ancestors().any(|d| d.join("node_modules").is_dir())
+        }
+        Tool::Php => {
+            let file = root.join(path);
+            let own = file.ancestors().skip(1).take_while(|d| d.starts_with(root)).find(|d| d.join("composer.json").is_file());
+            let Some(own) = own else { return false };
+            let v: serde_json::Value =
+                fs::read(own.join("composer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            // PHP itself and its extensions aren't packages. Only those have a slash in their name.
+            let needs = ["require", "require-dev"].iter().filter_map(|k| v[k].as_object()).flatten().any(|(n, _)| n.contains('/'));
+            needs && !own.join("vendor/composer").is_dir()
         }
         Tool::Python => {
             let set = |k: &str| env::var_os(k).is_some_and(|v| !v.is_empty());
@@ -225,6 +238,13 @@ mod tests {
         assert!(missing("web/src/a.tsx") && !missing("lib/a.ts") && !missing("a.ts"));
         d.put("web/node_modules/x", "");
         assert!(!missing("web/src/a.tsx"));
+        let php = |p: &str| without_packages(Tool::Php, &d.0, &d.0, p);
+        d.put("shop/composer.json", r#"{"require": {"php": "^8.2", "ext-json": "*"}}"#);
+        assert!(!php("shop/a.php"), "this needs nothing but PHP");
+        d.put("shop/composer.json", r#"{"require": {"laravel/framework": "^12"}}"#);
+        assert!(php("shop/src/a.php") && !php("a.php"));
+        d.put("shop/vendor/composer/installed.json", "{}");
+        assert!(!php("shop/src/a.php"));
         if env::var_os("VIRTUAL_ENV").is_none() && env::var_os("CONDA_PREFIX").is_none() {
             assert!(without_packages(Tool::Python, &d.0, &d.0, "a.py"));
             d.put(".venv/pyvenv.cfg", "");

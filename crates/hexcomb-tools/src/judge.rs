@@ -4,19 +4,32 @@ use std::{fs, path::Path};
 
 /// Whether a project has rules of its own for this very tool. Then everything counts as the tool says.
 pub fn own_rules(t: Tool, root: &Path) -> bool {
-    let has = |d: &Path| {
-        d.join("ty.toml").is_file()
-            || fs::read_to_string(d.join("pyproject.toml")).is_ok_and(|t| t.contains("[tool.ty]") || t.contains("[tool.ty."))
+    let mentions = |d: &Path| {
+        let text = fs::read_to_string(d.join("pyproject.toml")).unwrap_or_default();
+        text.contains("[tool.ty]") || text.contains("[tool.ty.")
     };
-    // Every TypeScript project is checked by its compiler.
-    t == Tool::TypeScript || folders(root).iter().any(|d| has(d))
+    match t {
+        // Every TypeScript project is checked by its compiler.
+        Tool::TypeScript => true,
+        Tool::Python => folders(root).iter().any(|d| d.join("ty.toml").is_file() || mentions(d)),
+        Tool::Php => root.join(".phpantom.toml").is_file(),
+    }
 }
 
 /// Takes out what can't be known, or is only a guess. Also says whether the file's packages are missing.
 pub fn judge(t: Tool, root: &Path, main: &Path, path: &str, own_rules: bool, all: Vec<Problem>) -> (Vec<Problem>, bool) {
+    // A template is only half a program. What it uses comes from elsewhere.
+    if path.ends_with(".blade.php") {
+        return (vec![], false);
+    }
     let missing = without_packages(t, root, main, path);
-    let all = all.into_iter().filter(|p| !missing || certain(t, &p.code));
-    (if own_rules { all.collect() } else { all.filter_map(python).collect() }, missing)
+    let fair = |p| match t {
+        _ if own_rules => Some(p),
+        Tool::TypeScript => Some(p),
+        Tool::Python => python(p),
+        Tool::Php => Some(php(p)),
+    };
+    (all.into_iter().filter(|p| !missing || certain(t, &p.code)).filter_map(fair).collect(), missing)
 }
 
 /// Whether something is wrong even if the project's packages can't be seen.
@@ -25,7 +38,18 @@ fn certain(t: Tool, code: &str) -> bool {
         // Syntax errors have numbers from 1000 to 1999.
         Tool::TypeScript => code.parse::<u32>().is_ok_and(|n| (1000..2000).contains(&n)),
         Tool::Python => !matches!(code, "import-not-found" | "unresolved-import"),
+        // Without a class, everything that has to do with it looks wrong.
+        Tool::Php => code == "unknown_variable" || !["unknown_", "type_", "invalid_"].iter().any(|s| code.starts_with(s)),
     }
+}
+
+/// In Laravel and Monolog, types that don't fit were wrong about twice in 1,000 lines, and the rest hardly ever.
+fn php(mut p: Problem) -> Problem {
+    let doubtful = ["type_", "invalid_", "requires_"].iter().any(|s| p.code.starts_with(s));
+    if p.weight == Weight::Error && doubtful {
+        p.weight = Weight::Warning
+    }
+    p
 }
 
 /// Most Python projects never had their types checked, or by another tool that disagrees now and then. In well-known packages,
@@ -55,6 +79,20 @@ fn python(mut p: Problem) -> Option<Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn php_is_judged_with_care() {
+        let d = std::env::temp_dir().join(format!("hexcomb-judge-php-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let codes = ["unknown_variable", "type_mismatch_return", "unknown_class"];
+        let all = codes.map(|c| Problem { line: 0, at: 0..1, weight: Weight::Error, what: c.into(), code: c.into() }).to_vec();
+        let judged = |p: &str| judge(Tool::Php, &d, &d, p, false, all.clone()).0.iter().map(|p| p.weight).collect::<Vec<_>>();
+        assert_eq!(judged("a.php"), [Weight::Error, Weight::Warning, Weight::Error]);
+        assert_eq!(judged("views/a.blade.php"), []);
+        fs::write(d.join("composer.json"), r#"{ "require": { "psr/log": "^3" } }"#).unwrap();
+        assert_eq!(judged("a.php"), [Weight::Error], "the packages aren't there");
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn guesses_are_left_out_unless_the_project_wants_them() {

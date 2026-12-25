@@ -329,7 +329,12 @@ impl Client {
             // Only one line is needed, so the others aren't collected.
             let mut lines = vec![""; row];
             lines.push(text.split('\n').nth(row).unwrap_or(""));
-            let (line, at) = self.range(range, &lines);
+            let (line, mut at) = self.range(range, &lines);
+            // Some tools only say where the name begins.
+            if at.is_empty() {
+                let rest = &lines[row][at.start..];
+                at.end = at.start + rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())
+            }
             out.push(Spot { path, file, line, at })
         }
         out.sort_by(|a, b| (&a.file, a.line, a.at.start).cmp(&(&b.file, b.line, b.at.start)));

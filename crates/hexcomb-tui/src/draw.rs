@@ -1882,7 +1882,7 @@ fn offer(b: &mut Buffer, a: &App, full: R) {
         return;
     }
     let r = R::new(full.width - w - 1, full.height - h - 1, w, h);
-    let i = popup(b, a, r, &format!(" Exact answers for {}? ", names.join(" and ")));
+    let i = popup(b, a, r, &format!(" Exact answers for {}? ", hexcomb_app::and(&names)));
     a.pointer.hot(area(r), Target::Run(Cmd::Tools));
     for (k, (l, c)) in lines.into_iter().enumerate() {
         put(b, i.x + 1, i.y + k as u16, i.width.saturating_sub(1), Span::styled(l, s(c)))

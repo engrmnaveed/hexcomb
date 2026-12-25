@@ -41,14 +41,26 @@ def typescript():
     return {"version": version, "files": files}
 
 
-def ty():
-    release = json.load(ask("https://api.github.com/repos/astral-sh/ty/releases/latest"))
+# Programs that aren't made for every Linux need this file. Alpine, for example, doesn't have it.
+LINKER = {"linux-aarch64": "/lib/ld-linux-aarch64.so.1", "linux-x86_64": "/lib64/ld-linux-x86-64.so.2"}
+
+
+def github(repository, name):
+    release = json.load(ask(f"https://api.github.com/repos/{repository}/releases/latest"))
     assets = {a["name"]: a for a in release["assets"]}
     files = {}
     for ours, (_, theirs) in SYSTEMS.items():
-        a = assets["ty-" + theirs]
+        for_all = f"{name}-{theirs}"
+        a = assets.get(for_all) or assets[for_all.replace("-musl", "-gnu")]
         files[ours] = {"url": a["browser_download_url"], "size": a["size"], "sum": a["digest"]}
+        if "-linux-gnu" in a["name"]:
+            files[ours]["needs"] = LINKER[ours]
     return {"version": release["tag_name"], "files": files}
 
 
-print(json.dumps({"typescript": typescript(), "python": ty()}, indent=2))
+lists = {
+    "typescript": typescript(),
+    "python": github("astral-sh/ty", "ty"),
+    "php": github("PHPantom-dev/phpantom_lsp", "phpantom_lsp"),
+}
+print(json.dumps(lists, indent=2))

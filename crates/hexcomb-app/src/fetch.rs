@@ -98,6 +98,8 @@ struct Archive {
     size: u64,
     /// The kind of checksum, and the checksum: `sha256:0123…`
     sum: String,
+    /// A file that the program can't run without. Some are not made for every Linux.
+    needs: Option<PathBuf>,
 }
 
 impl Makers {
@@ -106,7 +108,8 @@ impl Makers {
         serde_json::from_str(include_str!("../tools.json")).unwrap_or_default()
     }
     fn archive(&self, t: Tool) -> Option<&Archive> {
-        self.0.get(t.id())?.files.get(&format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))
+        let a = self.0.get(t.id())?.files.get(&format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))?;
+        a.needs.as_ref().is_none_or(|n| n.exists()).then_some(a)
     }
     /// How large the download for this computer is, if there is one.
     pub fn size(&self, t: Tool) -> Option<u64> {

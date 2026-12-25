@@ -129,7 +129,7 @@ Hexcomb marks what breaks the rules of a language while you type, and in everyth
 - **What was in the last commit already is only marked in grey.** Committed code works, so Hexcomb is most likely the one who doesn't know something.
 - **C, C++, HTML and Markdown get no marks.** Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
 
-### Exact answers for TypeScript and Python
+### Exact answers for TypeScript, Python and PHP
 
 ![Wrong types, marked in the code](images/types.png)
 
@@ -142,7 +142,7 @@ What Hexcomb does by itself goes by names. The languages' own tools also know ty
 - **It works in an agent's folder too,** and in comparisons with one. If the packages of the project aren't installed there, only certain errors are shown.
 - **It takes memory only while you work.** A tool starts with the first file that needs it. It stops after 15 minutes without a key, and comes back with the next one.
 
-In Python, only what is almost certainly wrong counts as an error, such as an unknown name. Types that don't fit are warnings. If the project has settings for `ty`, those count instead.
+In Python and PHP, only what is almost certainly wrong counts as an error, such as an unknown name. Types that don't fit are warnings. If the project has settings for `ty` or PHPantom, those count instead.
 
 ## What is loading
 

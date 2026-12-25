@@ -68,5 +68,42 @@
         "sum": "sha256:6178f2e7631fff8021a6cdcb89a0720ea5139c73a90c765988e75d6fbba5da41"
       }
     }
+  },
+  "php": {
+    "version": "1.1.0",
+    "files": {
+      "linux-aarch64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-aarch64-unknown-linux-gnu.tar.gz",
+        "size": 21044635,
+        "sum": "sha256:888633fd40b9af4709338af7cc76a34e9096f4259812cd24911109af1d068c5f",
+        "needs": "/lib/ld-linux-aarch64.so.1"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz",
+        "size": 22091197,
+        "sum": "sha256:f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7",
+        "needs": "/lib64/ld-linux-x86-64.so.2"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-aarch64-apple-darwin.tar.gz",
+        "size": 18864016,
+        "sum": "sha256:7ce64bbb0aea4e421cbc055f1b5b0cde36eaeb0ccb14da235f136447d29c6b70"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-apple-darwin.tar.gz",
+        "size": 20748452,
+        "sum": "sha256:6f66e490f41b2d013b3aba0abe60d5909af1a83f10417dc253a0dfbaebab7866"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-aarch64-pc-windows-msvc.zip",
+        "size": 18748728,
+        "sum": "sha256:d6c1b8fedca8cb01f8128f863ed5eed2abd2b8b6f00c537ab518ef74c59ace73"
+      },
+      "windows-x86_64": {
+        "url": "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-pc-windows-msvc.zip",
+        "size": 20244772,
+        "sum": "sha256:9b5b93400171881517a36dc34ac330db733399a6faaec7e88eec18d3189d11bd"
+      }
+    }
   }
 }

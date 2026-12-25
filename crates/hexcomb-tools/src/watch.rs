@@ -59,7 +59,12 @@ impl Watch {
     }
     fn matters(&self, p: &str) -> bool {
         // Settings such as tsconfig.json and pyproject.toml change what a tool says.
-        Language::of(p).and_then(Tool::of) == Some(self.tool) || p.ends_with(if self.tool == Tool::Python { ".toml" } else { ".json" })
+        let settings = match self.tool {
+            Tool::TypeScript => ".json",
+            Tool::Python => ".toml",
+            Tool::Php => "composer.json",
+        };
+        Language::of(p).and_then(Tool::of) == Some(self.tool) || p.ends_with(settings)
     }
     /// Files and folders that change when packages are installed.
     fn places(&self) -> Vec<PathBuf> {
@@ -72,6 +77,7 @@ impl Watch {
                     out.extend([".package-lock.json", ".modules.yaml", ".yarn-integrity"].map(|f| m.join(f)));
                     out.push(m)
                 }
+                Tool::Php => out.push(d.join("vendor/composer/installed.json")),
                 Tool::Python => {
                     for v in [".venv", "venv"].map(|v| d.join(v)) {
                         let lib = fs::read_dir(v.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));

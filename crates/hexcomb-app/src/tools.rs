@@ -341,7 +341,7 @@ impl App {
             return;
         }
         if self.tools.is_empty() {
-            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript and Python");
+            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python and PHP");
             return;
         }
         // The one that needs attention comes first.
@@ -629,7 +629,7 @@ impl App {
         let open: Vec<&str> = known.iter().filter(|v| v.on.is_none()).map(|v| v.tool.name()).collect();
         let mut out = vec![];
         if !open.is_empty() {
-            out.push((format!("Exact answers for {}?", open.join(" and ")), true))
+            out.push((format!("Exact answers for {}?", and(&open)), true))
         }
         for v in known.iter().filter(|v| v.on.is_some()) {
             let name = v.tool.name();
@@ -677,6 +677,14 @@ impl ToolView {
                 format!("{program} {} by {maker}{size}", makers.version(self.tool))
             }
         }
+    }
+}
+
+/// Joins names as people do: “A, B and C”.
+pub fn and(names: &[&str]) -> String {
+    match names {
+        [most @ .., last] if !most.is_empty() => format!("{} and {last}", most.join(", ")),
+        _ => names.concat(),
     }
 }
 
