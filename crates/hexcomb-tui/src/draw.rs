@@ -1025,6 +1025,19 @@ fn code(b: &mut Buffer, r: R, line: &str, colours: &[(u16, Class)], side: usize,
     }
 }
 
+/// Draws a line with the things that were found in it. If the first is too far to the right, the line starts later, after three dots.
+fn found(b: &mut Buffer, r: R, line: &str, marks: &[(Range<usize>, Style)]) {
+    let to = |i: usize| line.get(..i).map_or(0, width);
+    let side = marks.first().map_or(0, |(m, _)| {
+        let (from, end, room) = (to(m.start), to(m.end), r.width as usize);
+        if end <= room { 0 } else { from.saturating_sub(room.saturating_sub(end - from) / 2) }
+    });
+    code(b, r, line, &[], side, marks, s(TEXT));
+    if side > 0 {
+        put(b, r.x, r.y, 1, Span::styled("…", s(DIM)))
+    }
+}
+
 fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> {
     let (w, h) = (i.width as usize, i.height as usize);
     if a.tabs.is_empty() {
@@ -1650,7 +1663,7 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
         let pw = width(&place) as u16;
         row(b, list, y, k == sel, true, "");
         let marks: Vec<_> = h.ranges.iter().map(|r| (r.0 as usize..r.1 as usize, s(BACK).bg(HONEY))).collect();
-        code(b, R::new(list.x + 1, list.y + y as u16, list.width.saturating_sub(pw + 3), 1), &h.text, &[], 0, &marks, s(TEXT));
+        found(b, R::new(list.x + 1, list.y + y as u16, list.width.saturating_sub(pw + 3), 1), &h.text, &marks);
         right(b, R::new(list.x, list.y, list.width, 1), list.y + y as u16, Line::styled(place, s(DIM)))
     }
     at
@@ -1699,8 +1712,7 @@ fn leads(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
         let place = format!("{}:{} ", cut(&clean(&p.path), list.width as usize / 2), p.line + 1);
         let end = Line::from(vec![Span::styled(what, s(BLUE)), Span::styled(place, s(DIM))]);
         let pw = end.width() as u16;
-        let marks = [(p.mark.clone(), bold(HONEY))];
-        code(b, R::new(list.x + 1, yy, list.width.saturating_sub(pw + 3), 1), &p.text, &[], 0, &marks, s(TEXT));
+        found(b, R::new(list.x + 1, yy, list.width.saturating_sub(pw + 3), 1), &p.text, &[(p.mark.clone(), bold(HONEY))]);
         right(b, list, yy, end)
     }
     at
