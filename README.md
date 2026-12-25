@@ -1,13 +1,12 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-on-dark.svg">
-    <img src="docs/brand/logo-on-light.svg" alt="Hexcomb" width="328" height="58">
-  </picture>
-</h1>
+<p>
+<img src="docs/images/readme/hero.png" alt="Hexcomb. Review what your coding agents did, and land it, without leaving the terminal." width="100%">
+</p>
 
-**Review what your coding agents did, and land it, without leaving the terminal.**
+[![Version](https://img.shields.io/github/v/release/engrmnaveed/hexcomb?label=version&style=flat-square&labelColor=101114&color=f5b83d)](https://github.com/engrmnaveed/hexcomb/releases/latest) [![Runs on macOS, Linux and Windows](https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](#what-you-need) [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](LICENSE)
 
-Hexcomb brings side-by-side diffs, a branch graph and history to your terminal, across all of your agents' work at once. Everything works with the keyboard alone. If you have a mouse, it works too, and makes some things quicker.
+Hexcomb brings side-by-side diffs, a branch graph and history to your terminal, across all of your agents' work at once. **Everything works with the keyboard alone.** If you have a mouse, it works too, and makes some things quicker.
+
+## Install
 
 On **macOS and Linux**:
 
@@ -21,106 +20,83 @@ On **Windows**, in PowerShell:
 irm https://16xlabs.com/hexcomb.ps1 | iex
 ```
 
-Then **start it** in one of your projects:
+Then open a new terminal and **start it** in one of your projects:
 
 ```bash
 hxc
 ```
 
-That is short for `hexcomb`, which works too. [More about installing](#install)
+That is short for `hexcomb`, which works too. The first time, it asks whether you trust the project.
 
-![Reviewing an agent's change in Hexcomb](docs/images/main.png)
+It needs no sudo and no administrator rights. [Other ways to install, updating and removing](#more-about-installing)
 
-This is an early version. It is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. The [product direction](docs/product-direction.md) says where it is heading.
+## See it work
+
+<p>
+<img src="docs/images/readme/demo.gif" alt="Hexcomb from start to finish: the list of all agents' work, marking changes as reviewed, commenting on a line, and merging a branch" width="100%">
+</p>
+
+> [!NOTE]
+> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It doesn't understand code yet: there is no go to definition, no completion and no debugger. It can't resolve merge conflicts either, but it tells you about them before it changes anything. [Where it is heading](docs/product-direction.md)
 
 ## What it does
 
-- **Shows all work waiting for you.** Every worktree and unmerged branch is in one list, with how many changes you haven't looked at yet.
-- **Remembers what you reviewed.** If an agent edits something you already approved, only that change comes back.
-- **Carries your comments back.** Write them on a line, then copy them all in a form an agent can act on.
-- **Explores history.** A branch graph, side-by-side diffs, and filters by text, person, branch, date and path.
-- **Finds anything.** Search file names, file contents and actions.
-- **Finishes the job.** Make small edits, commit whole files or single changes, merge and push.
-
-It doesn't understand code yet, as a full IDE does: there is no go to definition, no completion and no debugger. It can't resolve merge conflicts either, but it tells you about them before it changes anything.
-
-## Install
-
-### macOS and Linux
-
-Run this. It needs no sudo:
-
-```bash
-curl -fsSL https://16xlabs.com/hexcomb | sh
-```
-
-No curl? Use wget:
-
-```bash
-wget -qO- https://16xlabs.com/hexcomb | sh
-```
-
-### Windows
-
-In **PowerShell**. It needs no administrator rights:
-
-```powershell
-irm https://16xlabs.com/hexcomb.ps1 | iex
-```
-
-In **Command Prompt**:
-
-```bat
-powershell -c "irm https://16xlabs.com/hexcomb.ps1 | iex"
-```
-
-### Start it with `hxc`
-
-Open a new terminal, go to one of your projects, and type:
-
-```bash
-hxc
-```
-
-That is short for `hexcomb`. The full name does the same, and always works, even if another program on your computer is already called `hxc`:
-
-```bash
-hexcomb
-```
-
-The first time, Hexcomb asks whether you trust the project.
-
-### Update or remove it
-
-**To update,** run the install command again.
-
-**To remove it** on macOS or Linux:
-
-```bash
-curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall
-```
-
-**To remove it** on Windows, in PowerShell:
-
-```powershell
-& ([scriptblock]::Create((irm https://16xlabs.com/hexcomb.ps1))) -Uninstall
-```
-
-### What you need
-
-Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. [More about installing](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/work.png" alt="The Review window: main and three agents, each with the number of changes still to review" width="100%">
+<br><br><b>See all work waiting for you</b><br>
+Every worktree and unmerged branch is in one list, with how many changes you haven't looked at yet.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/remembers.png" alt="A change marked as reviewed, and a newer one below it that waits for a look" width="100%">
+<br><br><b>It remembers what you reviewed</b><br>
+If an agent edits something you already approved, only that change comes back.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
+<br><br><b>Send comments back</b><br>
+Write them on a line, then copy them all in a form an agent can act on.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/history.png" alt="The log, with a coloured graph of branches and merges" width="100%">
+<br><br><b>Explore history</b><br>
+A branch graph, side-by-side diffs, and filters by text, person, branch, date and path.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/find.png" alt="Find in Files with 24 matches for the word limit" width="100%">
+<br><br><b>Find anything</b><br>
+Search file names, file contents and actions.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/finish.png" alt="The Commit window with one of two files ticked, and a message" width="100%">
+<br><br><b>Finish the job</b><br>
+Make small edits, commit whole files or single changes, merge and push.
+<br><br>
+</td>
+</tr>
+</table>
 
 ## The keys to know
 
 | Key | What it does |
 |---|---|
-| **Ctrl+N** | Navigation mode: arrows choose a window, Enter goes in |
-| **Ctrl+N, then M** | The menu, which has every action |
-| **F8** | Next change to review |
-| **Space** | Mark it as reviewed and go on |
-| **C** | Comment on the line |
-| **F1** | All keys that work in your terminal |
-| **Ctrl+Q** | Quit |
+| <kbd>Ctrl</kbd> <kbd>N</kbd> | Navigation mode: arrows choose a window, Enter goes in |
+| <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>M</kbd> | The menu, which has every action |
+| <kbd>F8</kbd> | Next change to review |
+| <kbd>Space</kbd> | Mark it as reviewed and go on |
+| <kbd>C</kbd> | Comment on the line |
+| <kbd>F1</kbd> | All keys that work in your terminal |
+| <kbd>Ctrl</kbd> <kbd>Q</kbd> | Quit |
 
 **You never need a mouse.** If you have one, you can also click, double-click and right-click as in any IDE, scroll with the wheel, and drag the borders to resize windows.
 
@@ -128,10 +104,54 @@ Most actions have more than one key, because terminals and other tools keep some
 
 ## Safe by design
 
-- Opening a project runs nothing from it. Until you trust it, you can look but not change anything with Git.
-- Hexcomb uses your own Git for every change, so your hooks, signing and settings apply.
-- It asks before anything that is hard to undo, and keeps copies of files it rolls back.
-- It never uses the network unless you fetch, update or push. There is no tracking, and no checking for new versions.
+- **Opening a project runs nothing from it.** Until you trust it, you can look but not change anything with Git.
+- **It uses your own Git for every change,** so your hooks, signing and settings apply.
+- **It asks before anything that is hard to undo,** and keeps copies of files it rolls back.
+- **It never uses the network** unless you fetch, update or push. There is no tracking, and no checking for new versions.
+
+## More about installing
+
+### What you need
+
+Git 2.38 or newer, on a 64-bit Intel, AMD or ARM computer. The [install guide](docs/installing.md) covers building it with Cargo, choosing a version or folder, and checking the download.
+
+### Other ways
+
+On macOS or Linux without curl, use wget:
+
+```bash
+wget -qO- https://16xlabs.com/hexcomb | sh
+```
+
+On Windows, in Command Prompt:
+
+```bat
+powershell -c "irm https://16xlabs.com/hexcomb.ps1 | iex"
+```
+
+If another program on your computer is already called `hxc`, the installer leaves it alone. Then use the full name:
+
+```bash
+hexcomb
+```
+
+### Update
+
+Run the install command again.
+
+### Remove
+
+On macOS or Linux:
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb | sh -s -- --uninstall
+```
+
+On Windows, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://16xlabs.com/hexcomb.ps1))) -Uninstall
+```
 
 ## For contributors
 
