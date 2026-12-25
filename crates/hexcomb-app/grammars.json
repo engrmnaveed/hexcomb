@@ -1,1 +1,185 @@
-{ "from": "https://github.com/engrmnaveed/hexcomb/releases/download/grammars-1/", "files": {} }
+{
+  "from": "https://github.com/engrmnaveed/hexcomb/releases/download/grammars-1/",
+  "files": {
+    "csharp-linux-aarch64.gz": {
+      "size": 1444403,
+      "unpacked": 8327952,
+      "sha256": "260bfdc769402844a564e12f3514d25e99343a64b95145707202cf33a6cba5de"
+    },
+    "csharp-linux-x86_64.gz": {
+      "size": 1559947,
+      "unpacked": 8824144,
+      "sha256": "c63c22fe2c221d98183a79c750b5c4cb420629983dc303991c70b851a3764142"
+    },
+    "csharp-macos-aarch64.gz": {
+      "size": 1430383,
+      "unpacked": 8321680,
+      "sha256": "2f2761c5f06c281c25b874d3ed9ca1e403e9a2e48e8f0252d772a0bc42ad1e3d"
+    },
+    "csharp-macos-x86_64.gz": {
+      "size": 1436804,
+      "unpacked": 8367760,
+      "sha256": "2d114b5fade9eb9e514d8b0ceba5c324ecb423be6f7e22766a932a092bcf59bc"
+    },
+    "csharp-windows-aarch64.gz": {
+      "size": 1400473,
+      "unpacked": 8349184,
+      "sha256": "81c192297a85e1df69b33b3b240d01d6f5e2104df24d1db150f73c376ccb2a5f"
+    },
+    "csharp-windows-x86_64.gz": {
+      "size": 1467824,
+      "unpacked": 8586240,
+      "sha256": "eb4a792e5b259c22843e189da044dacf80fd39fde5ca46c54fd2d899fa0d6488"
+    },
+    "dart-linux-aarch64.gz": {
+      "size": 1240364,
+      "unpacked": 4199184,
+      "sha256": "ea1ccc47115f0782083d4b9acb9e9634cd587d72a7704eedf30098a65c861a28"
+    },
+    "dart-linux-x86_64.gz": {
+      "size": 1353893,
+      "unpacked": 4719952,
+      "sha256": "d4bb8da314263ae3dbda42b5452267520edcaebe2d1d3e7247a8a37abb1dc96a"
+    },
+    "dart-macos-aarch64.gz": {
+      "size": 1192120,
+      "unpacked": 4160576,
+      "sha256": "03a15c12a55dbbbbc62385d158e681c42500d54c9393b86cbbad2a3db8a298eb"
+    },
+    "dart-macos-x86_64.gz": {
+      "size": 1232284,
+      "unpacked": 4271680,
+      "sha256": "d1df21f29c9c5032aeb81448a902a648bdadb19961fec83511d9b6d90c9d5d2a"
+    },
+    "dart-windows-aarch64.gz": {
+      "size": 1189575,
+      "unpacked": 4226560,
+      "sha256": "614d748bc3e3d7ddec33460851a8733215a4d5a8b46da760a49a4a87937a9e92"
+    },
+    "dart-windows-x86_64.gz": {
+      "size": 1256168,
+      "unpacked": 4462080,
+      "sha256": "0f724461323a3a016e3061933b91fedf7bd0c38612c46ce0f4befd801c7c3d30"
+    },
+    "kotlin-linux-aarch64.gz": {
+      "size": 1503370,
+      "unpacked": 8531624,
+      "sha256": "a78cc401544256ed0edf9e4e77f89803262276f633dbf6595c7289c2b4886f66"
+    },
+    "kotlin-linux-x86_64.gz": {
+      "size": 1616845,
+      "unpacked": 8990960,
+      "sha256": "290f91af08218d4c5df87029ef5b6861e9b72463737f29bd9aa2f1a8a06984ba"
+    },
+    "kotlin-macos-aarch64.gz": {
+      "size": 1487768,
+      "unpacked": 8503248,
+      "sha256": "3970e626bc33507489f8502bd9ee21e67bdebc0643d41c571421f3571c5b708d"
+    },
+    "kotlin-macos-x86_64.gz": {
+      "size": 1494796,
+      "unpacked": 8543832,
+      "sha256": "6ca1886b98cc3e6fe780bf7b41e588e9cbf42660afe3b9d47380555eb04534dd"
+    },
+    "kotlin-windows-aarch64.gz": {
+      "size": 1457218,
+      "unpacked": 8539136,
+      "sha256": "f317fceb10fe150c0e19058f01bf48f022682fbab80424a43baff0b86489cb20"
+    },
+    "kotlin-windows-x86_64.gz": {
+      "size": 1526215,
+      "unpacked": 8770560,
+      "sha256": "031e60b82fd701935957c47a5179e406d945403dd01489a0e248e1b18633ca30"
+    },
+    "queries-linux-aarch64.gz": {
+      "size": 2079627,
+      "unpacked": 16389960,
+      "sha256": "92140c6c647c223c19325c851019a2785349de2fd14f3e480af033ff292412c7"
+    },
+    "queries-linux-x86_64.gz": {
+      "size": 2198820,
+      "unpacked": 16918928,
+      "sha256": "b60e376e039f26abbccb0edfa6ad7bc757339d2e8fdd0f6b8ece10c85e4de817"
+    },
+    "queries-macos-aarch64.gz": {
+      "size": 2128346,
+      "unpacked": 16462208,
+      "sha256": "12cfcf682bfffc6daa5dc5342457ec3a75fe91fe8f322b24bf9c159e677805db"
+    },
+    "queries-macos-x86_64.gz": {
+      "size": 2075283,
+      "unpacked": 16461576,
+      "sha256": "53e32239ed9bba0777c340ef2020a39bd8ded0f42a45b4f3db2027b028470cae"
+    },
+    "queries-windows-aarch64.gz": {
+      "size": 2030789,
+      "unpacked": 16456192,
+      "sha256": "6098a2b36a0add91c7e6eb04bb4b010fd52f7adcb0f539865456b81c97aa1edd"
+    },
+    "queries-windows-x86_64.gz": {
+      "size": 2098809,
+      "unpacked": 16665088,
+      "sha256": "1f0cfc89cb1d62e4c0cbde8ea1dc7af23199b12c05bb471cdda392a1e38e12e5"
+    },
+    "ruby-linux-aarch64.gz": {
+      "size": 1274548,
+      "unpacked": 4854544,
+      "sha256": "9581a3063d388d65187f6197d9b3b5b8fd1dab1e178d6f06c686cd90d3ccb1a5"
+    },
+    "ruby-linux-x86_64.gz": {
+      "size": 1387672,
+      "unpacked": 5338448,
+      "sha256": "ab1e4069e1703d40fa3fcb8d48d796ef25f9993b0b2c092d417ca331e1be270f"
+    },
+    "ruby-macos-aarch64.gz": {
+      "size": 1229888,
+      "unpacked": 4804640,
+      "sha256": "1c1d5076952a00aec4e6b7b0dbe6aff137abc20d2158688f94cf7a1ef4584ab0"
+    },
+    "ruby-macos-x86_64.gz": {
+      "size": 1261544,
+      "unpacked": 4877984,
+      "sha256": "8652f803456ac12593de26386d74d4cb38a8ccfef9a5bfab620b021a85ea71e7"
+    },
+    "ruby-windows-aarch64.gz": {
+      "size": 1224362,
+      "unpacked": 4854272,
+      "sha256": "ca2a190a2f67023f094338c62a79965ef855306bb61cc06aa3fac96bb137171e"
+    },
+    "ruby-windows-x86_64.gz": {
+      "size": 1292226,
+      "unpacked": 5096448,
+      "sha256": "0271aa1c96b75b5f942783e63407b1d503df98d4ba015985bcb9addf7173d159"
+    },
+    "scala-linux-aarch64.gz": {
+      "size": 1624086,
+      "unpacked": 7475984,
+      "sha256": "c6579d81058abe0fd6d9aae88e0266d9845ff908fdad3d1bcf81378993771b2b"
+    },
+    "scala-linux-x86_64.gz": {
+      "size": 1734444,
+      "unpacked": 7910736,
+      "sha256": "47ec3c4e75bbb68632284d9840d07c441079e4cce131faed8e88eb3bd0c24be0"
+    },
+    "scala-macos-aarch64.gz": {
+      "size": 1596069,
+      "unpacked": 7430064,
+      "sha256": "8c4387b0b04308f394ce1d586dde9c7ede50beb2d493b62bd651f115df647d1b"
+    },
+    "scala-macos-x86_64.gz": {
+      "size": 1609411,
+      "unpacked": 7450296,
+      "sha256": "f24210470e0b781c3814b93f9b73f613378fba55c24054b843f77e5389f539d0"
+    },
+    "scala-windows-aarch64.gz": {
+      "size": 1574579,
+      "unpacked": 7465984,
+      "sha256": "91cb1f5b020eb4c4ef1aa6b3134d486c8960672f76b9488aca28b1fe5273dbab"
+    },
+    "scala-windows-x86_64.gz": {
+      "size": 1638393,
+      "unpacked": 7679488,
+      "sha256": "c1bc958d55dc3ef63fb870843a1772c99798baf996785d1f344c9194700803d2"
+    }
+  }
+}
