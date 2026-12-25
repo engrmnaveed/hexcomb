@@ -108,7 +108,8 @@ macro_rules! languages {
     };
 }
 
-/// Grammars that aren't part of Hexcomb. Each is a small program that is downloaded when a project needs it.
+/// What isn't part of Hexcomb: some grammars, and what reads databases and spreadsheets. Each is a small program that is downloaded
+/// when a project needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pack {
     Kotlin,
@@ -118,8 +119,11 @@ pub enum Pack {
     Dart,
     /// SQL and other languages for asking databases.
     Queries,
+    /// Not a grammar: it reads databases and spreadsheets.
+    Reader,
 }
 impl Pack {
+    /// All grammars.
     pub const ALL: [Pack; 6] = [Pack::Kotlin, Pack::Scala, Pack::CSharp, Pack::Ruby, Pack::Dart, Pack::Queries];
     /// Its name in files and addresses.
     pub fn id(self) -> &'static str {
@@ -130,7 +134,12 @@ impl Pack {
             Pack::Ruby => "ruby",
             Pack::Dart => "dart",
             Pack::Queries => "queries",
+            Pack::Reader => "reader",
         }
+    }
+    /// The name of its program. Grammars are kept in a folder for their version, and the reader has its version in its name.
+    pub fn file(self) -> &'static str {
+        if self == Pack::Reader { "reader-1" } else { self.id() }
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -140,6 +149,7 @@ impl Pack {
             Pack::Ruby => "Ruby",
             Pack::Dart => "Dart",
             Pack::Queries => "SQL and other queries",
+            Pack::Reader => "a reader for databases and spreadsheets",
         }
     }
 }
@@ -263,6 +273,10 @@ pub struct Colours {
 }
 
 impl Colours {
+    /// For text that Hexcomb wrote itself. Each line needs lengths for all of its bytes.
+    pub fn new(lines: Vec<Box<[(u16, Class)]>>) -> Self {
+        Colours { lines }
+    }
     pub fn line(&self, i: usize) -> &[(u16, Class)] {
         self.lines.get(i).map_or(&[], |l| l)
     }

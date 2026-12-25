@@ -70,6 +70,10 @@ pub enum Mode {
     Help {
         top: usize,
     },
+    /// One row of a table with everything in it.
+    Record {
+        top: usize,
+    },
 }
 
 /// Moves and edits that work the same wherever text is typed. Returns false if the key means something else.

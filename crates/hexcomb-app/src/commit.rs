@@ -119,10 +119,14 @@ impl App {
         if s.kind == Kind::Conflict {
             return self.say("Resolve the conflicts in this file first");
         }
-        let whole = d.data.changes.len() < 2 || matches!(s.kind, Kind::New | Kind::Added | Kind::Deleted | Kind::Renamed);
+        let tables = d.data.papers.is_some() && d.data.changes.len() > 1;
+        let whole = tables || d.data.changes.len() < 2 || matches!(s.kind, Kind::New | Kind::Added | Kind::Deleted | Kind::Renamed);
         if whole && !d.data.mixed {
             let on = !(s.staged && !s.unstaged);
             let paths = s.was.iter().chain([&s.path]).cloned().collect();
+            if tables {
+                self.say("Databases and spreadsheets are committed as a whole")
+            }
             return self.act(Act::Stage { paths, on });
         }
         if d.data.mixed {

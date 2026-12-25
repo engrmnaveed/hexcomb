@@ -13,6 +13,13 @@ pub struct Stamp {
     size: u64,
 }
 
+impl Stamp {
+    /// For two files that belong together.
+    pub fn with(self, other: Stamp) -> Stamp {
+        Stamp { time: self.time.max(other.time), size: self.size + other.size }
+    }
+}
+
 pub fn stamp(p: &Path) -> Option<Stamp> {
     fs::metadata(p).ok().map(|m| Stamp { time: m.modified().ok(), size: m.len() })
 }

@@ -1,4 +1,5 @@
 //! The editor's tabs: files being edited, and comparisons.
+use crate::tables::{self, TableView};
 use crate::{
     App, Dialog, Pane, Then,
     disk::{self, Content, Stamp, Unsaved},
@@ -46,6 +47,8 @@ pub struct FileView {
     pub problems: Option<Vec<Problem>>,
     /// The version of the text that these two belong to.
     pub(crate) read: Option<u64>,
+    /// If it is a database or a spreadsheet, the text is only what it looks like.
+    pub table: Option<Box<TableView>>,
 }
 
 pub struct DiffView {
@@ -67,6 +70,8 @@ pub struct DiffView {
     /// The line to go to as soon as there is something to show: on screen, or in the new version.
     pub(crate) wants: Option<usize>,
     pub(crate) wants_new: Option<usize>,
+    /// Someone just came to this change, so a wide table should scroll until it can be seen.
+    pub arrived: bool,
 }
 /// One line of a comparison on screen: code, or part of a comment under it.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,13 +198,16 @@ impl App {
         if let Some(i) = self.tabs.iter().position(|t| t.path == path && t.file().is_some()) {
             self.tab = i
         } else {
-            let (content, stamp) = match disk::read(&self.full(path)) {
-                Ok(c) => c,
-                Err(e) => return self.say(format!("Could not open {}: {e}", name(path))),
-            };
-            let (text, why) = match content {
-                Content::Text(t) => (t, None),
-                Content::Plain { text, why } => (text, Some(why)),
+            let full = self.full(path);
+            let kind = tables::kind_of(path, &full);
+            let (text, why, stamp) = if kind.is_some() {
+                (String::new(), Some("Databases and spreadsheets can only be looked at here"), tables::stamp(&full))
+            } else {
+                match disk::read(&full) {
+                    Ok((Content::Text(t), s)) => (t, None, s),
+                    Ok((Content::Plain { text, why }, s)) => (text, Some(why), s),
+                    Err(e) => return self.say(format!("Could not open {}: {e}", name(path))),
+                }
             };
             let v = FileView {
                 buffer: Buffer::new(&text),
@@ -214,8 +222,13 @@ impl App {
                 mistakes: vec![],
                 problems: None,
                 read: None,
+                table: kind.map(|k| Box::new(TableView::new(k))),
             };
             let i = self.add_tab(path, name(path), Body::File(Box::new(v)));
+            if kind.is_some() {
+                let id = self.tabs[i].id;
+                self.read_tables(id)
+            }
             self.paint(i);
         }
         if let (Some(l), Some(Tab { body: Body::File(f), .. })) = (line, self.tabs.get_mut(self.tab)) {
@@ -293,6 +306,7 @@ impl App {
             None => return,
             Some(t) => match &t.body {
                 Body::File(f) => f.why.unwrap_or("").to_string(),
+                Body::Diff(d) if d.data.papers.is_some() => "Databases and spreadsheets can only be looked at here".into(),
                 Body::Diff(_) => format!("This is a comparison. Press {} to edit the file", self.key_for(crate::keys::Cmd::EditSource)),
                 Body::Merge(_) => format!("To write a part yourself, press {}", self.key_for(crate::keys::Cmd::WritePart)),
             },
@@ -341,6 +355,12 @@ impl App {
     pub(crate) fn load_again(&mut self, id: u64) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         let full = self.full(&self.tabs[i].path);
+        if self.tabs[i].file().is_some_and(|f| f.table.is_some()) {
+            if let (Some(s), Body::File(f)) = (tables::stamp(&full), &mut self.tabs[i].body) {
+                f.stamp = Some(s)
+            }
+            return self.read_tables(id);
+        }
         let Ok((content, stamp)) = disk::read(&full) else { return };
         let Body::File(f) = &mut self.tabs[i].body else { return };
         let (text, why) = match content {
@@ -363,7 +383,8 @@ impl App {
         let root = self.root.clone();
         for t in &mut self.tabs {
             if let Body::File(f) = &mut t.body {
-                let now = disk::stamp(&root.join(&t.path));
+                let full = root.join(&t.path);
+                let now = if f.table.is_some() { tables::stamp(&full) } else { disk::stamp(&full) };
                 if now != f.stamp && now.is_some() {
                     if f.buffer.dirty() { f.clash = true } else { again.push(t.id) }
                 }
@@ -449,6 +470,7 @@ impl App {
                 word: None,
                 wants: None,
                 wants_new: None,
+                arrived: false,
             };
             if self.tabs.is_empty() {
                 self.tab = 0
@@ -482,11 +504,18 @@ impl App {
             d.mistakes = vec![];
             d.word = None
         }
+        let needs_reader = data.needs_reader;
+        if let Some(p) = &data.papers {
+            (d.old_colours, d.new_colours) = (p.old.colours.clone(), p.new.colours.clone())
+        }
         (d.data, d.file, d.ready) = (data, file, true);
+        if needs_reader {
+            self.need(hexcomb_text::Pack::Reader)
+        }
         self.line_up(i);
         let Body::Diff(d) = &mut self.tabs[i].body else { return };
         if !again {
-            d.sel = d.start(first).unwrap_or(0);
+            (d.sel, d.arrived) = (d.start(first).unwrap_or(0), true);
             d.settle();
             self.tabs[i].top = 0;
             if i == self.tab {
@@ -574,7 +603,7 @@ impl App {
         };
         match (next < n).then(|| d.start(next)).flatten() {
             Some(s) => {
-                d.sel = s;
+                (d.sel, d.arrived) = (s, true);
                 self.centre()
             }
             None => self.say(if down { "That was the last difference" } else { "That was the first difference" }),
@@ -595,7 +624,15 @@ impl App {
             }
             _ => d.file.path.clone(),
         };
-        if self.full(&path).is_file() { self.open_file(&path, line) } else { self.say("This file no longer exists in the folder") }
+        let spot = d.data.papers.is_some().then(|| d.row_at(d.sel));
+        if self.full(&path).is_file() {
+            match spot {
+                Some(s) => self.open_row(&path, s),
+                None => self.open_file(&path, line),
+            }
+        } else {
+            self.say("This file no longer exists in the folder")
+        }
     }
 }
 

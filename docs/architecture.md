@@ -16,6 +16,9 @@ flowchart TD
     APP --> TEXT["hexcomb-text<br/>editing, syntax colours"]
     APP --> CODE["hexcomb-code<br/>definitions, usages, outlines, syntax errors"]
     APP --> TOOLS["hexcomb-tools<br/>the languages' own tools"]
+    APP --> TABLES["hexcomb-tables<br/>questions about databases and spreadsheets"]
+    APP -. pipes .-> READER["hexcomb-reader<br/>a program of its own"]
+    READER --> TABLES
     TOOLS --> SEARCH
     TOOLS --> TEXT
     CODE --> SEARCH
@@ -33,7 +36,7 @@ flowchart TD
 3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
 4. The interface draws only what is visible.
 
-There are nine background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. The languages' own tools need no async runtime either: each has one thread that writes to it and one that listens.
+There are ten background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. The languages' own tools need no async runtime either: each has one thread that writes to it and one that listens.
 
 To notice what agents change, Hexcomb looks at the project every three seconds. If a look takes long, it waits longer before the next one, so this never takes more than about 5% of the time.
 
@@ -77,6 +80,18 @@ Grammars are most of Hexcomb's size, so only the common ones are part of it. Whe
 
 **The download is as safe as Hexcomb itself.** The address and the checksum of every file are part of Hexcomb, so nothing in a project can change them. The system's own curl or wget does the work, as in the installer.
 
+### Databases and spreadsheets: a reader of their own
+
+SQLite and the code for Excel files would add 4 MB to Hexcomb, and most projects need neither. So they live in a separate program, the reader, which arrives like a grammar.
+
+**It is started for one question and ends with the answer.** That gives all its memory back at once, and a damaged or hostile file can only end the reader, not Hexcomb. It may use 1.5 GB at most, and has 90 seconds. It never writes a file, never starts a program and never uses the network. Code inside a database, such as triggers, is switched off.
+
+**Everything becomes lines of text.** The reader sends rows and values, and Hexcomb lays them out. From there on, searching, comparing, review marks and comments work as they do for code. Marks go by the values in a row, not by its line, because a longer value elsewhere makes the whole column wider.
+
+**The reader finds the differences.** Both versions of a table come sorted by their key, so one walk through both is enough, and a table never has to fit into memory. Tables without a key and sheets are compared by fingerprints of their rows. Two databases of 50 MB with 1.3 million rows each took 1 second of a fast processor and 87 MB. A spreadsheet with 100,000 rows took 1.2 seconds and 177 MB.
+
+**SQLite is told that the file never changes.** It then takes no locks and writes nothing beside it, so a program that uses the database never has to wait. The price is that SQLite ignores its write-ahead log, where the newest changes are. The reader puts those in itself, in memory. It checks every page as SQLite does, and leaves out what isn't finished.
+
 ### Review marks follow the content
 
 A "reviewed" mark is tied to the content of a change, not to its line number. If an agent edits that change, the mark no longer matches and the change returns to the list. Moving it up or down the file doesn't bring it back.
@@ -112,7 +127,7 @@ The Linux program is linked with everything it needs, so one file runs on every 
 - **Git stays silent.** It runs without a console window, so it can't ask for anything in the middle of the screen.
 - **Keys.** The console reports every combination, so there is nothing to work around. Windows Terminal keeps some for itself, and the menus then show another key.
 - **Pasting.** Windows types pasted text key by key. Hexcomb recognises such a burst, so a pasted line break doesn't press a button.
-- **Symbols.** The classic console window can't borrow symbols from other fonts, so 13 of ours have plain stand-ins there.
+- **Symbols.** The classic console window can't borrow symbols from other fonts, so 15 of ours have plain stand-ins there.
 
 The whole path from review to merge was used by hand on Windows 11 on December 25, 2026, in Windows Terminal and in the classic console.
 
@@ -163,7 +178,7 @@ So they are off until the user says yes, start only when a file needs them, show
 - **Hard-to-undo actions ask first,** and a quick Enter cancels them. Rolled-back files are copied to the state folder before they change.
 - **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to the state folder before a result replaces it.
 - **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
-- **No usage tracking,** and no network access unless the user starts it, with one exception: the grammar for a language that Hexcomb doesn't have. It says so when that happens, and the user can turn it off.
+- **No usage tracking,** and no network access unless the user starts it, with one exception: the grammar for a language that Hexcomb doesn't have, or the reader for databases and spreadsheets. It says so when that happens, and the user can turn it off.
 - **Tools of a language need two yeses:** the project must be trusted, and the user must want the tool. Hexcomb looks for a tool in the project without running anything, and never uses one from a folder without Git. Downloads come from the tool's own makers. Their addresses and checksums are part of Hexcomb.
 
 ## How agents build it

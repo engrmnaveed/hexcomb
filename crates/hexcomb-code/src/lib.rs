@@ -8,7 +8,7 @@ mod names;
 mod read;
 mod search;
 
-pub use grammars::{Grammars, VERSION, serve};
+pub use grammars::{Grammars, VERSION, serve, start};
 pub use names::{Form, Import, Local, Spot, Use, under, uses_inside};
 pub use read::{Item, Kind, Mistake, Read, mistakes, read};
 pub use search::{Answer, Place, bare_members, best, look_in, related, wanted};

@@ -36,7 +36,15 @@ impl App {
                     // Until something is typed, the list shows what belongs to what.
                     let typed = matches!(&self.mode, Mode::Pick { field, .. } if !field.text.lines()[0].is_empty());
                     let kind = if t.kind == hexcomb_code::Kind::Part { String::new() } else { format!("{}, ", t.kind.name()) };
-                    ("  ".repeat(if typed { 0 } else { t.depth }) + &clean(&t.name), format!("{kind}line {}", t.line + 1))
+                    ("  ".repeat(if typed { 0 } else { t.depth }) + &clean(&t.name), {
+                        // The number of a line says nothing about a table. How much is in it does.
+                        let table = self.tab().and_then(Tab::file).and_then(|f| f.table.as_ref());
+                        match table.map(|t| t.paper.counts.get(i).copied().flatten()) {
+                            Some(Some(n)) => crate::paper::rows_of(n),
+                            Some(None) => String::new(),
+                            None => format!("{kind}line {}", t.line + 1),
+                        }
+                    })
                 }
                 None => Default::default(),
             },

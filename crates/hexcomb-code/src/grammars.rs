@@ -48,24 +48,28 @@ struct Helper {
     to: ChildStdin,
     from: ChildStdout,
 }
+/// Starts a helper program, to talk to it through pipes.
+pub fn start(program: &Path) -> io::Result<Child> {
+    let mut c = Command::new(program);
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Never in the project, so nothing there can get in the way.
+    c.current_dir(program.parent().unwrap_or(Path::new("/")));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    // Linux doesn't start a file that someone may still write to. Right after a download, that can be another program that Hexcomb
+    // started at the same moment. It lets go of the file almost at once.
+    let mut tries = 0;
+    loop {
+        match c.spawn() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 100 => tries += 1,
+            r => return r,
+        }
+        std::thread::sleep(Duration::from_millis(10))
+    }
+}
 impl Helper {
     fn start(program: &Path) -> io::Result<Helper> {
-        let mut c = Command::new(program);
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // Never in the project, so nothing there can get in the way.
-        c.current_dir(program.parent().unwrap_or(Path::new("/")));
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-        // Linux doesn't start a file that someone may still write to. Right after a download, that can be another program that Hexcomb
-        // started at the same moment. It lets go of the file almost at once.
-        let mut tries = 0;
-        let mut child = loop {
-            match c.spawn() {
-                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 100 => tries += 1,
-                r => break r?,
-            }
-            std::thread::sleep(Duration::from_millis(10))
-        };
+        let mut child = start(program)?;
         let pipes = (child.stdin.take(), child.stdout.take());
         let (Some(to), Some(from)) = pipes else { return Err(io::ErrorKind::BrokenPipe.into()) };
         Ok(Helper { child, to, from })
@@ -156,7 +160,7 @@ impl Grammars {
     }
     /// Where the program for a pack belongs.
     pub fn program(&self, p: Pack) -> Option<PathBuf> {
-        Some(self.folder.as_ref()?.join(format!("{}{}", p.id(), std::env::consts::EXE_SUFFIX)))
+        Some(self.folder.as_ref()?.join(format!("{}{}", p.file(), std::env::consts::EXE_SUFFIX)))
     }
     pub fn has(&self, p: Pack) -> bool {
         self.program(p).is_some_and(|f| f.is_file())

@@ -138,6 +138,18 @@ impl App {
                 Some([l, rest @ ..]) => {
                     let (l, c) = (l.saturating_sub(1), rest.first().map_or(0, |c| c.saturating_sub(1)));
                     match self.tab_mut().map(|t| &mut t.body) {
+                        Some(Body::File(f)) if f.table.is_some() => {
+                            // People count the rows of the table they are looking at.
+                            let line = f.buffer.caret.line;
+                            let paper = f.table.as_ref().map(|t| &t.paper);
+                            let table = paper.and_then(|p| p.tables.iter().find(|t| t.lines.contains(&line)));
+                            let found =
+                                table.and_then(|t| t.lines.clone().find(|k| paper.is_some_and(|p| p.number(*k) == Some(l as u64 + 1))));
+                            match found {
+                                Some(k) => f.buffer.go_to(k, 0),
+                                None => return self.say(format!("Row {} isn't among those shown here", l + 1)),
+                            }
+                        }
                         Some(Body::File(f)) => f.buffer.go_to(l, c),
                         Some(Body::Diff(d)) => {
                             if let Some(i) = d.lines.iter().position(|x| matches!(x, crate::DiffLine::Code(r) if r.new == Some(l))) {

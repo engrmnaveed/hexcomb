@@ -206,8 +206,11 @@ impl Reader {
 
     /// A stored file. Very large ones are refused to protect memory.
     pub fn blob(&self, id: Id) -> Result<Vec<u8>> {
+        self.blob_up_to(id, LARGEST_FILE)
+    }
+    pub fn blob_up_to(&self, id: Id, most: u64) -> Result<Vec<u8>> {
         let h = self.0.find_header(id).map_err(oops)?;
-        if h.size() > LARGEST_FILE {
+        if h.size() > most {
             return Err(Error("This file is too large to show".into()));
         }
         Ok(self.0.find_object(id).map_err(oops)?.detach().data)
