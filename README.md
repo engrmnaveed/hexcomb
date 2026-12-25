@@ -9,11 +9,19 @@
 
 Hexcomb brings side-by-side diffs, a branch graph and history to your terminal, across all of your agents' work at once. Everything works with the keyboard alone. If you have a mouse, it works too, and makes some things quicker.
 
+On **macOS and Linux**:
+
 ```bash
 curl -fsSL https://16xlabs.com/hexcomb | sh
 ```
 
-For macOS and Linux. Then type `hexcomb` in one of your projects. [More about installing](#install)
+On **Windows**, in PowerShell:
+
+```powershell
+irm https://16xlabs.com/hexcomb.ps1 | iex
+```
+
+Then type `hexcomb`, or `hxc` for short, in one of your projects. [More about installing](#install)
 
 ![Reviewing an agent's change in Hexcomb](docs/images/main.png)
 
