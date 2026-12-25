@@ -24,8 +24,6 @@ const WIDEST: usize = 200;
 const MOST_WITHOUT_KEY: usize = 3_000_000;
 /// The newest changes may be in a second file. Reading both together needs all of it in memory.
 const LARGEST_WITH_LOG: u64 = 400 << 20;
-/// Counting stops after this long.
-const PATIENCE: Duration = Duration::from_millis(1500);
 
 fn sorry(e: impl Display) -> String {
     format!("This database can't be read: {e}")
@@ -183,10 +181,11 @@ impl Shape {
     fn names(&self) -> Vec<String> {
         self.columns.iter().take(WIDEST).map(|c| c.name.clone()).collect()
     }
-    /// Asks for rows: first the columns, then the key.
-    fn query(&self, order: &str, limit: &str) -> String {
+    /// Asks for rows: first the columns, then the key. `exact` sorts them by their bytes, which is the same in every database but can
+    /// take long.
+    fn query(&self, exact: bool, order: &str, limit: &str) -> String {
         let all: Vec<String> = self.columns.iter().take(WIDEST).map(|c| quoted(&c.name)).chain(self.key.iter().cloned()).collect();
-        let by: Vec<String> = self.key.iter().map(|k| format!("{k} collate binary{order}")).collect();
+        let by: Vec<String> = self.key.iter().map(|k| format!("{k}{}{order}", if exact { " collate binary" } else { "" })).collect();
         let by = if by.is_empty() { String::new() } else { format!(" order by {}", by.join(", ")) };
         format!("select {} from main.{}{by}{limit}", all.join(", "), quoted(&self.name))
     }
@@ -316,10 +315,13 @@ fn spaced(n: usize) -> String {
 }
 
 /// Counts the rows of a table, unless that takes too long.
-fn count(c: &Connection, t: &Shape) -> Option<u64> {
+fn count(c: &Connection, t: &Shape, patience: Duration) -> Option<u64> {
+    if patience.is_zero() {
+        return None;
+    }
     let (stop, (done, wait)) = (c.get_interrupt_handle(), channel::<()>());
     let clock = std::thread::spawn(move || {
-        if wait.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
+        if wait.recv_timeout(patience) == Err(RecvTimeoutError::Timeout) {
             stop.interrupt()
         }
     });
@@ -343,7 +345,14 @@ pub fn look(c: &Connection, more: &[(String, usize)]) -> Result<Book, String> {
         let (first, last) = limit.of(&t.name, columns.len(), more);
         let more_columns = t.columns.len() - columns.len();
         let mut out = Table { name: t.name.clone(), columns, more_columns, ..Table::default() };
-        match t.trouble.clone().map_or_else(|| some(c, &t, first, last).map_err(|e| e.to_string()), Err) {
+        match t.trouble.clone().map_or_else(
+            || {
+                // The table can have an order that only its own program knows.
+                let r = some(c, &t, first, last, limit.patience(), false).or_else(|_| some(c, &t, first, last, limit.patience(), true));
+                r.map_err(|e| e.to_string())
+            },
+            Err,
+        ) {
             Ok((rows, count, gap)) => (out.rows, out.count, out.gap) = (rows, count, gap),
             Err(e) => out.trouble = Some(format!("This table can't be read: {e}")),
         }
@@ -354,7 +363,7 @@ pub fn look(c: &Connection, more: &[(String, usize)]) -> Result<Book, String> {
 }
 /// The first and the last rows of a table, how many there are in all, and where some are left out.
 type Some3 = (Vec<Row>, Option<u64>, Option<usize>);
-fn some(c: &Connection, t: &Shape, first: usize, last: usize) -> rusqlite::Result<Some3> {
+fn some(c: &Connection, t: &Shape, first: usize, last: usize, patience: Duration, exact: bool) -> rusqlite::Result<Some3> {
     let width = t.columns.len().min(WIDEST);
     let read = |sql: &str| -> rusqlite::Result<Vec<Row>> {
         let mut q = c.prepare(sql)?;
@@ -368,13 +377,13 @@ fn some(c: &Connection, t: &Shape, first: usize, last: usize) -> rusqlite::Resul
         Ok(out)
     };
     // One more than wanted shows whether that was all.
-    let mut rows = read(&t.query("", &format!(" limit {}", first + last + 1)))?;
+    let mut rows = read(&t.query(exact, "", &format!(" limit {}", first + last + 1)))?;
     let (mut n, mut gap) = (Some(rows.len() as u64), None);
     if rows.len() > first + last {
-        n = count(c, t);
+        n = count(c, t, patience);
         rows.truncate(first);
         if !t.key.is_empty() {
-            let mut end = read(&t.query(" desc", &format!(" limit {last}")))?;
+            let mut end = read(&t.query(exact, " desc", &format!(" limit {last}")))?;
             end.reverse();
             rows.append(&mut end)
         }
@@ -505,7 +514,7 @@ pub fn compare(old: Option<&Connection>, new: Option<&Connection>) -> Result<Dif
 }
 
 fn each(c: &Connection, t: &Shape, mut f: impl FnMut(Row)) -> rusqlite::Result<()> {
-    let mut q = c.prepare(&t.query("", ""))?;
+    let mut q = c.prepare(&t.query(true, "", ""))?;
     let mut rows = q.query([])?;
     let width = t.columns.len().min(WIDEST);
     let mut number = 0;
@@ -565,7 +574,7 @@ fn rows((a, old): (&Shape, &Connection), (b, new): (&Shape, &Connection), fold: 
     }
     // Both sides come sorted by their key. One walk through both is enough, with one row of each in memory.
     let (wa, wb) = (a.columns.len().min(WIDEST), b.columns.len().min(WIDEST));
-    let (mut qa, mut qb) = (old.prepare(&a.query("", ""))?, new.prepare(&b.query("", ""))?);
+    let (mut qa, mut qb) = (old.prepare(&a.query(true, "", ""))?, new.prepare(&b.query(true, "", ""))?);
     let (mut ra, mut rb) = (qa.query([])?, qb.query([])?);
     let next = |r: &mut rusqlite::Rows, width: usize, number: &mut u64| -> rusqlite::Result<Option<(Vec<Key>, Row)>> {
         let Some(r) = r.next()? else { return Ok(None) };
@@ -602,7 +611,7 @@ fn without_key((a, old): (&Shape, &Connection), (b, new): (&Shape, &Connection),
         return Err(rusqlite::Error::InvalidParameterName("it has no key, and too many rows".into()));
     }
     let (wa, wb) = (a.columns.len().min(WIDEST), b.columns.len().min(WIDEST));
-    let (mut qa, mut qb) = (old.prepare(&a.query("", ""))?, new.prepare(&b.query("", ""))?);
+    let (mut qa, mut qb) = (old.prepare(&a.query(true, "", ""))?, new.prepare(&b.query(true, "", ""))?);
     let (mut ra, mut rb) = (qa.query([])?, qb.query([])?);
     let mut trouble = None;
     let mut fail = |e: rusqlite::Error| trouble = Some(e);

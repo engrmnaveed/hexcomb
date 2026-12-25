@@ -1474,6 +1474,27 @@ fn a_click_with_ctrl_follows_a_name() {
 }
 
 #[test]
+fn a_clicked_word_does_not_outlive_its_line() {
+    let mut d = garden();
+    put(&d.home, "src/main.rs", "use crate::bed::plant as sow;\n}\nfn a_much_longer_line() {}\n");
+    git(&d.home, &["add", "-A"]);
+    git(&d.home, &["commit", "-qm", "Shorter"]);
+    put(&d.home, "src/main.rs", "use crate::bed::plant;\n}\nfn a_much_longer_line() {}\n");
+    d.look();
+    d.keys("Alt+0");
+    d.app.commit.list.sel = d.app.commit.rows.iter().position(|r| r.leaf).unwrap();
+    d.keys("Enter");
+    let r = d.find(Target::Code(2, false, 0));
+    d.mouse(Mouse::Press, r.x + 10, r.y);
+    d.mouse(Mouse::Release, r.x + 10, r.y);
+    // In one column, the short line takes the place of the long one.
+    d.keys("U");
+    assert!(d.screen().contains("a_much_longer_line"));
+    d.keys("U");
+    assert!(d.app.tab().unwrap().diff().unwrap().word.is_none())
+}
+
+#[test]
 fn the_structure_of_a_file_opens_where_you_are() {
     let mut d = garden();
     d.caret("src/tree.rs", 8, 1);

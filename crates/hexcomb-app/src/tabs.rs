@@ -553,6 +553,7 @@ impl App {
                 }
             }
         }
+        let clicked = d.word.take().and_then(|w| Some((w, d.lines.get(w.0)?.clone())));
         d.lines.clear();
         // A comment never disappears just because its line did. It moves to the top.
         for c in lost {
@@ -568,7 +569,9 @@ impl App {
                 d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
             }
         }
-        d.sel = d.sel.min(d.lines.len().saturating_sub(1))
+        d.sel = d.sel.min(d.lines.len().saturating_sub(1));
+        // The word that was clicked stays chosen only if its line is still in the same place.
+        d.word = clicked.filter(|(w, l)| d.lines.get(w.0) == Some(l)).map(|c| c.0)
     }
 
     pub(crate) fn next_diff(&mut self, down: bool) {

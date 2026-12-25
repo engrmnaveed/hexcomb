@@ -4,6 +4,7 @@
 
 - **SQLite databases and Excel files:** open them like any other file, and see which rows, columns and sheets changed, in your own work, in an agent's and in every commit. Enter shows a whole row, also with what its values were before. You can mark changes as reviewed and write comments on rows. Hexcomb only looks: it never changes these files, and a database that is in use isn't disturbed. What reads them is a small program of 2 MB, which Hexcomb gets by itself when a project has such files
 - **Renamed:** **View › Download Grammars On or Off** is now **View › Automatic Downloads On or Off**, because it covers this program as well
+- **Fixed:** Hexcomb could crash when you clicked a word in a comparison and then switched between one and two columns
 
 ## 0.7.0
 

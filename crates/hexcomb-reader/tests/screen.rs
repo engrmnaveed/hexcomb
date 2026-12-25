@@ -7,7 +7,7 @@ mod make;
 mod server;
 
 use hexcomb_app::{
-    App, Body, DiffView, Mode,
+    App, Body, DiffView, Mode, Mouse,
     fetch::Shop,
     git::{Repo, real},
     jobs::{Event, Runner, Source},
@@ -293,6 +293,85 @@ fn a_spreadsheet_is_compared_by_its_rows() {
     }
     d.open("plan.xlsx");
     assert!(d.screen().contains("Spreadsheet"));
+}
+
+/// Presses and clicks anything at all, in windows of any size, while the files change. Nothing may break.
+fn random_keys(part: u64) {
+    let odd = "create table odd(\"a │ b\" text, \"漢字\" text, \"\" text, primary key(\"漢字\"));
+        insert into odd values ('│ │', '漢' || char(10) || char(9) || '字', char(27) || '[31m'), (null, 'é́', x'00'), ('x', printf('%.*c', 9000, 'y'), 1e300);
+        create table empty(x); create view v as select 1;";
+    let mut d = Desk::new(&format!("random-{part}"), true, |h| {
+        sql(&h.join("a.db"), TREES);
+        sql(&h.join("a.db"), odd);
+        workbook(&h.join("plan.xlsx"), &[("Trees", &sheet(&[(1, "Kind,Height"), (9, "apple,=A1")]), false), ("漢", "", false)])
+    });
+    git(&d.home, &["worktree", "add", "-q", "../agent", "-b", "agent"]);
+    sql(
+        &d.home.join("../agent/a.db"),
+        "update odd set \"a │ b\" = 'z'; alter table trees add column more text; drop table empty; delete from visits",
+    );
+    sql(
+        &d.home.join("a.db"),
+        "update odd set \"\" = '漢'; insert into visits select kind from trees; alter table visits add column n int default 7",
+    );
+    let mut seed = 0x9e37_79b9 * (part + 1);
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let keys = "Up Down Down Left Right Enter Enter Enter Esc Tab Page_Up Page_Down Home End Ctrl+Home Ctrl+End F7 F7 Shift+F7 F8 F4 U U Space C \
+        Ctrl+L Ctrl+G Ctrl+F F3 Shift+F10 Ctrl+W 1 3 x é Ctrl+C Ctrl+A Shift+Down Ctrl+B Alt+F7 F2 F5 Ctrl+Z Delete Backspace";
+    let keys: Vec<Press> = keys.split_whitespace().map(|k| Press::parse(&k.replace('_', " ")).unwrap()).collect();
+    for round in 0..10 {
+        match next(4) {
+            0 => d.app.open_file("a.db", None),
+            1 => d.app.open_file("plan.xlsx", None),
+            2 => {
+                d.app.press(Key::Esc.into());
+                d.app.run(Cmd::NextToReview)
+            }
+            _ => {
+                d.app.run(Cmd::CommitWindow);
+                d.app.commit.list.sel = next(3);
+                d.app.press(Key::Enter.into())
+            }
+        }
+        let (w, h) = if next(3) == 0 { (40, 14) } else { (200, 60) };
+        d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
+        let mut s = Screen::new(TestBackend::new(d.app.size.0, d.app.size.1)).unwrap();
+        for _ in 0..200 {
+            if next(4) == 0 {
+                let m =
+                    [Mouse::Press, Mouse::Press, Mouse::Press, Mouse::Drag, Mouse::Release, Mouse::Menu, Mouse::Wheel(3), Mouse::Wheel(-3)];
+                let (m, x, y) = (m[next(m.len())], next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                d.app.mouse(m, x, y, next(6) == 0)
+            } else {
+                d.app.press(keys[next(keys.len())])
+            }
+            d.app.quit = false;
+            // Whatever would change the project waits for a yes that never comes.
+            d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_)));
+            d.app.jobs.drain(..).for_each(|j| d.runner.submit(j));
+            while let Ok(e) = d.rx.try_recv() {
+                d.app.take(e)
+            }
+            s.draw(|f| draw(f, &mut d.app)).unwrap();
+            assert!(!s.backend().buffer().content().iter().any(|c| c.symbol().contains('\u{1b}')), "a value controls the terminal");
+        }
+        if round % 3 == 0 {
+            sql(&d.home.join("a.db"), &format!("insert into trees values ({}, 'new', {round}, null)", 100 + round))
+        }
+    }
+}
+#[test]
+fn random_keys_never_break_it_1() {
+    (1..4).for_each(random_keys)
+}
+#[test]
+fn random_keys_never_break_it_2() {
+    (4..7).for_each(random_keys)
 }
 
 fn shop(s: &Server, program: &[u8], sum: Option<&str>) -> Arc<Shop> {

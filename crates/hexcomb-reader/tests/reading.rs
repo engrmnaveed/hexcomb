@@ -232,6 +232,8 @@ fn one_broken_table_does_not_hide_the_others() {
     let c = database(&p, "create table fine(x); insert into fine values (1); pragma writable_schema = on;");
     c.execute_batch(
         "insert into sqlite_schema values ('table', 'geo', 'geo', 0, 'CREATE VIRTUAL TABLE geo USING spatial(x)');
+         create table own(k text primary key); insert into own values ('b'), ('a');
+         update sqlite_schema set sql = 'CREATE TABLE own(k text collate localized primary key)' where name = 'own';
          insert into sqlite_schema values ('trigger', 't', 'fine', 0, 'CREATE TRIGGER t AFTER INSERT ON fine BEGIN SELECT load_extension(1); END');",
     )
     .unwrap();
@@ -239,6 +241,7 @@ fn one_broken_table_does_not_hide_the_others() {
     let b = look(&p);
     assert_eq!(b.tables[0].rows.len(), 1);
     assert_eq!(b.tables[1].trouble.as_deref(), Some("This table can't be read: no such module: spatial"));
+    assert_eq!(b.tables[2].rows.iter().map(say).collect::<Vec<_>>(), ["a", "b"], "with an order that only its own program knows");
     let mut bytes = fs::read(&p).unwrap();
     for (name, len) in [("cut.db", bytes.len() / 2), ("head.db", 16)] {
         fs::write(d.0.join(name), &bytes[..len]).unwrap();
