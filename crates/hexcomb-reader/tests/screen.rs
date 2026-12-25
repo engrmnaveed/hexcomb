@@ -228,7 +228,7 @@ fn reviewed_rows_stay_reviewed_and_comments_name_the_row() {
     d.until("the comparison", |a| a.tab().and_then(|t| t.diff()).is_some_and(|d| d.ready && matches!(d.source, Source::Review { .. })));
     assert!(d.row().unwrap().contains("height: 4.0 -> 9.0"));
     d.keys("C T o o Enter");
-    let text = d.app.notes.for_agent("agent").unwrap_or_default();
+    let text = d.app.notes.for_agent("agent", false).unwrap_or_default().1;
     assert!(text.contains("1. a.db, trees, row 2\n\n```\n2 │ pear  │    9.0 │ needs water\n```\n\ntoo"), "{text}");
     d.keys("Space");
     assert_eq!(todo(&d.app), Some((2, 1)));

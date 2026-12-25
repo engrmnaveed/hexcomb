@@ -1,5 +1,15 @@
 # Changes
 
+## 0.8.2
+
+- **Edit while you compare:** your own side of a comparison is a text you can change. Click into it, or press **E** or **Enter**, and type. The comparison follows along, **Ctrl+S** saves and **Esc** ends editing. It works for your own changes and in an agent's folder
+- **Roll back a single change:** each change has an arrow, **»**, that puts the committed lines back and leaves the other changes alone. **R** or **Ctrl+Alt+Z** does the same for the change you are on, and **Ctrl+Z** brings it back. If the change was ticked for the next commit, it is unticked as well
+- **Beside Claude Code:** a plugin offers a review after Claude has changed something. In the desktop app, one click opens Hexcomb in the Terminal panel next to the chat. In a terminal, `/hexcomb` opens it and brings you back when you quit. Comments you write go to Claude together, once, and then say **✓ sent**. [How to get it](docs/beside-your-agent.md)
+- **Beside Codex:** a plugin says when there are changes to review, and `$hexcomb` in the chat gives Codex all your new comments
+- **See who works and who waits:** with these plugins, the Review window shows which agent is working, which one waits for you and what for, and how long ago one finished
+- **For other agents and scripts:** `hexcomb --review` starts with what changed in a folder, `hexcomb --status` prints what waits there, with your new comments, as JSON, and `hexcomb --agent` shows what an agent is doing
+- **Only what is really new:** the Review window now also looks at `origin/main` to find out where an agent's work begins. Before, everything that was merged since you last updated your own `main` counted as the agent's
+
 ## 0.8.0
 
 - **SQLite databases and Excel files:** open them like any other file, and see which rows, columns and sheets changed, in your own work, in an agent's and in every commit. Enter shows a whole row, also with what its values were before. You can mark changes as reviewed and write comments on rows. Hexcomb only looks: it never changes these files, and a database that is in use isn't disturbed. What reads them is a small program of 2 MB, which Hexcomb gets by itself when a project has such files

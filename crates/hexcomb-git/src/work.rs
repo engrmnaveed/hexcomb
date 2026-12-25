@@ -252,9 +252,11 @@ impl Repo {
         remote.into_iter().chain(["main", "master", "trunk", "develop"].map(String::from)).find(|b| has(b))
     }
 
-    /// The last commit two lines of work have in common.
-    pub fn common_ancestor(&self, a: Id, b: Id) -> Option<Id> {
-        id(text(&self.ask(&self.root, &["merge-base", &a.to_string(), &b.to_string()]).ok()?).lines().next()?)
+    /// The last commit that a line of work has in common with any of the others.
+    pub fn common_ancestor(&self, a: Id, others: &[Id]) -> Option<Id> {
+        let all: Vec<String> = std::iter::once(&a).chain(others).map(Id::to_string).collect();
+        let args: Vec<&str> = std::iter::once("merge-base").chain(all.iter().map(String::as_str)).collect();
+        id(text(&self.ask(&self.root, &args).ok()?).lines().next()?)
     }
 
     /// How many commits lead from one point to a later one.

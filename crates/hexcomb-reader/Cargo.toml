@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 calamine = "0.41.0"
 cap = "0.1.2"
-hexcomb-tables = { version = "0.8.0", path = "../hexcomb-tables" }
+hexcomb-tables = { version = "0.8.2", path = "../hexcomb-tables" }
 imara-diff = "0.2.0"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "serialize"] }
 serde_json = "1.0.157"

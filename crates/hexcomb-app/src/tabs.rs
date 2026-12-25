@@ -8,7 +8,7 @@ use crate::{
 use hexcomb_code::{Item, Mistake};
 use hexcomb_diff::{Row, side_by_side, unified};
 use hexcomb_git::FileChange;
-use hexcomb_text::{Buffer, Colours, Language, clean};
+use hexcomb_text::{Buffer, Colours, Language, Text, clean};
 use hexcomb_tools::Problem;
 use std::path::PathBuf;
 
@@ -34,11 +34,11 @@ pub struct FileView {
     pub language: Option<Language>,
     /// Why the file can only be read, if so.
     pub why: Option<&'static str>,
-    stamp: Option<Stamp>,
+    pub(crate) stamp: Option<Stamp>,
     /// The file changed on disk while there were unsaved edits here.
     pub clash: bool,
     painting: Option<u64>,
-    painted: u64,
+    pub(crate) painted: u64,
     /// What the file contains, for its outline.
     pub items: Vec<Item>,
     /// Syntax errors, and whether they were in the last commit already.
@@ -72,6 +72,10 @@ pub struct DiffView {
     pub(crate) wants_new: Option<usize>,
     /// Someone just came to this change, so a wide table should scroll until it can be seen.
     pub arrived: bool,
+    /// The new side as text that can be changed. It is there once someone has changed something, or was about to.
+    pub edit: Option<Box<FileView>>,
+    /// The user writes in it now. Otherwise single keys mean something else.
+    pub writing: bool,
 }
 /// One line of a comparison on screen: code, or part of a comment under it.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +85,23 @@ pub enum DiffLine {
 }
 
 impl FileView {
+    pub(crate) fn new(path: &str, text: &str, why: Option<&'static str>, stamp: Option<Stamp>) -> Self {
+        FileView {
+            buffer: Buffer::new(text),
+            colours: Colours::default(),
+            language: Language::of(path),
+            why,
+            stamp,
+            clash: false,
+            painting: None,
+            painted: u64::MAX,
+            items: vec![],
+            mistakes: vec![],
+            problems: None,
+            read: None,
+            table: None,
+        }
+    }
     /// Makes sure that the file is read again, even if nothing in it has changed.
     pub(crate) fn forget_colours(&mut self) {
         (self.painting, self.painted) = (None, u64::MAX)
@@ -139,7 +160,7 @@ impl Tab {
     pub fn dirty(&self) -> bool {
         match &self.body {
             Body::File(f) => f.buffer.dirty(),
-            Body::Diff(_) => false,
+            Body::Diff(d) => d.edit.as_ref().is_some_and(|e| e.buffer.dirty()),
             Body::Merge(m) => m.dirty(),
         }
     }
@@ -149,9 +170,45 @@ impl Tab {
             _ => None,
         }
     }
+    pub(crate) fn diff_mut(&mut self) -> Option<&mut DiffView> {
+        match &mut self.body {
+            Body::Diff(d) => Some(d),
+            _ => None,
+        }
+    }
     pub fn file(&self) -> Option<&FileView> {
         match &self.body {
             Body::File(f) => Some(f),
+            _ => None,
+        }
+    }
+    /// The text of a file that this tab can change, also if it is one side of a comparison.
+    pub(crate) fn writing_view(&self) -> Option<&FileView> {
+        match &self.body {
+            Body::File(f) => Some(f),
+            Body::Diff(d) => d.edit.as_deref(),
+            Body::Merge(_) => None,
+        }
+    }
+    pub(crate) fn writing_view_mut(&mut self) -> Option<&mut FileView> {
+        match &mut self.body {
+            Body::File(f) => Some(f),
+            Body::Diff(d) => d.edit.as_deref_mut(),
+            Body::Merge(_) => None,
+        }
+    }
+    /// What the user types into right now, or could select in.
+    pub(crate) fn open_text(&self) -> Option<&Buffer> {
+        match &self.body {
+            Body::File(f) => Some(&f.buffer),
+            Body::Diff(d) if d.writes() => d.edit.as_ref().map(|e| &e.buffer),
+            _ => None,
+        }
+    }
+    pub(crate) fn open_text_mut(&mut self) -> Option<&mut Buffer> {
+        match &mut self.body {
+            Body::File(f) => Some(&mut f.buffer),
+            Body::Diff(d) if d.writes() => d.edit.as_mut().map(|e| &mut e.buffer),
             _ => None,
         }
     }
@@ -209,21 +266,7 @@ impl App {
                     Err(e) => return self.say(format!("Could not open {}: {e}", name(path))),
                 }
             };
-            let v = FileView {
-                buffer: Buffer::new(&text),
-                colours: Colours::default(),
-                language: Language::of(path),
-                why,
-                stamp,
-                clash: false,
-                painting: None,
-                painted: u64::MAX,
-                items: vec![],
-                mistakes: vec![],
-                problems: None,
-                read: None,
-                table: kind.map(|k| Box::new(TableView::new(k))),
-            };
+            let v = FileView { table: kind.map(|k| Box::new(TableView::new(k))), ..FileView::new(path, &text, why, stamp) };
             let i = self.add_tab(path, name(path), Body::File(Box::new(v)));
             if kind.is_some() {
                 let id = self.tabs[i].id;
@@ -259,36 +302,54 @@ impl App {
         if let Some(p) = Language::of(&path).and_then(Language::pack) {
             self.need(p)
         }
-        let (_, path, tip) = self.home_of(&path);
-        let Some(Tab { id, body: Body::File(f), .. }) = self.tabs.get_mut(i) else { return };
+        let (path, tip) = match self.tabs[i].diff() {
+            Some(d) => App::origin(d),
+            None => {
+                let (_, path, tip) = self.home_of(&path);
+                (path, tip)
+            }
+        };
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        let id = t.id;
+        let Some(f) = t.writing_view_mut() else { return };
         if let (Some(language), None, true) = (f.language, f.painting, f.painted != f.buffer.version) {
             f.painting = Some(f.buffer.version);
-            let job = Job::Colour { tab: *id, version: f.buffer.version, text: f.buffer.plain(), language, path, tip };
+            let job = Job::Colour { tab: id, version: f.buffer.version, text: f.buffer.plain(), language, path, tip };
             self.jobs.push(job)
         }
     }
     pub(crate) fn coloured(&mut self, tab: u64, version: u64, colours: Colours) {
         let Some(i) = self.tabs.iter().position(|t| t.id == tab) else { return };
-        if let Body::File(f) = &mut self.tabs[i].body {
+        if let Some(f) = self.tabs[i].writing_view_mut() {
             f.painting = None;
             if f.buffer.version == version {
-                f.colours = colours;
-                f.painted = version
+                f.painted = version;
+                match &mut self.tabs[i].body {
+                    Body::File(f) => f.colours = colours,
+                    Body::Diff(d) => d.new_colours = colours,
+                    Body::Merge(_) => {}
+                }
             }
         }
         self.paint(i)
     }
 
     pub(crate) fn file_read(&mut self, tab: u64, version: u64, items: Vec<Item>, mistakes: Vec<(Mistake, bool)>) {
-        if let Some(Tab { body: Body::File(f), .. }) = self.tabs.iter_mut().find(|t| t.id == tab)
-            && f.buffer.version == version
-        {
-            (f.items, f.mistakes, f.read) = (items, mistakes, Some(version))
+        match self.tabs.iter_mut().find(|t| t.id == tab).map(|t| &mut t.body) {
+            Some(Body::File(f)) if f.buffer.version == version => (f.items, f.mistakes, f.read) = (items, mistakes, Some(version)),
+            Some(Body::Diff(d)) if d.edit.as_ref().is_some_and(|e| e.buffer.version == version) => {
+                d.mistakes = mistakes.into_iter().filter(|m| !m.1).map(|m| m.0).collect()
+            }
+            _ => {}
         }
     }
 
     /// Runs an edit on the open file and keeps its colours lined up.
     pub(crate) fn change(&mut self, f: impl FnOnce(&mut Buffer)) {
+        if self.tab().and_then(Tab::diff).is_some_and(DiffView::writes) {
+            self.change_here(f);
+            return;
+        }
         let i = self.tab;
         let Some(v) = self.editing() else { return self.read_only() };
         let (line, before, version) = (v.buffer.caret.line, v.buffer.lines().len(), v.buffer.version);
@@ -307,7 +368,7 @@ impl App {
             Some(t) => match &t.body {
                 Body::File(f) => f.why.unwrap_or("").to_string(),
                 Body::Diff(d) if d.data.papers.is_some() => "Databases and spreadsheets can only be looked at here".into(),
-                Body::Diff(_) => format!("This is a comparison. Press {} to edit the file", self.key_for(crate::keys::Cmd::EditSource)),
+                Body::Diff(_) => format!("Press {} or Enter to edit this file here", self.key_for(crate::keys::Cmd::EditHere)),
                 Body::Merge(_) => format!("To write a part yourself, press {}", self.key_for(crate::keys::Cmd::WritePart)),
             },
         };
@@ -317,18 +378,21 @@ impl App {
     /// Saves one tab. Returns false if it still has unsaved changes afterwards.
     pub(crate) fn save(&mut self, i: usize, force: bool) -> bool {
         let Some(t) = self.tabs.get(i) else { return true };
-        let (id, path, Body::File(f)) = (t.id, t.path.clone(), &t.body) else { return true };
+        let (id, path, full) = (t.id, t.path.clone(), self.place(t));
+        let Some(f) = t.writing_view() else { return true };
         if f.why.is_some() || (!f.buffer.dirty() && !force) {
             return true;
         }
-        match disk::save(&self.full(&path), &f.buffer.text(), f.stamp, force) {
+        match disk::save(&full, &f.buffer.text(), f.stamp, force) {
             Ok(s) => {
-                if let Body::File(f) = &mut self.tabs[i].body {
+                if let Some(f) = self.tabs[i].writing_view_mut() {
                     f.stamp = s;
                     f.clash = false;
                     f.buffer.mark_saved()
                 }
                 self.say(format!("Saved {}", name(&path)));
+                // The same file may be open in another tab.
+                self.check_files();
                 self.look_soon();
                 true
             }
@@ -354,7 +418,7 @@ impl App {
 
     pub(crate) fn load_again(&mut self, id: u64) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
-        let full = self.full(&self.tabs[i].path);
+        let full = self.place(&self.tabs[i]);
         if self.tabs[i].file().is_some_and(|f| f.table.is_some()) {
             if let (Some(s), Body::File(f)) = (tables::stamp(&full), &mut self.tabs[i].body) {
                 f.stamp = Some(s)
@@ -362,11 +426,16 @@ impl App {
             return self.read_tables(id);
         }
         let Ok((content, stamp)) = disk::read(&full) else { return };
-        let Body::File(f) = &mut self.tabs[i].body else { return };
         let (text, why) = match content {
             Content::Text(t) => (t, None),
             Content::Plain { text, why } => (text, Some(why)),
         };
+        if let (Body::Diff(d), Some(_)) = (&mut self.tabs[i].body, why) {
+            // It isn't text any more. The next comparison says what it is.
+            (d.edit, d.writing) = (None, false);
+            return;
+        }
+        let Some(f) = self.tabs[i].writing_view_mut() else { return };
         let caret = f.buffer.caret;
         let column = hexcomb_text::width(&f.buffer.lines()[caret.line][..caret.at]);
         let version = f.buffer.version;
@@ -374,19 +443,21 @@ impl App {
         f.buffer.version = version + 1;
         f.buffer.go_to(caret.line, column);
         (f.stamp, f.why, f.clash) = (stamp, why, false);
+        self.new_text(i);
         self.paint(i)
     }
 
     /// Picks up files that changed on disk. Unsaved edits are never replaced.
     pub(crate) fn check_files(&mut self) {
         let mut again = vec![];
-        let root = self.root.clone();
-        for t in &mut self.tabs {
-            if let Body::File(f) = &mut t.body {
-                let full = root.join(&t.path);
+        for i in 0..self.tabs.len() {
+            let full = self.place(&self.tabs[i]);
+            let t = &mut self.tabs[i];
+            let id = t.id;
+            if let Some(f) = t.writing_view_mut() {
                 let now = if f.table.is_some() { tables::stamp(&full) } else { disk::stamp(&full) };
                 if now != f.stamp && now.is_some() {
-                    if f.buffer.dirty() { f.clash = true } else { again.push(t.id) }
+                    if f.buffer.dirty() { f.clash = true } else { again.push(id) }
                 }
             }
         }
@@ -447,11 +518,8 @@ impl App {
                 Source::Work => format!("{} · changes", name(&file.path)),
             };
             // Reviewing many files would leave a long row of tabs behind. An unneeded comparison from the same place makes room.
-            if let Some(i) = self
-                .tabs
-                .iter()
-                .position(|t| t.diff().is_some_and(|d| std::mem::discriminant(&d.source) == std::mem::discriminant(&source)))
-            {
+            let same_place = |t: &Tab| t.diff().is_some_and(|d| std::mem::discriminant(&d.source) == std::mem::discriminant(&source));
+            if let Some(i) = self.tabs.iter().position(|t| same_place(t) && !t.dirty()) {
                 self.drop_tab(i);
                 self.tab = i.saturating_sub(1)
             }
@@ -471,6 +539,8 @@ impl App {
                 wants: None,
                 wants_new: None,
                 arrived: false,
+                edit: None,
+                writing: false,
             };
             if self.tabs.is_empty() {
                 self.tab = 0
@@ -496,11 +566,19 @@ impl App {
             return;
         };
         let Body::Diff(d) = &mut self.tabs[i].body else { return };
+        let mut data = data;
+        if let Some(e) = &d.edit {
+            // What is written here is newer than anything that was read in the background. Only the other side can be news.
+            data.new = Text::new(crate::jobs::comparable(&data.old, e.buffer.text()));
+            data.find_changes(&file, source == Source::Work)
+        }
         let again = d.ready;
         let same = again && d.data.old == data.old && d.data.new == data.new;
         if !same {
             d.old_colours = Colours::default();
-            d.new_colours = Colours::default();
+            if d.edit.is_none() {
+                d.new_colours = Colours::default()
+            }
             d.mistakes = vec![];
             d.word = None
         }
@@ -522,7 +600,8 @@ impl App {
                 self.centre()
             }
         } else {
-            d.sel = d.sel.min(d.lines.len().saturating_sub(1))
+            d.sel = d.sel.min(d.lines.len().saturating_sub(1));
+            d.follow_caret()
         }
     }
 
@@ -532,8 +611,12 @@ impl App {
                 && d.source == source
                 && d.file.path == path
             {
-                (d.old_colours, d.new_colours) = (old.clone().unwrap_or_default(), new.clone().unwrap_or_default());
-                d.mistakes = wrong.clone()
+                d.old_colours = old.clone().unwrap_or_default();
+                // The colours of what is written here come with the text.
+                if d.edit.is_none() {
+                    d.new_colours = new.clone().unwrap_or_default();
+                    d.mistakes = wrong.clone()
+                }
             }
         }
     }
@@ -564,11 +647,13 @@ impl App {
         for r in rows {
             d.lines.push(DiffLine::Code(r));
             for (_, _, c) in notes.iter().filter(|(old, l, _)| if *old { r.old == Some(*l) } else { r.new == Some(*l) }) {
-                let parts = wrap(&c.text, 90);
+                let parts = wrap(&format!("{}{}", c.text.trim_end(), if c.sent { "  ✓ sent" } else { "" }), 90);
                 let last = parts.len() - 1;
                 d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
             }
         }
+        let last = App::last_line(d);
+        d.lines.extend(last);
         d.sel = d.sel.min(d.lines.len().saturating_sub(1));
         // The word that was clicked stays chosen only if its line is still in the same place.
         d.word = clicked.filter(|(w, l)| d.lines.get(w.0) == Some(l)).map(|c| c.0)
@@ -607,6 +692,7 @@ impl App {
         match (next < n).then(|| d.start(next)).flatten() {
             Some(s) => {
                 (d.sel, d.arrived) = (s, true);
+                d.bring_caret();
                 self.centre()
             }
             None => self.say(if down { "That was the last difference" } else { "That was the first difference" }),

@@ -1,0 +1,12 @@
+{
+  "name": "hexcomb",
+  "description": "Hexcomb beside your coding agent",
+  "owner": { "name": "16xBrains" },
+  "plugins": [
+    {
+      "name": "hexcomb",
+      "source": "./plugins/claude-code",
+      "description": "Review what Claude changed in Hexcomb, beside the chat, and send your comments back with one click"
+    }
+  ]
+}

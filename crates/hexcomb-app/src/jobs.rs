@@ -220,6 +220,8 @@ pub struct Compared {
     pub staged: Vec<bool>,
     /// The version ready to commit also has something the file no longer has.
     pub mixed: bool,
+    /// That version, if it isn't the one from the last commit. `None` inside means that the file is gone from it.
+    pub index: Option<Option<Text>>,
     /// Why there are no lines to show, if so.
     pub why: Option<String>,
     /// What the lines are, if they come from a database or a spreadsheet. Such a file can only be committed as a whole.
@@ -476,12 +478,23 @@ impl Bench {
         }
     }
 
+    /// Only what changed in this folder.
+    pub(crate) fn work_here(&mut self, repo: &Repo) -> Result<Work, String> {
+        let trees = words(repo.worktrees())?;
+        let here = trees.iter().find(|t| t.path == repo.root()).ok_or("This folder isn't a worktree")?;
+        let into = repo.default_branch();
+        let refs = words(repo.reader().refs())?;
+        let target = &targets(&refs, &into);
+        let never = AtomicBool::new(false);
+        Ok(self.work(repo, Some(here), here.head.branch.clone(), here.head.commit, target, &into, &mut HashMap::new(), &never))
+    }
+
     /// Everything that might need a look: worktrees first, then recent branches that have none.
     fn review(&mut self, repo: &Repo, stop: &AtomicBool) -> Result<(Option<String>, Vec<Work>), String> {
         let trees = words(repo.worktrees())?;
         let refs = words(repo.reader().refs())?;
         let into = repo.default_branch();
-        let target = into.as_ref().and_then(|b| refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b)).map(|r| r.target);
+        let target = &targets(&refs, &into);
         let mut out = vec![];
         let mut used = HashMap::new();
         for t in &trees {
@@ -515,7 +528,7 @@ impl Bench {
         tree: Option<&Worktree>,
         branch: Option<String>,
         tip: Option<Id>,
-        target: Option<Id>,
+        target: &[Id],
         into: &Option<String>,
         used: &mut Known,
         stop: &AtomicBool,
@@ -523,7 +536,7 @@ impl Bench {
         let folder = tree.map(|t| t.path.clone());
         let home = branch.is_some() && branch == *into;
         let base = match (tip, target) {
-            (Some(a), Some(b)) if !home => repo.common_ancestor(a, b).or(Some(a)),
+            (Some(a), [_, ..]) if !home => repo.common_ancestor(a, target).or(Some(a)),
             _ => tip,
         };
         let mut w = Work {
@@ -617,6 +630,15 @@ fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Res
         send(pack(h))
     }
     Ok(())
+}
+
+/// Where the finished work is: on the branch it goes into, here and on the server. People often leave their own copy of that branch
+/// behind for weeks, and what the server has already is no news.
+fn targets(refs: &[Ref], into: &Option<String>) -> Vec<Id> {
+    let Some(b) = into else { return vec![] };
+    let here = refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b);
+    let there = refs.iter().find(|r| r.kind == RefKind::Remote && r.name.strip_prefix("origin/") == Some(b));
+    here.into_iter().chain(there).map(|r| r.target).collect()
 }
 
 /// The syntax errors in the new version that the old one didn't have.
@@ -713,42 +735,57 @@ fn compare(repo: &Repo, g: &Grammars, source: &Source, f: &FileChange, stop: &At
         c.why = Some(format!("This is a binary file. It went from {} to {}.", size_of(old.len() as u64), size_of(new.len() as u64)));
         return c;
     }
-    // Files checked out with Windows line endings are stored without them. That isn't a change.
-    if f.new.is_none() && !old.is_empty() && !old.contains(&b'\r') && new.contains(&b'\r') {
-        let mut t = String::from_utf8_lossy(&new).replace("\r\n", "\n").into_bytes();
-        std::mem::swap(&mut new, &mut t);
-    }
-    (c.old, c.new) = (Text::new(String::from_utf8_lossy(&old)), Text::new(String::from_utf8_lossy(&new)));
-    c.changes = changes(&c.old, &c.new);
-    c.prints = prints(&f.path, &c.old, &c.new, &c.changes);
-    if c.changes.is_empty() {
-        c.why = Some(match (&f.was, f.kind) {
-            (Some(w), _) => format!("Renamed from {w}, with nothing else changed."),
-            (_, Kind::Added | Kind::New) => "A new, empty file.".into(),
-            (_, Kind::Deleted) => "An empty file that was deleted.".into(),
-            _ if f.old_mode != f.new_mode => {
-                format!("Only the file's permissions changed, from {:o} to {:o}.", f.old_mode & 0o777, f.new_mode & 0o777)
-            }
-            _ => "There is nothing left to compare.".into(),
-        });
-        c.prints = mark(format!("{:?}{}{}", f.was, f.old_mode, f.new_mode).as_bytes());
-    }
+    c.old = Text::new(String::from_utf8_lossy(&old));
+    let new = String::from_utf8_lossy(&new).into_owned();
+    c.new = Text::new(if f.new.is_none() { comparable(&c.old, new) } else { new });
     if *source == Source::Work {
-        // Which of these changes are already in the version that would be committed?
+        // Which version would be committed?
         let ready = repo.status(repo.root()).ok().and_then(|s| s.into_iter().find(|s| s.path == f.path)).filter(|s| s.staged);
-        let (texts, gone) = match &ready {
-            None => (c.old.clone(), false),
-            Some(s) => (
-                Text::new(s.index.and_then(|i| r.blob(i).ok()).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned())),
-                s.index.is_none(),
-            ),
+        c.index =
+            ready.map(|s| s.index.map(|i| Text::new(r.blob(i).ok().map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned()))));
+    }
+    c.find_changes(f, *source == Source::Work);
+    c
+}
+
+/// Files checked out with Windows line endings are stored without them. That isn't a change.
+pub(crate) fn comparable(old: &Text, new: String) -> String {
+    if old.lines() > 0 && !old.raw().contains('\r') && new.contains('\r') { new.replace("\r\n", "\n") } else { new }
+}
+
+impl Compared {
+    /// Works out what differs between the two texts, and in the working folder, what of that is ticked for the next commit.
+    pub(crate) fn find_changes(&mut self, f: &FileChange, work: bool) {
+        let c = self;
+        let mark = |what: &[u8]| vec![Print::of(&f.path, &[what])];
+        c.changes = changes(&c.old, &c.new);
+        c.prints = prints(&f.path, &c.old, &c.new, &c.changes);
+        c.why = None;
+        if c.changes.is_empty() {
+            c.why = Some(match (&f.was, f.kind) {
+                (Some(w), _) => format!("Renamed from {w}, with nothing else changed."),
+                (_, Kind::Added | Kind::New) => "A new, empty file.".into(),
+                (_, Kind::Deleted) => "An empty file that was deleted.".into(),
+                _ if f.old_mode != f.new_mode => {
+                    format!("Only the file's permissions changed, from {:o} to {:o}.", f.old_mode & 0o777, f.new_mode & 0o777)
+                }
+                _ => "There is nothing left to compare.".into(),
+            });
+            c.prints = mark(format!("{:?}{}{}", f.was, f.old_mode, f.new_mode).as_bytes());
+        }
+        if !work {
+            return;
+        }
+        let nothing = Text::default();
+        let (texts, gone) = match &c.index {
+            None => (&c.old, false),
+            Some(t) => (t.as_ref().unwrap_or(&nothing), t.is_none()),
         };
-        let ready = changes(&c.old, &texts);
+        let ready = changes(&c.old, texts);
         let same = |a: &Change| ready.iter().any(|b| a.old == b.old && c.new.slice(a.new.clone()) == texts.slice(b.new.clone()));
         c.staged = c.changes.iter().map(same).collect();
-        c.mixed = !gone && ready.len() != c.staged.iter().filter(|s| **s).count();
+        c.mixed = !gone && ready.len() != c.staged.iter().filter(|s| **s).count()
     }
-    c
 }
 
 /// Reads the versions behind a conflict. What isn't text can only be taken as a whole.

@@ -111,6 +111,10 @@ impl App {
 
     /// Ticks or unticks the change under the cursor for the next commit.
     pub(crate) fn tick_change(&mut self) {
+        // Git takes what is on the disk.
+        if self.tab().is_some_and(crate::Tab::dirty) && !self.save(self.tab, false) {
+            return;
+        }
         let Some(d) = self.tab().and_then(|t| t.diff()) else { return };
         let path = d.file.path.clone();
         let Some(s) = self.commit.status.iter().find(|s| s.path == path) else {

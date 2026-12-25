@@ -1,13 +1,14 @@
 //! Whole pieces of work, from keys and clicks to results, in real Git repositories.
 use hexcomb_app::{
     App, Area, Body, DiffLine, Edge, Effect, Left, MergeLine, MergeView, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
+    beside,
     diff::Side,
     git::Repo,
     jobs::{Bench, Event, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
     menu,
 };
-use hexcomb_tui::draw;
+use hexcomb_tui::{State, draw};
 use ratatui::{Terminal as Screen, backend::TestBackend};
 use std::{
     collections::HashSet,
@@ -93,6 +94,18 @@ impl Desk {
     }
     fn agent(&self, name: &str) -> PathBuf {
         self.top.join(name)
+    }
+    /// Hexcomb started by an agent's program, in that agent's folder. It shares the notes, but the project stays `of`'s to remove.
+    fn beside(of: &Desk, name: &str, who: Option<&str>) -> Desk {
+        let mut d = Desk::open(of.top.clone(), of.agent(name), true);
+        let (home, repo) = (d.home.clone(), Repo::open(&d.home).unwrap());
+        d.app =
+            App::new(home, Some(repo), Some(of.top.join("notes")), Terminal { every_key: true, ..Terminal::default() }, Keymap::default());
+        d.app.size = (200, 56);
+        d.app.start_with_review(who);
+        d.settle();
+        d.top = of.top.join("nothing to remove");
+        d
     }
     fn settle(&mut self) {
         loop {
@@ -743,6 +756,186 @@ fn comments_stay_with_their_line_and_reach_the_agent() {
     d.app.run(Cmd::ClearComments);
     d.keys("Left Enter");
     assert!(notes(&d).is_empty());
+}
+
+/// How a plugin for a coding agent asks Hexcomb, in the first agent's folder.
+fn status(d: &Desk) -> beside::Status {
+    beside::status(&d.agent("a"), Some(d.top.join("notes"))).unwrap()
+}
+
+#[test]
+fn a_program_beside_hexcomb_learns_what_waits_and_takes_the_comments_once() {
+    let mut d = Desk::new();
+    let s = status(&d);
+    assert_eq!((s.branch.as_str(), s.files, s.changes, s.to_review), ("agent/a", 2, 3, 3), "{s:?}");
+    assert!(s.comments.is_empty() && s.text.is_empty());
+    d.choose_work("agent/a");
+    d.keys("Right Down Down Enter Space");
+    let marked = status(&d);
+    assert_eq!((marked.changes, marked.to_review, &marked.print), (3, 2, &s.print), "a mark is no new change");
+    d.keys("c");
+    d.write("Why ten?");
+    d.keys("Enter");
+    let s = status(&d);
+    assert!(s.comments.len() == 1 && s.text.contains("Why ten?"), "{s:?}");
+    // The agent takes it, and the window that is open notices.
+    beside::sent(&d.agent("a"), Some(d.top.join("notes")), &s.comments).unwrap();
+    assert!(status(&d).text.is_empty(), "nothing is offered twice");
+    d.look();
+    assert!(d.screen().contains("Why ten?  ✓ sent"), "{}", d.screen());
+    assert_eq!(status(&d).to_review, marked.to_review, "marks stay");
+    // Who changes a comment wants to say something new.
+    d.app.run(Cmd::NextDiff);
+    put(&d.agent("a"), "src/new.rs", "fn newer() {}\n");
+    let now = status(&d);
+    assert_ne!(now.print, s.print, "another change is news");
+    assert!(beside::status(&d.top, None).is_err(), "no Git project, no answer");
+}
+
+#[test]
+fn the_review_window_shows_what_each_agent_is_doing() {
+    let mut d = Desk::new();
+    let place = Some(d.top.join("notes"));
+    // As when the clock comes round.
+    let look = |d: &mut Desk| {
+        d.app.run(Cmd::Reload);
+        d.app.note = None;
+        d.app.tick();
+        d.settle()
+    };
+    let tell = |d: &mut Desk, name: &str, session: &str, state: Option<State>, why: &str| {
+        beside::tell(&d.agent(name), place.clone(), ("Claude", session), state, why, None).unwrap();
+        look(d)
+    };
+    d.choose_work("agent/a");
+    let row = |d: &mut Desk, branch: &str| d.screen().lines().find(|l| l.contains(branch)).unwrap().to_string();
+    assert!(row(&mut d, "agent/a").contains("◆ agent/a"));
+    tell(&mut d, "a", "1", Some(State::Working), "");
+    assert!(row(&mut d, "agent/a").contains("▶ agent/a") && row(&mut d, "agent/a").contains("3 to review"));
+    assert!(row(&mut d, "agent/b").contains("◆ agent/b"), "the other one says nothing");
+    assert!(d.screen().contains("Claude is working") && !d.app.is_awaited(), "{}", d.screen());
+    // One that waits is news wherever the user is, but only once.
+    d.app.go(Pane::Project);
+    tell(&mut d, "b", "2", Some(State::Waiting), "it asks for permission");
+    assert_eq!(d.note(), "agent/b: Claude waits for you: it asks for permission");
+    assert!(d.app.is_awaited() && d.screen().contains("2 ◎!"), "{}", d.screen());
+    d.app.go(Pane::Review);
+    assert!(row(&mut d, "agent/b").contains("! agent/b") && row(&mut d, "agent/b").contains("waits for you"), "{}", d.screen());
+    look(&mut d);
+    assert!(d.app.note.is_none());
+    // The news goes when the user has answered, and nothing else does.
+    tell(&mut d, "b", "2", Some(State::Waiting), "");
+    assert!(d.app.note.is_none(), "it is the same wait");
+    tell(&mut d, "b", "2", Some(State::Working), "");
+    tell(&mut d, "b", "2", Some(State::Waiting), "it has a question");
+    let news = d.app.note.clone();
+    assert!(news.as_ref().is_some_and(|n| n.contains("it has a question")));
+    beside::tell(&d.agent("b"), Some(d.top.join("notes")), ("Claude", "2"), Some(State::Working), "", None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    d.app.tick();
+    d.settle();
+    assert!(d.app.note.is_none(), "{:?}", d.app.note);
+    tell(&mut d, "b", "2", Some(State::Waiting), "");
+    // In a narrow window, the name stays whole and the words get shorter.
+    d.app.size = (110, 40);
+    d.app.go(Pane::Review);
+    assert!(
+        row(&mut d, "agent/b").contains("! agent/b") && d.screen().contains(" waits ") && d.screen().contains("agent/a"),
+        "{}",
+        d.screen()
+    );
+    d.app.size = (200, 56);
+    // A second session in the same folder doesn't hide the one that waits.
+    tell(&mut d, "b", "3", Some(State::Working), "");
+    assert!(d.app.is_awaited());
+    tell(&mut d, "b", "2", None, "");
+    assert!(!d.app.is_awaited() && row(&mut d, "agent/b").contains("▶ agent/b"));
+    // While its changes are open, it is good to know that more may come.
+    d.choose_work("agent/b");
+    d.keys("Right Down Enter");
+    assert!(d.app.focus == Pane::Editor && d.screen().contains("README.md   Claude is working"), "{}", d.screen());
+    tell(&mut d, "b", "3", Some(State::Done), "");
+    assert!(!d.screen().contains("Claude is working"));
+    d.app.go(Pane::Review);
+    assert!(d.screen().contains("Claude has just finished"));
+    // An agent in another project is none of our business.
+    beside::tell(&d.agent("a"), place.clone(), ("Codex\u{1b}[31m", "9"), Some(State::Waiting), "", None).unwrap();
+    look(&mut d);
+    assert!(d.screen().contains("waits for you") && !d.app.note.clone().unwrap().contains('\u{1b}'));
+    assert!(beside::tell(&d.top, place, ("Claude", "1"), None, "", None).is_err());
+}
+
+#[test]
+fn an_agents_own_hooks_bring_comments_only_when_asked() {
+    let mut d = Desk::new();
+    let (top, folder) = (d.top.clone(), d.agent("a"));
+    let hear = |name: &str, prompt: &str| {
+        let e = serde_json::json!({"session_id": "s", "cwd": folder, "hook_event_name": name, "prompt": prompt, "model": "x"});
+        beside::hear(Some(top.join("notes")), "Codex", &e.to_string()).unwrap()
+    };
+    let state = || hexcomb_app::notes::agents::all(&top.join("notes"), 0).first().map(|a| a.state);
+    assert_eq!((hear("SessionStart", ""), state()), (None, None), "a session that has done nothing is no news");
+    assert_eq!((hear("UserPromptSubmit", "Plant more"), state()), (None, Some(State::Working)));
+    assert_eq!((hear("PermissionRequest", ""), state()), (None, Some(State::Waiting)));
+    assert_eq!((hear("PostToolUse", ""), state()), (None, Some(State::Working)));
+    assert_eq!((hear("Stop", ""), state()), (Some("{}".into()), Some(State::Done)), "it only talked");
+    hear("UserPromptSubmit", "Go on");
+    put(&folder, "src/more.rs", "fn more() {}\n");
+    assert!(hear("Stop", "").unwrap().contains("4 changes to review in 3 files"));
+    assert_eq!(hear("Stop", ""), Some("{}".into()), "it is said once");
+    d.look();
+    d.choose_work("agent/a");
+    d.keys("Right Down Down Enter c");
+    d.write("Why ten?");
+    d.keys("Enter");
+    assert!(hear("Stop", "").unwrap().contains("1 comment from your review: type $hexcomb"));
+    assert_eq!(hear("UserPromptSubmit", "What is hexcomb, or $hexcombs?"), None, "nobody asked for them");
+    assert!(hear("UserPromptSubmit", "Please do $hexcomb.").is_some_and(|a| a.contains("Why ten?") && a.contains("additionalContext")));
+    for asked in ["$hexcomb", "[$hexcomb](/skills/hexcomb/SKILL.md) please", "$hexcomb:hexcomb"] {
+        assert!(hear("UserPromptSubmit", asked).unwrap().contains("no new review comments"), "{asked}");
+    }
+    assert_eq!((hear("Interrupt", ""), state()), (None, Some(State::Done)));
+    assert_eq!((hear("SessionEnd", ""), state()), (None, None));
+    assert!(beside::hear(None, "Codex", "{").is_err());
+}
+
+#[test]
+fn work_that_the_server_has_already_is_no_news() {
+    let mut d = Desk::new();
+    // The user's own main stays where it is, while the server's went on. The agent starts from there.
+    let c = d.top.join("c");
+    git(&d.home, &["worktree", "add", "-q", "-b", "agent/c", c.to_str().unwrap(), "main"]);
+    put(&c, "merged.txt", "long finished\n");
+    save(&c, "Merged on the server");
+    git(&d.home, &["update-ref", "refs/remotes/origin/main", "agent/c"]);
+    put(&c, "README.md", "# New trees\n");
+    save(&c, "The agent's own work");
+    d.look();
+    let files = |d: &Desk| {
+        let w = d.app.review.works.iter().find(|w| w.branch == "agent/c").unwrap();
+        (w.files.iter().map(|f| f.0.path.clone()).collect::<Vec<_>>(), w.commits)
+    };
+    assert_eq!(files(&d), (vec!["README.md".to_string()], 1));
+    assert_eq!(d.left("agent/a"), 3, "work from an older start is as before");
+    // Commits that only the user's own main has count as finished too.
+    git(&d.home, &["merge", "-q", "agent/c"]);
+    d.look();
+    assert_eq!(files(&d), (vec![], 0));
+}
+
+#[test]
+fn opening_beside_an_agent_starts_with_its_first_change() {
+    let d = Desk::new();
+    let mut a = Desk::beside(&d, "a", Some("Claude"));
+    assert!(a.note().contains("a comment for Claude"), "{}", a.note());
+    let at = a.app.tab().and_then(|t| t.diff()).map(|d| d.file.path.clone());
+    assert!(at.is_some_and(|p| p.starts_with("src/")) && a.app.focus == Pane::Editor, "{}", a.screen());
+    assert_eq!(a.app.review.open.iter().next().map(String::as_str), Some("agent/a"));
+    // Once everything is reviewed, only the window opens.
+    a.app.run(Cmd::MarkAll);
+    a.keys("Left Enter");
+    let b = Desk::beside(&d, "a", None);
+    assert!(b.app.tab().is_none() && b.app.focus == Pane::Review, "{:?}", b.app.focus);
 }
 
 #[test]
@@ -1782,6 +1975,333 @@ fn text_from_files_and_commits_cannot_control_the_terminal() {
     d.write("owned");
     assert_eq!(d.app.finder.hits.len(), 1);
     bad(d.screen());
+}
+
+// ---- Changing a file in the middle of a comparison ----------------------------------------------------------------------------
+const BEDS: &str = "one = 1\n\ntwo = 2\n\nthree = 3\n\nfour = 4\n";
+impl Desk {
+    /// A comparison of the working folder with three changed places in one file.
+    fn beds() -> Desk {
+        let d = Desk::new();
+        put(&d.home, "beds.toml", BEDS);
+        save(&d.home, "Beds");
+        put(&d.home, "beds.toml", &BEDS.replace("= 1", "= 10").replace("= 2", "= 20").replace("= 4", "= 40"));
+        d.compared("beds.toml")
+    }
+    /// Opens the comparison of a file from the Commit window.
+    fn compared(mut self, path: &str) -> Desk {
+        self.look();
+        self.app.go(Pane::Commit);
+        let at = |a: &App| a.commit.rows.iter().position(|r| r.leaf && a.commit.status[r.files[0]].path == path);
+        self.app.commit.list.sel = at(&self.app).unwrap();
+        self.keys("Enter");
+        self
+    }
+    fn diff(&self) -> &hexcomb_app::DiffView {
+        self.app.tab().unwrap().diff().unwrap()
+    }
+}
+
+#[test]
+fn your_own_side_of_a_comparison_can_be_edited() {
+    let mut d = Desk::beds();
+    d.keys("x");
+    assert_eq!(d.note(), "Press E or Enter to edit this file here");
+    d.keys("F7 Enter End");
+    // Letters that otherwise mean something are just letters now, and so is Space.
+    d.write(" u r e c");
+    assert_eq!(d.diff().data.new.line(2), "two = 20 u r e c");
+    let s = d.screen();
+    assert!(s.contains("two = 20 u r e c") && s.contains("Not saved") && s.contains("3:17"), "{s}");
+    assert!(d.on_disk("beds.toml").contains("two = 20\n"), "nothing is saved behind the user's back");
+    // A place without a change becomes one, and one that is put right disappears.
+    d.keys("Down Down End Backspace");
+    d.write("33");
+    assert_eq!(d.diff().data.changes.len(), 4);
+    d.keys("Backspace Backspace");
+    d.write("3");
+    assert_eq!(d.diff().data.changes.len(), 3);
+    d.keys("Ctrl+S");
+    assert!(d.on_disk("beds.toml").contains("two = 20 u r e c\n\nthree = 3\n") && !d.app.tab().unwrap().dirty());
+    // F7 takes the caret along. After Esc, single keys mean what they always mean.
+    d.keys("F7");
+    d.write("# ");
+    assert_eq!(d.diff().data.new.line(6), "# four = 40");
+    d.keys("Ctrl+Z Ctrl+Z Esc U");
+    assert!(d.diff().unified && !d.diff().writes());
+    // Below the last line there is room for one more.
+    d.keys("U Ctrl+End");
+    d.app.tab_mut().unwrap();
+    d.keys("End Enter Ctrl+End");
+    d.write("five = 5");
+    d.keys("Ctrl+S");
+    assert!(d.on_disk("beds.toml").ends_with("four = 40\nfive = 5"));
+    assert_eq!(d.diff().data.staged, [false; 3]);
+}
+
+#[test]
+fn a_single_change_can_be_rolled_back() {
+    let mut d = Desk::beds();
+    let text = |a, b, c| BEDS.replace("= 1", a).replace("= 2", b).replace("= 4", c);
+    d.keys("F7 R");
+    assert_eq!(d.on_disk("beds.toml"), text("= 10", "= 2", "= 40"));
+    assert_eq!(d.note(), "Rolled back this change. Ctrl+Z brings it back");
+    d.keys("Ctrl+Z");
+    assert_eq!((d.on_disk("beds.toml"), d.note()), (text("= 10", "= 20", "= 40"), "The change is back"));
+    d.keys("Ctrl+Shift+Z");
+    assert_eq!(d.on_disk("beds.toml"), text("= 10", "= 2", "= 40"));
+    // By clicking its arrow, wherever the cursor is.
+    assert!(d.screen().contains('»'));
+    d.click(Target::Back(1));
+    assert_eq!(d.on_disk("beds.toml"), text("= 10", "= 2", "= 4"));
+    d.keys("Shift+F7 Ctrl+Alt+Z");
+    assert_eq!(d.on_disk("beds.toml"), BEDS);
+    assert!(d.screen().contains("There is nothing left to compare."));
+    assert_eq!(git(&d.home, &["status", "--porcelain"]), "");
+    d.keys("R");
+    assert!(d.note().starts_with("Move to a change first"), "{}", d.note());
+    // The way back works as long as the comparison is open.
+    d.keys("Ctrl+Z Ctrl+Z Ctrl+Z Ctrl+Z");
+    assert_eq!((d.on_disk("beds.toml"), d.note()), (text("= 10", "= 20", "= 40"), "There is nothing to undo here"));
+}
+
+#[test]
+fn rolling_back_a_ticked_change_unticks_it() {
+    let mut d = Desk::beds();
+    // Space ticks a change and goes to the next one.
+    d.keys("Space Space");
+    assert_eq!(d.diff().data.staged, [true, true, false]);
+    d.keys("Shift+F7 R");
+    assert_eq!((d.diff().data.staged.clone(), d.diff().data.mixed), (vec![true, false], false));
+    let ready = git(&d.home, &["show", ":beds.toml"]);
+    assert!(ready.contains("one = 10") && ready.contains("two = 2\n") && ready.contains("four = 4\n"), "{ready}");
+    // Ticking saves first, because Git takes what is on the disk.
+    d.keys("F7 E End");
+    d.write("0");
+    d.keys("Esc Space");
+    assert!(d.on_disk("beds.toml").contains("four = 400"));
+    assert!(git(&d.home, &["show", ":beds.toml"]).contains("four = 400"));
+}
+
+#[test]
+fn only_files_that_exist_can_be_edited_in_a_comparison() {
+    let mut d = Desk::new();
+    put(&d.home, "new.toml", "a = 1\n");
+    fs::remove_file(d.home.join("log.txt")).unwrap();
+    d = d.compared("new.toml");
+    assert!(!d.screen().contains('»'), "all of it is one change");
+    d.keys("R");
+    assert_eq!(d.note(), "All of this file is new. Roll it back in the Commit window to remove it");
+    d.keys("E End");
+    d.write("0");
+    d.keys("Ctrl+S");
+    assert_eq!(d.on_disk("new.toml"), "a = 10\n");
+    d = d.compared("log.txt");
+    d.keys("E");
+    assert_eq!(d.note(), "This file was deleted, so there is nothing to change");
+    // History stays as it was.
+    d.keys("Alt+9");
+    d.app.go(Pane::Log);
+    d.keys("Enter Enter E");
+    assert_eq!(d.note(), "This is history. F4 opens the file as it is now");
+    assert!(!d.screen().contains('»'));
+    // An agent's folder can be changed like one's own, but a click there only chooses a line.
+    d.app.go(Pane::Review);
+    d.settle();
+    let tree = |a: &App, r: &ReviewRow| matches!(r, ReviewRow::File(w, f) if a.review.works[*w].files[*f].0.path == "src/tree.rs");
+    d.app.review.list.sel = d.app.review.rows.iter().position(|r| tree(&d.app, r)).unwrap();
+    d.keys("Enter");
+    assert_eq!(d.diff().file.path, "src/tree.rs");
+    let r = d.find(Target::Code(3, false, 0));
+    d.mouse(Mouse::Press, r.x + 5, r.y);
+    d.mouse(Mouse::Release, r.x + 5, r.y);
+    assert!(!d.diff().writes());
+    d.keys("R");
+    let theirs = fs::read_to_string(d.agent("a").join("src/tree.rs")).unwrap();
+    assert!(theirs.contains("plant(1)") && theirs.contains("plant(30)"), "{theirs}");
+}
+
+#[test]
+fn an_edited_comparison_never_loses_anything() {
+    let mut d = Desk::beds();
+    // Someone else changes the file while it is only looked at. That comes first.
+    put(&d.home, "beds.toml", &BEDS.replace("= 3", "= 30"));
+    d.keys("R");
+    assert_eq!(d.note(), "This file has just changed. Look at it again first");
+    assert_eq!((d.on_disk("beds.toml"), d.diff().data.changes.len()), (BEDS.replace("= 3", "= 30"), 1));
+    d.keys("F7 E End");
+    d.write("0");
+    // Now it changes with something unsaved here. Hexcomb asks which one to keep.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    put(&d.home, "beds.toml", &BEDS.replace("= 3", "= 31 # agent"));
+    d.look();
+    assert!(d.screen().contains("three = 300"), "what was typed is still there");
+    d.keys("Ctrl+S");
+    assert!(d.asked().contains("This file changed on disk"));
+    d.keys("Esc");
+    // Another comparison doesn't take the place of this one, and closing asks.
+    put(&d.home, "README.md", "# More trees\n");
+    d = d.compared("README.md");
+    assert_eq!(d.app.tabs.len(), 2);
+    let i = d.app.tabs.iter().position(|t| t.path == "beds.toml").unwrap();
+    d.app.tab = i;
+    d.keys("Ctrl+W");
+    assert!(d.asked().contains("Save beds.toml"), "{}", d.asked());
+    d.keys("Esc Ctrl+Q");
+    assert!(d.asked().contains("beds.toml"), "{}", d.asked());
+    d.keys("Esc Esc");
+    // The same file in a tab of its own knows that there is something unsaved elsewhere only when it is saved.
+    d.app.open_file("README.md", None);
+    d.keys("End");
+    d.write("!");
+    d.app.tab = d.app.tabs.iter().position(|t| t.path == "README.md" && t.diff().is_some()).unwrap();
+    d.keys("E");
+    assert!(d.note().starts_with("This file has changes in a tab of its own"), "{}", d.note());
+}
+
+#[test]
+fn a_click_puts_the_caret_into_your_own_side() {
+    let mut d = Desk::beds();
+    let r = d.find(Target::Code(2, false, 0));
+    d.mouse(Mouse::Press, r.x + 6, r.y);
+    d.mouse(Mouse::Release, r.x + 6, r.y);
+    d.write("1");
+    assert_eq!(d.diff().data.new.line(2), "two = 120");
+    // Dragging selects, and typing replaces that.
+    let (a, b) = (d.find(Target::Code(2, false, 0)), d.find(Target::Code(4, false, 0)));
+    d.mouse(Mouse::Press, a.x, a.y);
+    d.mouse(Mouse::Drag, b.x + 5, b.y);
+    d.mouse(Mouse::Release, b.x + 5, b.y);
+    d.write("X");
+    assert_eq!(d.diff().data.new.line(2), "X = 3");
+    d.keys("Ctrl+Z");
+    assert_eq!(d.diff().data.new.line(2), "two = 120");
+    // A click on the other side ends it.
+    let r = d.find(Target::Code(2, true, 0));
+    d.mouse(Mouse::Press, r.x + 2, r.y);
+    d.mouse(Mouse::Release, r.x + 2, r.y);
+    assert!(!d.diff().writes() && d.app.tab().unwrap().dirty());
+    d.keys("Ctrl+S");
+    assert!(d.on_disk("beds.toml").contains("two = 120"));
+}
+
+/// Edits, rolls back, undoes, ticks and saves in any order, while someone else changes the file too. What is on the screen, in
+/// memory and on the disk must always fit together.
+fn random_edits_in_a_comparison(part: u64) {
+    let mut seed = 0x6a09_e667 * (part + 1);
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let keys = "E E Enter Enter Esc Esc R R Ctrl+Z Ctrl+Z Ctrl+Shift+Z Space F7 F7 Shift+F7 U Up Down Down Left Right Home End Ctrl+Home Ctrl+End \
+        PageUp Shift+Down Shift+Right Ctrl+A Ctrl+X Ctrl+D Ctrl+Y Ctrl+/ Ctrl+S Tab Shift+Tab Backspace Delete a 漢 { Ctrl+Alt+Z Ctrl+C F2 F3 Alt+0";
+    let keys: Vec<Press> = keys.split_whitespace().filter(|k| *k != "PageUp").map(|k| Press::parse(k).unwrap()).collect();
+    let mut d = Desk::beds();
+    let endings = if part.is_multiple_of(2) { "\n" } else { "\r\n" };
+    for round in 0..5 {
+        d.app.size = (next(180) as u16 + 20, next(40) as u16 + 10);
+        for step in 0..160 {
+            if next(5) == 0 {
+                let m = [Mouse::Press, Mouse::Press, Mouse::Press, Mouse::Drag, Mouse::Release, Mouse::Wheel(3), Mouse::Wheel(-3)][next(7)];
+                let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                d.app.mouse(m, x, y, next(5) == 0);
+                d.settle()
+            } else {
+                d.press(keys[next(keys.len())])
+            }
+            if next(40) == 0 {
+                let t = BEDS.replace("= 3", &format!("= {round}{step}")).replace('\n', endings);
+                put(&d.home, "beds.toml", &t);
+                d.app.tick();
+                d.settle()
+            }
+            (d.app.quit, d.app.dialog) = (false, None);
+            if !matches!(d.app.mode, Mode::Work) {
+                d.app.mode = Mode::Work
+            }
+            d.screen();
+            let Some(i) = d.app.tabs.iter().position(|t| t.path == "beds.toml" && t.diff().is_some()) else {
+                d.app.tabs.clear();
+                put(&d.home, "beds.toml", &BEDS.replace("= 1", "= 11"));
+                d = d.compared("beds.toml");
+                continue;
+            };
+            d.app.tab = i;
+            d.app.focus = Pane::Editor;
+            let (dirty, x) = (d.app.tabs[i].dirty(), d.diff());
+            let Some(e) = &x.edit else { continue };
+            let plain = |t: &str| t.replace("\r\n", "\n");
+            assert_eq!(plain(&e.buffer.text()), plain(x.data.new.raw()));
+            assert_eq!(x.data.changes, hexcomb_app::diff::changes(&x.data.old, &x.data.new));
+            assert_eq!(x.data.staged.len(), x.data.changes.len());
+            if x.writes() {
+                let DiffLine::Code(r) = x.lines[x.sel] else { panic!("the caret is on a comment") };
+                assert_eq!(r.new, Some(e.buffer.caret.line));
+            }
+            if !dirty && !e.clash {
+                // Someone else's change may be a moment old.
+                let there = d.on_disk("beds.toml");
+                if there != d.diff().edit.as_ref().unwrap().buffer.text() {
+                    d.look();
+                    assert_eq!(d.diff().edit.as_ref().map(|e| e.buffer.text()), Some(d.on_disk("beds.toml")));
+                }
+            }
+        }
+    }
+}
+#[test]
+fn random_edits_always_fit_together_1() {
+    (0..3).for_each(random_edits_in_a_comparison)
+}
+#[test]
+fn random_edits_always_fit_together_2() {
+    (3..6).for_each(random_edits_in_a_comparison)
+}
+
+/// Git says whether a file is really back to what it was, whatever its line endings are and in whatever order it happens.
+#[test]
+fn rolling_back_every_change_gives_the_committed_file() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut d = Desk::new();
+    for round in 0..24 {
+        let crlf = round % 3 == 1;
+        let mut make = |lines: usize| {
+            let t: String =
+                (0..lines).map(|_| ["a\n", "b\n", "\n", "    c\n", "é 漢\n"][next(5)]).collect::<String>() + ["", "end"][next(2)];
+            if crlf { t.replace('\n', "\r\n") } else { t }
+        };
+        let (old, new) = (make(9) + "x", make(10));
+        put(&d.home, "r.txt", &old);
+        save(&d.home, "Next");
+        put(&d.home, "r.txt", &new);
+        if git(&d.home, &["status", "--porcelain"]).is_empty() {
+            continue;
+        }
+        d.app.tabs.clear();
+        d = d.compared("r.txt");
+        if next(2) == 0 {
+            d.keys("Space")
+        }
+        let mut steps = 0;
+        while let Some(n) = Some(d.diff().data.changes.len()).filter(|n| *n > 0) {
+            d.click(Target::Back(next(n)));
+            steps += 1;
+            assert!(steps < 40, "{old:?} to {new:?}");
+        }
+        assert_eq!(d.on_disk("r.txt"), old, "from {new:?}");
+        // Everything can be brought back as well, one step at a time.
+        (0..steps).for_each(|_| d.keys("Ctrl+Z"));
+        assert_eq!(d.on_disk("r.txt"), new, "from {old:?}");
+        git(&d.home, &["checkout", "-q", "HEAD", "--", "r.txt"]);
+    }
 }
 
 /// Presses tens of thousands of keys in no sensible order, at changing sizes, and draws after each one.

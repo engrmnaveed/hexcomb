@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hexcomb",
+  "version": "0.1.0",
+  "description": "Review what Codex changed in Hexcomb, and hand your comments back with $hexcomb",
+  "author": { "name": "16xBrains" },
+  "homepage": "https://github.com/engrmnaveed/hexcomb",
+  "repository": "https://github.com/engrmnaveed/hexcomb",
+  "license": "Apache-2.0",
+  "keywords": ["review", "diff", "git", "terminal"],
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Hexcomb",
+        "shortDescription": "Review what Codex changed, and hand your comments back",
+        "developerName": "16xBrains",
+        "category": "Productivity",
+        "websiteURL": "https://github.com/engrmnaveed/hexcomb",
+        "defaultPrompt": ["$hexcomb"]
+      }
+    }
+  }
+}

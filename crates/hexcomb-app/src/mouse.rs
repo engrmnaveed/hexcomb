@@ -29,6 +29,8 @@ pub enum Target {
     Code(usize, bool, usize),
     /// The mark beside a changed line in a comparison.
     Mark(usize),
+    /// The arrow beside a change in a comparison, which takes that change back.
+    Back(usize),
     /// An arrow in the graph: the place where its line starts, and the one it leads to.
     Jump(usize, u32),
     /// The arrow that takes one side of a part into the result of a merge.
@@ -343,11 +345,16 @@ impl App {
             }
             Target::Code(i, old, side) => {
                 self.enter_pane(Pane::Editor);
+                if old {
+                    self.stop_writing()
+                }
                 self.select(i);
                 if times == 2 && self.table_enter() {
                     return;
                 }
-                self.point_at_word(i, old, column(side, x, r.x))
+                let column = column(side, x, r.x);
+                self.point_at_word(i, old, column);
+                self.click_code(i, old, column, times, shift)
             }
             Target::Mark(i) => {
                 self.enter_pane(Pane::Editor);
@@ -358,6 +365,15 @@ impl App {
                     Some(Source::Work) => self.tick_change(),
                     _ => {}
                 }
+            }
+            Target::Back(c) => {
+                self.enter_pane(Pane::Editor);
+                if let Some(d) = self.diff_mut()
+                    && let Some(k) = d.start(c)
+                {
+                    d.sel = k
+                }
+                self.take_back_change(Some(c))
             }
             Target::Jump(from, to) => {
                 self.enter_pane(Pane::Log);
@@ -462,10 +478,7 @@ impl App {
     fn buffer_of(&mut self, p: Pane) -> Option<&mut Buffer> {
         match p {
             Pane::Message => Some(&mut self.commit.message),
-            Pane::Editor => match self.tab_mut().map(|t| &mut t.body) {
-                Some(Body::File(f)) => Some(&mut f.buffer),
-                _ => None,
-            },
+            Pane::Editor => self.tab_mut()?.open_text_mut(),
             _ => None,
         }
     }
@@ -485,6 +498,23 @@ impl App {
             _ => {}
         }
         self.pointer.drag = Some(Drag::Text(p, from))
+    }
+    /// A click in the text of a comparison. In the user's own files, it puts the caret there, and what is typed next goes in.
+    /// The work of agents is more likely to get a comment or a mark, so only a key starts writing there.
+    fn click_code(&mut self, k: usize, old: bool, column: usize, times: u8, shift: bool) {
+        let Some(d) = self.tab().and_then(Tab::diff) else { return };
+        let line = d.lines.get(k).and_then(|l| if let crate::DiffLine::Code(r) = l { r.new } else { None }).filter(|_| !old);
+        let Some(line) = line else { return self.stop_writing() };
+        if !d.writes() {
+            if d.source != Source::Work || d.data.papers.is_some() {
+                return;
+            }
+            self.write_here(Some((line, column)))
+        }
+        if self.tab().and_then(Tab::diff).is_some_and(|d| d.writes()) {
+            self.click_text(Pane::Editor, line, column, times, shift);
+            self.settle_caret()
+        }
     }
     /// Remembers the word under the pointer in a comparison, so it can be followed.
     fn point_at_word(&mut self, k: usize, old: bool, col: usize) {
@@ -513,6 +543,10 @@ impl App {
             .iter()
             .filter_map(|(r, t)| match t {
                 Target::Text(q, line, side) if *q == p && *side != NONE => Some((*r, *line, *side)),
+                Target::Code(k, false, side) if p == Pane::Editor => match self.tab().and_then(Tab::diff)?.lines.get(*k)? {
+                    crate::DiffLine::Code(r2) => Some((*r, r2.new?, *side)),
+                    crate::DiffLine::Note { .. } => None,
+                },
                 _ => None,
             })
             .collect();
@@ -527,6 +561,11 @@ impl App {
         if let Some(b) = self.buffer_of(p) {
             b.go_to(line, column(side, x, r.x));
             b.select(from, b.caret)
+        }
+        if p == Pane::Editor
+            && let Some(d) = self.diff_mut()
+        {
+            d.follow_caret()
         }
     }
 

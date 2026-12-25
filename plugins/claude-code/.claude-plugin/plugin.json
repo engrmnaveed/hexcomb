@@ -1,0 +1,11 @@
+{
+  "name": "hexcomb",
+  "version": "0.1.0",
+  "description": "Review what Claude changed in Hexcomb, beside the chat, and send your comments back with one click",
+  "author": { "name": "16xBrains" },
+  "homepage": "https://github.com/engrmnaveed/hexcomb",
+  "repository": "https://github.com/engrmnaveed/hexcomb",
+  "license": "Apache-2.0",
+  "keywords": ["review", "diff", "git", "terminal"],
+  "types": "./types/index.d.ts"
+}
