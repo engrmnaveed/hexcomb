@@ -17,13 +17,13 @@ pub const NONE: usize = usize::MAX;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Root {
     Bar(usize),
-    Here(Pane, bool),
+    Here(Pane, menu::Shows),
 }
 impl Root {
     pub fn items(self) -> &'static [Item] {
         match self {
             Root::Bar(i) => menu::MENUS[i].1,
-            Root::Here(p, diff) => menu::here(p, diff),
+            Root::Here(p, shows) => menu::here(p, shows),
         }
     }
 }
@@ -108,6 +108,8 @@ pub fn edit(b: &mut Buffer, p: Press, lines: bool, page: usize, mac: bool) -> bo
 pub struct Field {
     pub text: Buffer,
     pub lines: bool,
+    /// Code needs more room, and Enter for its own lines.
+    pub code: bool,
 }
 impl Field {
     pub fn new(start: &str) -> Self {
@@ -117,12 +119,15 @@ impl Field {
         } else {
             text.select_all()
         }
-        Field { text, lines: false }
+        Field { text, lines: false, code: false }
     }
     pub fn lines(start: &str) -> Self {
         let mut text = Buffer::new(start);
         text.go(Move::Bottom, false);
-        Field { text, lines: true }
+        Field { text, lines: true, code: false }
+    }
+    pub fn code(start: &str) -> Self {
+        Field { text: Buffer::new(start), lines: true, code: true }
     }
     pub fn value(&self) -> String {
         self.text.plain()
@@ -176,6 +181,8 @@ pub enum Then {
     CloseTab { id: u64, save: bool },
     SaveAnyway(u64),
     LoadAgain(u64),
+    SaveMerge(u64),
+    OwnPart { tab: u64, chunk: usize },
     Comment(Comment),
     ClearComments(String),
     MarkAll(String),

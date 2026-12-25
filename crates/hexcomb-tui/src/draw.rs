@@ -1,7 +1,10 @@
 //! Draws the app in a terminal. It decides how things look, never what a key does.
 use hexcomb_app::{
-    App, Area, Body, BranchRow, Dialog, DiffLine, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target, Tick, count, full_date,
-    git::{FileChange, Kind, RefKind},
+    App, Area, Body, BranchRow, Dialog, DiffLine, MergeLine, MergeView, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target, Tick,
+    count,
+    diff::{From, How, Side, Take, words},
+    full_date,
+    git::{FileChange, Kind, RefKind, What},
     jobs::Source,
     keys::{Cmd, Scope},
     menu::{self, Item},
@@ -44,6 +47,7 @@ const REMOVED: Color = c(0x44272b);
 const CHANGED: Color = c(0x222f49);
 const EMPTY: Color = c(0x1d1e22);
 const DONE: Color = c(0x1b2420);
+const CLASH: Color = c(0x3d2629);
 const LANES: [Color; 8] = [c(0x7fae3f), c(0x8a7bea), c(0x35a78a), c(0xc45fc0), c(0xd49a3a), c(0x4a9fe0), c(0xd96a6a), c(0x5fb8c4)];
 
 fn s(f: Color) -> Style {
@@ -243,6 +247,19 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
         }
         hot.push((from, so_far(&l), Cmd::Branches))
     }
+    if let Some(u) = &a.unfinished {
+        let from = so_far(&l);
+        let what = match u.what {
+            What::Merge => "Merging",
+            What::Rebase => "Rebasing",
+            What::CherryPick => "Cherry-picking",
+            What::Revert => "Reverting",
+        };
+        let left = a.conflicts().count();
+        let left = if left == 0 { "nothing left to resolve".into() } else { format!("{} to resolve", count(left, "file")) };
+        l.push(Span::styled(format!("   ⇄ {what} {} · {left} ", clean(&cut(&u.theirs, 30))), s(HONEY)));
+        hot.push((from, so_far(&l), Cmd::Resolve))
+    }
     if !a.trusted() {
         let from = so_far(&l);
         l.push(Span::styled("   Safe mode ", s(RUST)));
@@ -382,12 +399,26 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
                         f.language.map_or("Text", |l| l.name())
                     )
                 }
+                Some(Body::Merge(m)) => {
+                    let left = m.merge.open();
+                    let left = if left == 0 { String::new() } else { format!("{left} left   ") };
+                    let short = r.width < 110;
+                    let (write, save) = (k(Cmd::WritePart), k(Cmd::Save));
+                    if short {
+                        format!("{left}Y T B {write}   F8 next   {save} save ")
+                    } else {
+                        format!("{left}Y yours   T theirs   B both   {write} write   F8 next   {save} save   U columns ")
+                    }
+                }
                 None => format!("{nav} navigate "),
             },
             Pane::Log => format!("{}   Enter files   Tab next   Esc editor ", count(a.log.graph.len(), "commit")),
             Pane::Files => "Enter compare   Tab next   Esc editor ".into(),
             Pane::Branches => "Enter find in log   Shift+F10 actions   Tab next   Esc editor ".into(),
             Pane::Review => "Enter open   Space reviewed   Shift+F10 actions   F8 next to review ".into(),
+            Pane::Commit if a.conflicts().next().is_some() => {
+                "Enter resolve or compare   Space tick   Shift+F10 actions   Esc editor ".into()
+            }
             Pane::Commit => "Space tick   Enter compare   Tab message   Esc editor ".into(),
             Pane::Message => "Tab buttons   Esc editor ".into(),
             Pane::Project => "Enter open   type to search   Esc editor ".into(),
@@ -539,7 +570,9 @@ fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R, hides: bool) -> Option<(u16,
             for (y, k) in a.commit.list.view(a.commit.rows.len(), h).enumerate() {
                 let t = &a.commit.rows[k];
                 spot(a, p, i, y, k, Some(t.depth as u16 * 2));
+                let clash = t.leaf && a.commit.status[t.files[0]].kind == Kind::Conflict;
                 let (tick, col) = match a.tick_of(&t.files) {
+                    _ if clash => ("[!] ", RED),
                     Tick::On => ("[✓] ", GREEN),
                     Tick::Part => ("[–] ", HONEY),
                     Tick::Off => ("[ ] ", DIM),
@@ -963,6 +996,10 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         compare(b, a, i, focus);
         return None;
     }
+    if matches!(a.tabs[tab].body, Body::Merge(_)) {
+        merge(b, a, i, focus);
+        return None;
+    }
     let t = &mut a.tabs[tab];
     let Body::File(f) = &mut t.body else { return None };
     let lines = f.buffer.lines();
@@ -1154,6 +1191,192 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             };
             put(b, i.x, yy, 3, vec![Span::styled(if here { "▌" } else { " " }, s(HONEY)), mark, Span::styled(sign, s(DIM))])
         }
+    }
+}
+
+/// Who a line of a merge belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum Column {
+    Ours,
+    Result,
+    Theirs,
+}
+
+/// Three versions next to each other: ours, the result and theirs. In a narrow window, one after the other.
+fn merge(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
+    a.fit_merge(i.width as usize);
+    let tab = a.tab;
+    let t = &mut a.tabs[tab];
+    let Body::Merge(m) = &mut t.body else { return };
+    if !m.ready {
+        return put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("Reading both versions…", s(DIM)));
+    }
+    let n = m.merge.open();
+    let middle = match (n, m.merge.conflicts()) {
+        (0, 0) => Span::styled("Result · no conflicts", s(GREEN)),
+        (0, _) => Span::styled("Result · every conflict has an answer", s(GREEN)),
+        _ => Span::styled(format!("Result · {} left", count(n, "conflict")), s(HONEY)),
+    };
+    let names = [format!("{} · yours", m.names[0]), format!("{} · theirs", m.names[1])];
+    b.set_style(R::new(i.x, i.y, i.width, 1), Style::new().bg(REST));
+    let columns = if m.narrow { [(i.x, 0), (i.x, i.width), (i.x, 0)] } else { thirds(i) };
+    for (k, l) in [(0, Span::styled(names[0].clone(), s(TEXT))), (1, middle), (2, Span::styled(names[1].clone(), s(TEXT)))] {
+        put(b, columns[k].0 + 1, i.y, columns[k].1.saturating_sub(1), l)
+    }
+    let i = R::new(i.x, i.y + 1, i.width, i.height.saturating_sub(1));
+    if i.height == 0 {
+        return;
+    }
+    let digits = [&m.merge.base, &m.merge.ours, &m.merge.theirs].iter().map(|t| t.lines()).max().unwrap_or(0).to_string().len().max(3);
+    let side = t.side;
+    let range = view(&mut m.sel, &mut t.top, &mut t.loose, m.lines.len(), i.height as usize);
+    let now = m.chunk();
+    // The result has line numbers of its own. What isn't decided yet has none.
+    let decided = |l: &MergeLine| matches!(l, MergeLine::Row(r) if r.out.is_some_and(|o| !matches!(o, From::Base(_))));
+    let mut lines = m.lines[..range.start].iter().filter(|l| decided(l)).count();
+    for (y, k) in range.enumerate() {
+        let yy = i.y + y as u16;
+        let here = k == m.sel && focus;
+        a.pointer.hot(area(R::new(i.x, yy, i.width, 1)), Target::Row(Pane::Editor, k));
+        let line = m.lines[k];
+        lines += usize::from(decided(&line));
+        let number = |n: usize| Span::styled(format!("{:>digits$} ", n + 1), s(if here { TEXT } else { FAINT }));
+        let bar = Span::styled(if here { "▌" } else { " " }, s(HONEY));
+        let first = line.chunk().is_some_and(|c| m.start(c) == Some(k));
+        let gutter = digits as u16 + 2;
+        let r = match line {
+            MergeLine::Row(r) => r,
+            MergeLine::Head { chunk, side } => {
+                let (name, key) = if side == Side::Ours { (&names[0], Cmd::TakeYours) } else { (&names[1], Cmd::TakeTheirs) };
+                b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(CLASH));
+                a.pointer.hot(area(R::new(i.x + 1, yy, i.width - 1, 1)), Target::Take(chunk, side));
+                let key = a.keymap.shown(key, &a.term).unwrap_or("menu").to_string();
+                let text = Span::styled(format!("» {}", cut(name, i.width as usize / 2)), bold(HONEY));
+                put(b, i.x, yy, i.width, vec![bar, text, Span::styled(format!("   {key} takes this"), s(DIM))]);
+                continue;
+            }
+            MergeLine::Of { chunk, side: of, line } => {
+                b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(CLASH));
+                put(b, i.x, yy, gutter + 1, vec![bar, number(line)]);
+                let (text, colours) = (m.merge.side(of).line(line), m.colours[if of == Side::Ours { 1 } else { 2 }].line(line));
+                let r = R::new(i.x + gutter + 1, yy, i.width.saturating_sub(gutter + 1), 1);
+                code(b, r, text, colours, side, &changed(m, chunk, of, line), s(TEXT));
+                continue;
+            }
+            MergeLine::Decided { chunk } => {
+                b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(DONE));
+                put(b, i.x, yy, i.width, vec![bar, Span::styled(format!("✓ {}", decision(m, chunk, &names)), s(GREEN))]);
+                continue;
+            }
+        };
+        let how = r.chunk.map(|c| (m.merge.chunks[c].how, &m.merge.takes[c]));
+        // What each column looks like: a conflict stands out until it has an answer.
+        let back = |of: Column, filled: bool| match how {
+            None => None,
+            Some((How::Conflict, Take::Open)) => Some(CLASH),
+            Some(_) if !filled => Some(EMPTY),
+            Some((How::Conflict, _)) if of == Column::Result => Some(DONE),
+            Some((h, take)) => {
+                let from = |s: Side| h == How::Same || matches!(take, Take::One(t) if *t == s) || matches!(take, Take::Both(_));
+                let used = match of {
+                    Column::Ours => from(Side::Ours),
+                    Column::Theirs => from(Side::Theirs),
+                    Column::Result => true,
+                };
+                Some(if used { ADDED } else { EMPTY })
+            }
+        };
+        let mut show = |of: Column, x: u16, w: u16| {
+            let what = match of {
+                Column::Ours => r.ours.map(|l| (l, m.merge.ours.line(l), m.colours[1].line(l))),
+                Column::Theirs => r.theirs.map(|l| (l, m.merge.theirs.line(l), m.colours[2].line(l))),
+                Column::Result => r.out.map(|o| {
+                    let (l, colours) = match o {
+                        From::Base(l) => (l, m.colours[0].line(l)),
+                        From::Ours(l) => (l, m.colours[1].line(l)),
+                        From::Theirs(l) => (l, m.colours[2].line(l)),
+                        From::Own(l) => (l, &[][..]),
+                    };
+                    (l, m.text(r.chunk, o), colours)
+                }),
+            };
+            if let Some(bg) = back(of, what.is_some()) {
+                b.set_style(R::new(x, yy, w, 1), Style::new().bg(bg))
+            }
+            let Some((l, text, colours)) = what else { return };
+            // The text from before is only there to compare with, so it steps back.
+            let old = matches!((of, r.out), (Column::Result, Some(From::Base(_))));
+            let marks = match (of, r.chunk) {
+                (Column::Ours, Some(c)) => changed(m, c, Side::Ours, l),
+                (Column::Theirs, Some(c)) => changed(m, c, Side::Theirs, l),
+                _ => vec![],
+            };
+            if !old {
+                put(b, x, yy, gutter.min(w), number(if of == Column::Result { lines - 1 } else { l }))
+            }
+            if w > gutter {
+                let r = R::new(x + gutter, yy, w - gutter, 1);
+                if old { code(b, r, text, &[], side, &marks, s(DIM)) } else { code(b, r, text, colours, side, &marks, s(TEXT)) }
+            }
+        };
+        if m.narrow {
+            show(Column::Result, i.x + 2, i.width.saturating_sub(2));
+            let sign = match how {
+                Some((How::Conflict, _)) => Span::styled("✓", s(GREEN)),
+                Some(_) => Span::styled("+", s(BLUE)),
+                None => Span::raw(" "),
+            };
+            put(b, i.x, yy, 2, vec![bar, sign]);
+            continue;
+        }
+        let [ours, out, theirs] = columns;
+        show(Column::Ours, ours.0, ours.1);
+        show(Column::Result, out.0, out.1);
+        show(Column::Theirs, theirs.0, theirs.1);
+        for (side, x) in [(Side::Ours, ours.0 + ours.1), (Side::Theirs, out.0 + out.1)] {
+            let mark = match (how, r.chunk) {
+                (Some((h, take)), Some(c)) if first => {
+                    a.pointer.hot(area(R::new(x, yy, 3, 1)), Target::Take(c, side));
+                    let taken = matches!(take, Take::One(t) if *t == side) || matches!(take, Take::Both(_));
+                    let arrow = if side == Side::Ours { "»" } else { "«" };
+                    let colour = if *take == Take::Open { if now == Some(c) { HONEY } else { RED } } else { DIM };
+                    if taken || h == How::Same { Span::styled("✓", s(GREEN)) } else { Span::styled(arrow, bold(colour)) }
+                }
+                _ => Span::raw(" "),
+            };
+            let edge = Span::styled(if here { "▌" } else { "│" }, s(if here { HONEY } else { EDGE }));
+            put(b, x, yy, 3, vec![edge, mark, Span::raw(" ")])
+        }
+    }
+}
+
+/// Where the three columns of a merge are: their left edges and widths.
+fn thirds(i: R) -> [(u16, u16); 3] {
+    let w = i.width.saturating_sub(6) / 3;
+    [(i.x, w), (i.x + w + 3, w), (i.x + 2 * (w + 3), i.width.saturating_sub(2 * (w + 3)))]
+}
+
+/// The words that one side changed in a line, compared with the text from before.
+fn changed(m: &MergeView, chunk: usize, side: Side, line: usize) -> Vec<(Range<usize>, Style)> {
+    let c = &m.merge.chunks[chunk];
+    let k = line - m.merge.lines_of(chunk, side).start;
+    if k >= c.base.len() {
+        return vec![];
+    }
+    let marks = words(m.merge.base.line(c.base.start + k), m.merge.side(side).line(line)).1;
+    let bg = if c.how == How::Conflict && m.merge.takes[chunk] == Take::Open { self::c(0x7a3b42) } else { self::c(0x2f6b45) };
+    marks.into_iter().map(|r| (r, Style::new().bg(bg))).collect()
+}
+
+/// What was decided for a part, in words.
+fn decision(m: &MergeView, chunk: usize, names: &[String; 2]) -> String {
+    match &m.merge.takes[chunk] {
+        Take::One(Side::Ours) => format!("Taken: {}", names[0]),
+        Take::One(Side::Theirs) => format!("Taken: {}", names[1]),
+        Take::Both(Side::Ours) => format!("Taken: both, {} first", names[0]),
+        Take::Both(Side::Theirs) => format!("Taken: both, {} first", names[1]),
+        Take::Own(_) => "Written by you".into(),
+        Take::Open => String::new(),
     }
 }
 
@@ -1353,10 +1576,19 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
 }
 
 fn dialog(b: &mut Buffer, a: &App, d: &Dialog, full: R) -> Option<(u16, u16)> {
-    let w = 74.min(full.width.saturating_sub(2));
+    let code = d.field.as_ref().is_some_and(|f| f.code);
+    let w = if code { 110 } else { 74 }.min(full.width.saturating_sub(2));
     let inner = w.saturating_sub(4) as usize;
     let body: Vec<String> = d.body.iter().flat_map(|l| wrap(l, inner.max(1))).collect();
-    let fh = d.field.as_ref().map_or(0, |f| if f.lines { 5 } else { 1 });
+    let fh = d.field.as_ref().map_or(0, |f| {
+        if f.code {
+            (f.text.lines().len() as u16 + 3).clamp(8, full.height.saturating_sub(12).max(8))
+        } else if f.lines {
+            5
+        } else {
+            1
+        }
+    });
     let bw = d.buttons.iter().map(|x| width(&x.0) + 3).sum::<usize>();
     let stack = bw > inner;
     let bh = if stack { d.buttons.len() as u16 } else { 1 };
@@ -1384,7 +1616,16 @@ fn dialog(b: &mut Buffer, a: &App, d: &Dialog, full: R) -> Option<(u16, u16)> {
         a.pointer.hot(area(r), Target::Field);
         caret = field(b, R::new(r.x + 1, r.y, r.width.saturating_sub(2), fh), f, d.in_field);
         if f.lines {
-            put(b, i.x + 1, y + fh, i.width.saturating_sub(2), Span::styled("Enter saves. Ctrl+J starts a new line.", s(DIM)))
+            put(
+                b,
+                i.x + 1,
+                y + fh,
+                i.width.saturating_sub(2),
+                Span::styled(
+                    if f.code { "Ctrl+S uses this text. Tab goes to the buttons." } else { "Enter saves. Ctrl+J starts a new line." },
+                    s(DIM),
+                ),
+            )
         }
     }
     let mut x = i.x + 1;
@@ -1423,9 +1664,13 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         ("Space".into(), "Mark as reviewed, or tick for the next commit".into()),
         Default::default(),
     ];
-    for (title, scope) in
-        [("ANYWHERE", Scope::Always), ("IN ANY WINDOW", Scope::Work), ("WHILE EDITING", Scope::Text), ("IN A COMPARISON", Scope::Diff)]
-    {
+    for (title, scope) in [
+        ("ANYWHERE", Scope::Always),
+        ("IN ANY WINDOW", Scope::Work),
+        ("WHILE EDITING", Scope::Text),
+        ("IN A COMPARISON", Scope::Diff),
+        ("WHILE RESOLVING CONFLICTS", Scope::Merge),
+    ] {
         l.push((title.into(), String::new()));
         for c in Cmd::ALL.iter().filter(|c| c.scope() == scope) {
             let keys: Vec<&str> = a.keymap.all(*c).iter().filter(|k| a.term.passes(k.0)).map(|k| k.1.as_str()).collect();

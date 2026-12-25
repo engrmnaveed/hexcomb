@@ -37,7 +37,7 @@ It needs no sudo and no administrator rights. [Other ways to install, updating a
 </p>
 
 > [!NOTE]
-> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It doesn't understand code yet: there is no go to definition, no completion and no debugger. It can't resolve merge conflicts either, but it tells you about them before it changes anything. [Where it is heading](docs/product-direction.md)
+> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It doesn't understand code yet: there is no go to definition, no completion and no debugger. [Where it is heading](docs/product-direction.md)
 
 ## What it does
 
@@ -80,7 +80,7 @@ Search file names, file contents and actions.
 <td width="50%" valign="top">
 <img src="docs/images/readme/finish.png" alt="The Commit window with one of two files ticked, and a message" width="100%">
 <br><br><b>Finish the job</b><br>
-Make small edits, commit whole files or single changes, merge and push.
+Make small edits, commit whole files or single changes, merge, resolve conflicts, and push.
 <br><br>
 </td>
 </tr>

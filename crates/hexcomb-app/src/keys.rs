@@ -149,6 +149,8 @@ pub enum Scope {
     Text,
     /// While looking at differences.
     Diff,
+    /// While resolving conflicts.
+    Merge,
 }
 
 macro_rules! commands {
@@ -207,6 +209,15 @@ commands! {
     EditSource "Edit This File" Diff ["F4" "E"]
     Mark "Mark Reviewed, or Tick for Commit" Diff ["Space"]
     AddComment "Add Comment…" Diff ["C"]
+    TakeYours "Take Yours" Merge ["Y"]
+    TakeTheirs "Take Theirs" Merge ["T"]
+    TakeBoth "Take Both" Merge ["B"]
+    WritePart "Write This Part Yourself…" Merge ["F4" "E"]
+    Resolve "Resolve Conflicts…" Work []
+    FileYours "Take Yours for the Whole File" Work []
+    FileTheirs "Take Theirs for the Whole File" Work []
+    FinishMerge "Finish the Merge…" Work []
+    CancelMerge "Cancel the Merge…" Work []
     NextToReview "Next Change to Review" Work ["F8"]
     MarkFile "Mark Whole File Reviewed" Work []
     MarkAll "Mark All as Reviewed" Work []
@@ -299,7 +310,9 @@ mod tests {
         for (p, cmds) in seen {
             for (i, a) in cmds.iter().enumerate() {
                 for b in &cmds[i + 1..] {
-                    let apart = matches!((a.scope(), b.scope()), (Scope::Text, Scope::Diff) | (Scope::Diff, Scope::Text));
+                    // A tab shows one of these at a time.
+                    let one = |s: Scope| matches!(s, Scope::Text | Scope::Diff | Scope::Merge);
+                    let apart = a.scope() != b.scope() && one(a.scope()) && one(b.scope());
                     assert!(apart, "{p:?} runs both {a:?} and {b:?}");
                 }
             }

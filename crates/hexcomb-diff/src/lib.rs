@@ -1,6 +1,10 @@
 //! Differences between two texts: which lines changed, how to line them up, and which words differ.
 //!
 //! This crate must never read files or run Git. It works only on the texts it is given.
+mod merge;
+
+pub use merge::{Chunk, From, How, Merge, Row3, Side, Take, start};
+
 use hexcomb_text::Text;
 use imara_diff::{Algorithm, Diff, InternedInput};
 use std::ops::Range;

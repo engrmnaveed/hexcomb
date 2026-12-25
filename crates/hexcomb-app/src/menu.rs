@@ -38,6 +38,17 @@ const SELECTED: &[Item] = &[
     Later("Revert Commit"),
 ];
 
+const ANSWERS: &[Item] =
+    &[Run(Cmd::TakeYours), Run(Cmd::TakeTheirs), Run(Cmd::TakeBoth), Run(Cmd::WritePart), Line, Run(Cmd::FileYours), Run(Cmd::FileTheirs)];
+
+/// What the current tab shows, which decides what can be done in the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    File,
+    Diff,
+    Merge,
+}
+
 pub static MENUS: &[(&str, &[Item])] = &[
     (
         "File",
@@ -139,7 +150,11 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::SwitchBranch),
             Run(Cmd::MergeBranch),
             Later("Rebase…"),
-            Later("Resolve Conflicts…"),
+            Line,
+            Run(Cmd::Resolve),
+            Sub("Answer a Conflict", ANSWERS),
+            Run(Cmd::FinishMerge),
+            Run(Cmd::CancelMerge),
             Line,
             Run(Cmd::Rollback),
         ],
@@ -149,7 +164,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
 ];
 
 /// What can be done with the thing under the cursor.
-pub fn here(p: Pane, diff: bool) -> &'static [Item] {
+pub fn here(p: Pane, shows: Shows) -> &'static [Item] {
     match p {
         Pane::Project => &[Run(Cmd::GoToFile), Run(Cmd::FindInFiles), Run(Cmd::FilterPath), Line, Run(Cmd::Reload)],
         Pane::Review => &[
@@ -162,8 +177,34 @@ pub fn here(p: Pane, diff: bool) -> &'static [Item] {
             Line,
             Run(Cmd::MergeReviewed),
         ],
-        Pane::Commit | Pane::Message => &[Run(Cmd::Rollback), Line, Run(Cmd::Push), Run(Cmd::Reload)],
-        Pane::Editor if diff => {
+        Pane::Commit | Pane::Message => &[
+            Run(Cmd::Resolve),
+            Run(Cmd::FileYours),
+            Run(Cmd::FileTheirs),
+            Line,
+            Run(Cmd::Rollback),
+            Line,
+            Run(Cmd::Push),
+            Run(Cmd::Reload),
+        ],
+        Pane::Editor if shows == Shows::Merge => &[
+            Run(Cmd::TakeYours),
+            Run(Cmd::TakeTheirs),
+            Run(Cmd::TakeBoth),
+            Run(Cmd::WritePart),
+            Line,
+            Run(Cmd::NextToReview),
+            Run(Cmd::NextDiff),
+            Run(Cmd::PrevDiff),
+            Run(Cmd::Unified),
+            Line,
+            Run(Cmd::FileYours),
+            Run(Cmd::FileTheirs),
+            Line,
+            Run(Cmd::Save),
+            Run(Cmd::CancelMerge),
+        ],
+        Pane::Editor if shows == Shows::Diff => {
             &[Run(Cmd::Mark), Run(Cmd::AddComment), Line, Run(Cmd::NextDiff), Run(Cmd::PrevDiff), Run(Cmd::EditSource), Run(Cmd::Unified)]
         }
         Pane::Editor => &[

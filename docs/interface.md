@@ -69,6 +69,32 @@ Every action is in the menu with its shortcut beside it, so the menu also teache
 
 Merging first checks for conflicts, and warns about changes that are not reviewed or not committed.
 
+## Resolving conflicts
+
+If both sides changed the same lines, choose **Merge and Resolve**. Hexcomb starts the merge and opens the first file that needs you.
+
+![The merge window with one conflict answered and one left](images/merge.png)
+
+Your version is on the left and theirs on the right. The result grows in the middle. What only one side changed is already in it, so only the real conflicts are left for you.
+
+| Key | What it does |
+|---|---|
+| **Y** | Take yours |
+| **T** | Take theirs |
+| **B** | Take both. Press it again to turn the order round |
+| **E** or **F4** | Write this part yourself, starting from both versions |
+| The same key again, or **Ctrl+Z** | Take the answer back |
+| **F8** | Next conflict without an answer |
+| **F7** and **Shift+F7** | Next and previous difference, also those that were taken over by themselves |
+| **Ctrl+S** | Save the result and go on to the next file |
+| **U** | One column instead of three. A narrow window does this by itself |
+
+- **One answer leads to the next.** After the last one, Hexcomb offers to save the file, then opens the next, and in the end offers to finish the merge.
+- **With a mouse,** click the arrows between the columns. A right click shows everything else.
+- **Files without lines to choose from,** such as pictures or a file that one side deleted, are kept or taken as a whole. **Shift+F10** in the Commit window does the same for any file.
+- **You can stop at any time.** The top bar shows a merge that is waiting, also when it was started outside Hexcomb. **Git › Cancel the Merge** puts everything back as it was before.
+- **Nothing gets lost.** If someone already edited the file by hand, Hexcomb keeps a copy before it saves your result.
+
 ## Committing
 
 ![The Commit window](images/commit.png)

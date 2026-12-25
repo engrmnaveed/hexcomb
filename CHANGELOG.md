@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.0
+
+- **Conflicts:** when both sides changed the same lines, Hexcomb now helps you resolve them. A merge window shows both versions and the result, and single keys take yours, theirs or both. You can also write a part yourself, and cancel the merge at any time
+
 ## 0.2.0
 
 - **Windows:** Hexcomb runs in Windows Terminal, PowerShell and Command Prompt, with an installer of its own

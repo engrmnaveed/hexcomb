@@ -2,7 +2,7 @@
 use crate::{
     app::*,
     jobs::Act,
-    keys::{Key, Press},
+    keys::{Cmd, Key, Press, Scope},
     *,
 };
 use hexcomb_git::Filter;
@@ -12,10 +12,37 @@ impl App {
         let Some(d) = &mut self.dialog else { return };
         let n = d.buttons.len();
         let mac = self.term.mac;
+        // Enter belongs to the code, so another key has to save it.
+        let code = d.in_field && d.field.as_ref().is_some_and(|f| f.code);
+        if code && p.ctrl && p.key == Key::Char('s') {
+            d.in_field = false;
+            d.at = 0;
+            return self.dialog_key(Key::Enter.into());
+        }
+        // The usual editing keys work here as they do in a file.
+        if code
+            && let Some(f) = &mut d.field
+            && let Some(c) = self.keymap.find(Scope::Text, p)
+        {
+            match c {
+                Cmd::Undo => drop(f.text.undo()),
+                Cmd::Redo => drop(f.text.redo()),
+                Cmd::SelectAll => f.text.select_all(),
+                Cmd::Duplicate => f.text.duplicate_line(),
+                Cmd::DeleteLine => f.text.delete_line(),
+                Cmd::Cut => {
+                    let t = f.text.cut();
+                    self.copy(t)
+                }
+                Cmd::Paste => self.effects.push(Effect::Paste),
+                _ => {}
+            }
+            return;
+        }
         // While typing, plain letters, arrows and line breaks belong to the field.
         if d.in_field
             && let Some(f) = &mut d.field
-            && !(p.key == Key::Enter && !p.shift && !p.alt)
+            && !(p.key == Key::Enter && !p.shift && !p.alt && !code)
             && !matches!(p.key, Key::Tab | Key::Esc)
         {
             if p.key == Key::Enter && f.lines {
@@ -94,6 +121,8 @@ impl App {
                 }
             }
             Then::LoadAgain(id) => self.load_again(id),
+            Then::SaveMerge(id) => self.save_merge(id),
+            Then::OwnPart { tab, chunk } => self.wrote_part(tab, chunk, typed),
             Then::Comment(c) => self.save_comment(hexcomb_review::Comment { text: typed, ..c }),
             Then::ClearComments(b) => {
                 if let Err(e) = self.notes.clear_comments(&b) {
@@ -112,6 +141,11 @@ impl App {
                         Some(Body::Diff(d)) => {
                             if let Some(i) = d.lines.iter().position(|x| matches!(x, crate::DiffLine::Code(r) if r.new == Some(l))) {
                                 d.sel = i
+                            }
+                        }
+                        Some(Body::Merge(m)) => {
+                            if let Some(i) = m.lines.iter().position(|x| matches!(x, crate::MergeLine::Row(r) if r.ours == Some(l))) {
+                                m.sel = i
                             }
                         }
                         None => {}
@@ -150,6 +184,15 @@ impl App {
             let b = b.clone();
             self.dialog = Some(
                 Dialog::new("Quit now?", format!("Git is still working: {b}"), vec![("Quit", Then::Quit), ("Wait", Then::Close)]).careful(),
+            )
+        } else if self.tabs.iter().any(|t| t.dirty() && t.merge().is_some()) {
+            self.dialog = Some(
+                Dialog::new(
+                    "Quit in the middle of a merge?",
+                    "Your answers in this file are not saved yet. The merge itself stays as it is, and you can go on with it next time.",
+                    vec![("Quit", Then::Quit), ("Stay", Then::Close)],
+                )
+                .careful(),
             )
         } else if unsaved.is_empty() {
             self.leave()

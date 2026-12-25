@@ -341,13 +341,23 @@ impl App {
         if !conflicts.is_empty() {
             let list = conflicts.iter().take(8).map(|c| format!("  {c}")).collect::<Vec<_>>().join("\n");
             let more = if conflicts.len() > 8 { format!("\n  and {} more", conflicts.len() - 8) } else { String::new() };
-            self.dialog = Some(Dialog::new(
-                format!("{branch} conflicts with {into}"),
-                format!(
-                    "Nothing was changed. Both sides edited the same lines in:\n\n{list}{more}\n\nHexcomb can't resolve conflicts yet. One way forward is to ask the agent to bring {into} into its branch first."
-                ),
-                vec![("OK", Then::Close)],
-            ));
+            let title = format!("{branch} conflicts with {into}");
+            let what = format!("Both sides changed the same lines in:\n\n{list}{more}\n\nNothing is changed yet.");
+            if self.repo.as_ref().is_none_or(|r| r.root() != folder) {
+                let t = format!("{what} {into} is checked out in {}. Open Hexcomb there to resolve them.", folder.display());
+                self.dialog = Some(Dialog::new(title, t, vec![("OK", Then::Close)]));
+                return;
+            }
+            let mut body = format!("{what} You can resolve them here one by one, and cancel at any time.");
+            if left > 0 {
+                body += &format!("\n\n{} not reviewed yet.", are(left, "change"))
+            }
+            if loose > 0 {
+                body += &format!("\n{} not committed there, and will not be merged.", are(loose, "file"))
+            }
+            let go = Then::Do(Act::Merge { branch, into, folder, stop: true });
+            let d = Dialog::new(title, body, vec![("Merge and Resolve", go), ("Cancel", Then::Close)]);
+            self.dialog = Some(if left > 0 || loose > 0 { d.careful() } else { d });
             return;
         }
         let mut body = "There are no conflicts.".to_string();
@@ -360,7 +370,7 @@ impl App {
         let d = Dialog::new(
             format!("Merge {branch} into {into}?"),
             body,
-            vec![("Merge", Then::Do(Act::Merge { branch, into, folder })), ("Cancel", Then::Close)],
+            vec![("Merge", Then::Do(Act::Merge { branch, into, folder, stop: false })), ("Cancel", Then::Close)],
         );
         self.dialog = Some(if left > 0 || loose > 0 { d.careful() } else { d })
     }

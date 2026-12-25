@@ -127,6 +127,14 @@ pub struct App {
     pub message_top: usize,
     pub review: ReviewWindow,
     pub commit: CommitWindow,
+    /// A merge or rebase that Git has started and that waits for the user.
+    pub unfinished: Option<hexcomb_git::Unfinished>,
+    /// Files whose conflicts were resolved here since the merge began.
+    pub(crate) resolved: Vec<String>,
+    /// Go to the next conflict as soon as Git's new state is known: one without these, which were just resolved.
+    pub(crate) go_on: Option<Vec<(String, Option<hexcomb_git::Stages>)>>,
+    /// The user knows that a merge is waiting.
+    pub(crate) told: bool,
     pub(crate) next_look: Instant,
     pub(crate) looking: bool,
     pub(crate) first_review: bool,
@@ -209,6 +217,10 @@ impl App {
             file_list: List::default(),
             message_top: 0,
             review: ReviewWindow::default(),
+            unfinished: None,
+            resolved: vec![],
+            go_on: None,
+            told: false,
             next_look: Instant::now(),
             looking: false,
             first_review: true,
@@ -505,8 +517,10 @@ impl App {
     /// Why an action can't be used right now, if it can't.
     pub fn why_not(&self, c: Cmd) -> Option<&'static str> {
         let (file, diff) = (self.tab().is_some_and(|t| t.file().is_some()), self.tab().and_then(Tab::diff));
+        let merge = self.tab().is_some_and(|t| t.merge().is_some());
         let no = |bad: bool, why| bad.then_some(why);
         match c {
+            Cmd::Undo | Cmd::Redo | Cmd::Save if merge => None,
             Cmd::Undo
             | Cmd::Redo
             | Cmd::Cut
@@ -517,6 +531,12 @@ impl App {
             | Cmd::Comment
             | Cmd::Save => no(!file && self.focus != Pane::Message, "Open a file first"),
             Cmd::GoToLine | Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::CloseTab => no(self.tabs.is_empty(), "Open a file first"),
+            Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified if merge => None,
+            Cmd::TakeYours | Cmd::TakeTheirs | Cmd::TakeBoth | Cmd::WritePart => no(!merge, "Open a file with conflicts first"),
+            Cmd::FileYours | Cmd::FileTheirs => no(self.conflicts().next().is_none(), "There are no conflicts to resolve"),
+            Cmd::FinishMerge | Cmd::CancelMerge => {
+                no(!self.unfinished.as_ref().is_some_and(|u| u.what == hexcomb_git::What::Merge), "No merge is waiting to be finished")
+            }
             Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified | Cmd::EditSource | Cmd::Mark => {
                 no(diff.is_none(), "Open a comparison first: choose a commit or some work, then a file")
             }
@@ -534,6 +554,7 @@ impl App {
             | Cmd::CopyComments
             | Cmd::ClearComments
             | Cmd::MergeReviewed
+            | Cmd::Resolve
             | Cmd::Rollback
             | Cmd::Push
             | Cmd::Update
@@ -559,7 +580,8 @@ impl App {
         let (mac, page) = (self.term.mac, self.page(Pane::Editor));
         let writing = self.focus == Pane::Message && self.commit.spot == Spot::Text;
         let is_diff = self.tab().is_some_and(|t| t.diff().is_some());
-        let in_file = self.focus == Pane::Editor && !is_diff && !self.tabs.is_empty();
+        let is_merge = self.tab().is_some_and(|t| t.merge().is_some());
+        let in_file = self.focus == Pane::Editor && !is_diff && !is_merge && !self.tabs.is_empty();
         if in_file || writing {
             if let Some(c) = self.keymap.find(Scope::Text, p) {
                 return self.run(c);
@@ -579,6 +601,15 @@ impl App {
             && let Some(c) = self.keymap.find(Scope::Diff, typed(p))
         {
             return self.run(c);
+        }
+        if self.focus == Pane::Editor && is_merge {
+            let also = |s: Scope, p: Press, all: &[Cmd]| self.keymap.find(s, p).filter(|c| all.contains(c));
+            let c = (self.keymap.find(Scope::Merge, typed(p)))
+                .or_else(|| also(Scope::Diff, typed(p), &[Cmd::Unified]))
+                .or_else(|| also(Scope::Text, p, &[Cmd::Undo, Cmd::Redo]));
+            if let Some(c) = c {
+                return self.run(c);
+            }
         }
         if let Some(c) = self.keymap.find(Scope::Work, p) {
             return self.run(c);
@@ -774,9 +805,13 @@ impl App {
                 self.mode = Mode::Nav { at: self.focus }
             }
             Cmd::Context => {
-                let d = self.tab().is_some_and(|t| t.diff().is_some());
+                let shows = match self.tab().map(|t| &t.body) {
+                    Some(Body::Diff(_)) => menu::Shows::Diff,
+                    Some(Body::Merge(_)) => menu::Shows::Merge,
+                    _ => menu::Shows::File,
+                };
                 self.pointer.menu = None;
-                self.mode = Mode::Menu { root: Root::Here(self.focus, d), path: vec![0] }
+                self.mode = Mode::Menu { root: Root::Here(self.focus, shows), path: vec![0] }
             }
             Cmd::Help => self.mode = Mode::Help { top: 0 },
             Cmd::Quit => self.ask_quit(),
@@ -832,11 +867,17 @@ impl App {
                     "The mouse is off here, so your terminal can use it to select text"
                 })
             }
-            Cmd::Save => {
-                self.save(self.tab, false);
-            }
+            Cmd::Save => match self.tab().filter(|t| t.merge().is_some()).map(|t| t.id) {
+                Some(id) => self.save_merge(id),
+                None => {
+                    self.save(self.tab, false);
+                }
+            },
             Cmd::Undo | Cmd::Redo => {
                 let back = c == Cmd::Undo;
+                if self.focus != Pane::Message && self.merge_mut().is_some() {
+                    return self.take_back(back);
+                }
                 self.text(move |b| {
                     if back {
                         b.undo()
@@ -894,15 +935,28 @@ impl App {
                             d.sel = s
                         }
                     }
+                    if let Body::Merge(m) = &mut self.tabs[i].body {
+                        m.narrow = u;
+                        m.line_up()
+                    }
                 }
                 self.centre()
             }
+            Cmd::TakeYours | Cmd::TakeTheirs | Cmd::TakeBoth => self.decide_here(c),
+            Cmd::WritePart => self.write_part(),
+            Cmd::Resolve => self.resolve_next(),
+            Cmd::FileYours => self.take_files(hexcomb_diff::Side::Ours),
+            Cmd::FileTheirs => self.take_files(hexcomb_diff::Side::Theirs),
+            Cmd::FinishMerge => self.ask_finish(),
+            Cmd::CancelMerge => self.ask_cancel_merge(),
             Cmd::Mark => match self.tab().and_then(Tab::diff).map(|d| &d.source) {
                 Some(Source::Review { .. }) => self.mark_change(true),
                 Some(Source::Work) => self.tick_change(),
                 _ => self.say("This is history. Open work from the Review window to mark it"),
             },
             Cmd::AddComment => self.add_comment(),
+            // In a merge, a conflict without an answer is what needs a look.
+            Cmd::NextToReview if self.focus == Pane::Editor && self.merge_mut().is_some() => self.next_conflict(),
             Cmd::NextToReview => self.next_to_review(),
             Cmd::MarkFile => self.mark_file(),
             Cmd::MarkAll => self.mark_all(),
@@ -1001,6 +1055,7 @@ impl App {
                 crate::DiffLine::Code(r) => r.new.map(|n| d.data.new.line(n)).or(r.old.map(|o| d.data.old.line(o))).map(String::from),
                 crate::DiffLine::Note { text, .. } => Some(text.clone()),
             }),
+            (Pane::Editor, Some(Body::Merge(m))) => m.words(m.sel).first().map(|t| t.to_string()),
             (Pane::Log, _) => self.selected_commit().map(|c| c.id.to_string()),
             (Pane::Details, _) => self.selected_commit().map(|c| format!("{}\n\n{}", c.subject, c.body).trim().to_string()),
             (p, _) => Some(self.row_text(p, self.list_of(p).sel)),
@@ -1038,6 +1093,14 @@ impl App {
                     hit = true
                 }
             }
+            Some(Body::Merge(m)) => {
+                let (n, k) = (m.lines.len(), usize::from(again));
+                let has = |i: &usize| m.words(*i).iter().any(|t| t.to_lowercase().contains(&from));
+                if let Some(i) = (k..n + k).map(|s| if down { (m.sel + s) % n } else { (m.sel + 2 * n - s) % n }).find(has) {
+                    m.sel = i;
+                    hit = true
+                }
+            }
             None => return,
         }
         if hit {
@@ -1058,7 +1121,7 @@ impl App {
             Pane::Log => self.log.graph.len(),
             Pane::Files => self.file_rows.len(),
             Pane::Details => self.selected_commit().map_or(0, |c| c.body.lines().count() + 6),
-            Pane::Editor => self.tab().and_then(Tab::diff).map_or(0, |d| d.lines.len()),
+            Pane::Editor => self.tab().map_or(0, Tab::rows),
             Pane::Message => 0,
         }
     }
@@ -1071,7 +1134,7 @@ impl App {
             Pane::Log => self.log.list,
             Pane::Files => self.file_list,
             Pane::Details => List { sel: self.message_top, ..List::default() },
-            Pane::Editor => List { sel: self.tab().and_then(Tab::diff).map_or(0, |d| d.sel), ..List::default() },
+            Pane::Editor => List { sel: self.tab().filter(|t| t.file().is_none()).map_or(0, Tab::at), ..List::default() },
             Pane::Message => List::default(),
         }
     }
@@ -1110,6 +1173,9 @@ impl App {
             Pane::Editor => {
                 if let Some(d) = self.diff_mut() {
                     d.sel = i
+                }
+                if let Some(m) = self.merge_mut() {
+                    m.sel = i
                 }
             }
             Pane::Message => {}
@@ -1215,7 +1281,13 @@ impl App {
             }
             Event::Tracking(t) => self.tracking = t,
             Event::Moved => self.jobs.push(Job::History),
-            Event::Status(s) => self.status(s),
+            Event::Unfinished(u) => self.unfinished = u,
+            Event::Status(s) => {
+                self.status(s);
+                self.follow_conflicts()
+            }
+            Event::Merge(p, s, r) => self.merge_came(p, s, *r),
+            Event::MergePainted(p, s, c) => self.merge_painted(&p, s, *c),
             Event::Review(r) => self.review_came(r),
             Event::Pulsed { millis } => {
                 self.looking = false;
@@ -1318,6 +1390,33 @@ impl App {
                     self.go(Pane::Commit)
                 }
             }
+            (
+                Act::Resolve { .. } | Act::Take { .. } | Act::Merge { stop: true, .. } | Act::FinishMerge { .. } | Act::CancelMerge { .. },
+                Ok(t),
+            ) => {
+                match &a {
+                    Act::Resolve { path, stages, .. } => {
+                        self.resolved.push(path.clone());
+                        self.go_on = Some(vec![(path.clone(), Some(*stages))])
+                    }
+                    Act::Take { files, .. } => {
+                        self.resolved.extend(files.iter().map(|f| f.0.clone()));
+                        self.go_on = Some(files.iter().map(|f| (f.0.clone(), Some(f.1))).collect())
+                    }
+                    // A merge that went through leaves nothing to go on with.
+                    _ => {
+                        self.resolved.clear();
+                        self.go_on = t.is_empty().then(Vec::new)
+                    }
+                }
+                if !t.is_empty() {
+                    self.say(t)
+                }
+            }
+            // A file that was resolved elsewhere, and is taken as it is.
+            (Act::Stage { paths, on: true }, Ok(_)) if self.conflicts().any(|s| paths.contains(&s.path)) => {
+                self.go_on = Some(self.conflicts().filter(|s| paths.contains(&s.path)).map(|s| (s.path.clone(), s.stages)).collect())
+            }
             (_, Ok(t)) => {
                 if !t.is_empty() {
                     self.say(t)
@@ -1328,7 +1427,8 @@ impl App {
                 let what = match a {
                     Act::Commit { .. } => "The commit didn't go through",
                     Act::Push { .. } => "The push didn't go through",
-                    Act::Merge { .. } | Act::CheckMerge { .. } => "The merge didn't go through",
+                    Act::Merge { .. } | Act::CheckMerge { .. } | Act::FinishMerge { .. } => "The merge didn't go through",
+                    Act::Resolve { .. } | Act::Take { .. } => "The result could not be saved",
                     Act::Switch { .. } => "Could not switch branches",
                     _ => "Git could not do that",
                 };
@@ -1340,7 +1440,16 @@ impl App {
         if !matches!(a, Act::Stage { .. } | Act::StageText { .. }) {
             self.jobs.push(Job::History)
         }
-        if matches!(a, Act::Rollback { .. } | Act::Switch { .. } | Act::Update | Act::Merge { .. }) {
+        if matches!(
+            a,
+            Act::Rollback { .. }
+                | Act::Switch { .. }
+                | Act::Update
+                | Act::Merge { .. }
+                | Act::Take { .. }
+                | Act::Resolve { .. }
+                | Act::CancelMerge { .. }
+        ) {
             self.reload_tree();
             self.jobs.push(Job::Files)
         }

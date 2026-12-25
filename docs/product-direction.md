@@ -39,7 +39,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 3. **Send feedback.** Comment on lines and hand the comments to any agent as text.
 4. **Explore history.** A branch graph, a branch list, and a log you can filter by author, path, text and branch.
 5. **Find anything.** Fast search across file names and file contents.
-6. **Fix and land.** Open a file, make a small edit, commit whole files or single changes, merge when there are no conflicts, and push.
+6. **Fix and land.** Open a file, make a small edit, commit whole files or single changes, merge, resolve conflicts, and push.
 
 **Look and feel:** as close to a JetBrains IDE as a terminal allows, with the same windows in the same places. [The interface design](interface.md) shows it.
 
@@ -57,7 +57,7 @@ Until language intelligence arrives, we won't call Hexcomb a full IDE in public.
 |---|---|---|
 | **1. Review and history** | The first version above, on macOS and Linux | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
 | **2. Windows** | Hexcomb in PowerShell, Command Prompt and Windows Terminal, with an installer of its own | All tests pass on Windows, and the whole path from review to merge has been used there by hand |
-| **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb |
+| **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb. Conflict resolution is built, because people who run several agents need it first |
 | **4. Code intelligence** | Go to definition, find usages and errors for the first languages, started only when needed | Memory limits still hold with language support on |
 
 Getting people to try stage 1 doesn't have to wait for Windows, or the other way round. Both can go on at once.

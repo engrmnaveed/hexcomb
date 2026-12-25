@@ -4,6 +4,7 @@
 //! Nothing here, or below, may depend on a terminal or graphics library.
 mod app;
 mod commit;
+mod conflicts;
 pub mod disk;
 pub mod jobs;
 pub mod keys;
@@ -20,6 +21,7 @@ mod tabs;
 
 pub use app::*;
 pub use commit::*;
+pub use conflicts::*;
 pub use layout::*;
 pub use mouse::*;
 pub use popups::*;
