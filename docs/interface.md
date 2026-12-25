@@ -147,7 +147,7 @@ In Python and PHP, only what is almost certainly wrong counts as an error, such 
 **Go and Swift** are a little different, because their tools need the language itself:
 
 - **Go** must be installed. Your own Go downloads the tool and builds it, about 37 MB. If your Go is older than 1.27, it first gets a newer one for this, another 69 MB. The project needs a `go.mod`.
-- **Swift's** tool comes with Swift, so on a Mac with Apple's developer tools there is nothing to download. It works for packages, which have a `Package.swift`, and not for apps made with Xcode. The first time, it builds the package, which can take minutes. It does that in a folder of Hexcomb's own, so nothing appears in your project. Older versions, such as 6.1, find errors and definitions but don't list usages, so those are found by name.
+- **Swift's** tool comes with Swift, so on a Mac with Apple's developer tools there is nothing to download. It works for packages, which have a `Package.swift`, and not for apps made with Xcode. Building runs code of the project, so Hexcomb offers this only in Git projects that you trust. The first time, it builds the package, which can take minutes. It does that in a folder of Hexcomb's own, so nothing appears in your project. Older versions, such as 6.1, find errors and definitions but don't list usages, so those are found by name.
 - **While they read the project,** the word at the top says so. Until they are done, usages are found by name.
 - **Both download what the project depends on,** as Go and Swift always do.
 

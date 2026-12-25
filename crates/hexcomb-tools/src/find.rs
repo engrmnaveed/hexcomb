@@ -30,7 +30,7 @@ pub struct Found {
 /// Looks for a tool for a folder. `main` is the project's own folder, which may have what an agent's folder doesn't.
 /// `ours` is the program that Hexcomb would download, and its version. The project's own is left out unless `own` is set.
 ///
-/// This never runs anything from the project. It only reads which version is installed there.
+/// `own` means that the user trusts this project. This never runs anything from it, and only reads which version is installed there.
 pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathBuf, String)>) -> Option<Found> {
     let places = || [root, main].into_iter().filter(|_| own).flat_map(folders);
     let there = match tool {
@@ -57,7 +57,8 @@ pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathB
             go()?;
             gopls().and_then(|p| version_of(p, &["version"], "golang.org/x/tools/gopls v")).map(|p| (p, Whose::Computer))
         }
-        Tool::Swift => swift().map(|p| (p, Whose::Computer)),
+        // It runs the project's Package.swift, so it is only for projects that the user said to trust.
+        Tool::Swift => own.then(swift)?.map(|p| (p, Whose::Computer)),
     };
     let ours = || ours.filter(|o| o.0.is_file()).map(|o| (o, Whose::Hexcomb));
     let ((program, version), whose) = there.or_else(ours)?;
@@ -326,6 +327,7 @@ mod tests {
         assert!(covered(Tool::Go, "api/cmd/a.go") && !covered(Tool::Go, "a.go") && !covered(Tool::Go, "web/a.go"));
         assert!(covered(Tool::Swift, "Sources/A/a.swift") && covered(Tool::Python, "a.py"));
         assert!(!is_covered(Tool::Swift, &d.0.join("api"), "a.swift"), "only what is in the project counts");
+        assert!(find(Tool::Swift, &d.0, &d.0, false, None).is_none(), "nobody said to trust this folder");
     }
 
     #[test]
