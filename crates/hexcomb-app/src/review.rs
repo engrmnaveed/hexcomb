@@ -263,11 +263,12 @@ impl App {
             old,
             line: line as u32 + 1,
             code: text.to_string(),
+            row: d.data.papers.as_ref().and_then(|p| if old { &p.old } else { &p.new }.spot(line)).unwrap_or_default(),
             text: String::new(),
             time: self.now(),
         });
         let title = if c.id == 0 { "Add a comment" } else { "Change this comment" };
-        let note = format!("{}, line {}\n{}", c.path, c.line, c.code.trim());
+        let note = format!("{}, {}\n{}", c.path, c.at(), c.code.trim());
         self.dialog =
             Some(Dialog::new(title, note, vec![("Save", Then::Comment(c.clone())), ("Cancel", Then::Close)]).field(Field::lines(&c.text)))
     }

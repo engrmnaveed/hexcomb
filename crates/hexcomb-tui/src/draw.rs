@@ -9,6 +9,8 @@ use hexcomb_app::{
     keys::{Cmd, Scope},
     langs::{Tool, Weight},
     menu::{self, Item},
+    reader::Is,
+    tables::whole,
     text::{Class, clean, width},
     view, when, window, wrap,
 };
@@ -171,6 +173,10 @@ pub fn draw(f: &mut Frame, a: &mut App) {
         Mode::Leads => caret = leads(b, a, full),
         Mode::Tasks { sel } => tasks(b, a, full, *sel),
         Mode::Tools { sel } => tools(b, a, full, *sel),
+        Mode::Record { top } => {
+            let t = record(b, a, full, *top);
+            a.mode = Mode::Record { top: t }
+        }
         Mode::Work if a.offering() => offer(b, a, full),
         Mode::Help { top } => {
             let t = help(b, a, full, *top);
@@ -435,7 +441,17 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
                         Source::Work => "Space tick   ",
                         _ => "",
                     };
-                    format!("{what}F7 next   {} edit   U columns   {nav} navigate ", k(Cmd::EditSource))
+                    if d.data.papers.is_some() {
+                        format!("{what}Enter whole row   F7 next   {} open   U columns   {nav} navigate ", k(Cmd::EditSource))
+                    } else {
+                        format!("{what}F7 next   {} edit   U columns   {nav} navigate ", k(Cmd::EditSource))
+                    }
+                }
+                Some(Body::File(f)) if let Some(v) = &f.table => {
+                    let line = f.buffer.caret.line;
+                    let row = v.paper.spot(line).map_or(String::new(), |s| format!("{}   ", cut(&clean(&s), 40)));
+                    let enter = if v.paper.number(line).is_some() { "Enter whole row   " } else { "" };
+                    format!("{row}{enter}{}   {nav} navigate ", v.kind.name())
                 }
                 Some(Body::File(f)) => {
                     let p = f.buffer.caret;
@@ -1118,12 +1134,17 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         merge(b, a, i, focus);
         return None;
     }
+    if let Some(n) = a.tabs[tab].file().and_then(|f| a.no_tables(f.table.as_ref()?)) {
+        told(b, i, n);
+        return None;
+    }
     let t = &mut a.tabs[tab];
     let Body::File(f) = &mut t.body else { return None };
     let lines = f.buffer.lines();
-    let gutter = (lines.len().to_string().len() + 3).max(6) as u16;
+    let highest = f.table.as_ref().map_or(lines.len() as u64, |v| v.paper.highest());
+    let gutter = (highest.to_string().len() + 3).max(6) as u16;
     let room = w.saturating_sub(gutter as usize + 1).max(1);
-    if let Some(why) = f.why
+    if let Some(why) = f.why.filter(|_| f.table.is_none())
         && lines.len() == 1
         && lines[0].is_empty()
     {
@@ -1133,7 +1154,14 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
     let caret = f.buffer.caret;
     let col = width(&lines[caret.line][..caret.at]);
     let mut line = caret.line;
-    let range = view(&mut line, &mut t.top, &mut t.loose, lines.len(), h);
+    let mut range = view(&mut line, &mut t.top, &mut t.loose, lines.len(), h);
+    // The names of the columns stay in sight.
+    let above = |top: usize| f.table.as_ref().filter(|_| h > 2)?.paper.head_above(top);
+    if above(t.top).is_some() && line == t.top && t.loose.is_none() {
+        t.top -= 1;
+        range = t.top..(t.top + h).min(lines.len())
+    }
+    let head = above(t.top);
     if t.loose.is_none() {
         if col < t.side {
             t.side = col.saturating_sub(4)
@@ -1145,11 +1173,15 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
     let sel = f.buffer.selection();
     for (y, k) in range.clone().enumerate() {
         let yy = i.y + y as u16;
+        let k = head.filter(|_| y == 0).unwrap_or(k);
         a.pointer.hot(area(R::new(i.x, yy, gutter.min(i.width), 1)), Target::Text(Pane::Editor, k, NONE));
         a.pointer.hot(area(R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1)), Target::Text(Pane::Editor, k, t.side));
         let here = k == caret.line;
         if here && focus {
             b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(c(0x21242b)))
+        }
+        if y == 0 && head.is_some() {
+            b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(REST))
         }
         let wrong = f.wrong(k);
         let alarm = alarm(&wrong);
@@ -1160,7 +1192,11 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         } else {
             s(FAINT)
         };
-        put(b, i.x, yy, gutter, Span::styled(format!("{:>1$} ", k + 1, gutter as usize - 2), number));
+        let shown = match &f.table {
+            Some(v) => v.paper.number(k).map_or(String::new(), |n| n.to_string()),
+            None => (k + 1).to_string(),
+        };
+        put(b, i.x, yy, gutter, Span::styled(format!("{shown:>0$} ", gutter as usize - 2), number));
         if let Some(c) = alarm {
             put(b, i.x + gutter - 1, yy, 1, Span::styled(if c == HONEY { "!" } else { "✗" }, s(c)))
         }
@@ -1172,8 +1208,21 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         .then(|| (i.x + gutter + (col - t.side) as u16, i.y + (caret.line - t.top) as u16))
 }
 
+/// Says why there is nothing to see, and what the user can do about it.
+fn told(b: &mut Buffer, i: R, (why, then): (String, String)) {
+    let lines = wrap(&why, i.width.saturating_sub(2).max(1) as usize).into_iter().map(|l| (l, TEXT)).chain([(then, DIM)]);
+    for (y, (l, c)) in lines.take(i.height as usize).enumerate() {
+        put(b, i.x + 1, i.y + y as u16, i.width.saturating_sub(1), Span::styled(l, s(c)))
+    }
+}
+
 fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
     let (w, h, tab) = (i.width as usize, i.height as usize, a.tab);
+    if a.tabs[tab].diff().is_some_and(|d| d.ready && d.data.needs_reader)
+        && let Some(n) = a.no_reader()
+    {
+        return told(b, i, n);
+    }
     let t = &mut a.tabs[tab];
     let Body::Diff(d) = &mut t.body else { return };
     if !d.ready {
@@ -1204,14 +1253,48 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             return;
         }
     }
+    // A change far to the right of a wide table comes into view.
+    if std::mem::take(&mut d.arrived)
+        && let Some(p) = d.data.papers.as_deref()
+        && let Some(DiffLine::Code(r)) = d.lines.get(d.sel)
+        && let Some(c) = r.change.map(|c| &d.data.changes[c]).filter(|c| c.old.len() == c.new.len())
+    {
+        let k = r.old.map(|o| o - c.old.start).or(r.new.map(|n| n - c.new.start)).unwrap_or(0);
+        let place = p.marks(c.old.start + k, c.new.start + k).and_then(|(x, y)| {
+            let at = |m: Vec<Range<usize>>, l: &str| m.first().map(|m| (width(&l[..m.start]), width(&l[..m.end])));
+            at(y, d.data.new.line(c.new.start + k)).or(at(x, d.data.old.line(c.old.start + k)))
+        });
+        if let Some((from, to)) = place {
+            let half = if !d.unified && w >= 60 { (w - 3) / 2 } else { w.saturating_sub(3) };
+            let room = half.saturating_sub(p.old.highest().max(p.new.highest()).to_string().len().max(3) + 2);
+            t.side = if to <= room { 0 } else { from.saturating_sub(room.saturating_sub(to - from) / 2) }
+        }
+    }
     let t_side = t.side;
-    let digits = d.data.old.lines().max(d.data.new.lines()).to_string().len().max(3);
+    let papers = d.data.papers.as_deref();
+    let highest = papers.map_or(d.data.old.lines().max(d.data.new.lines()) as u64, |p| p.old.highest().max(p.new.highest()));
+    let digits = highest.to_string().len().max(3);
     let two = !d.unified && w >= 60;
     let n = d.lines.len();
-    let range = view(&mut d.sel, &mut t.top, &mut t.loose, n, h);
+    let mut range = view(&mut d.sel, &mut t.top, &mut t.loose, n, h);
+    // The names of the columns stay in sight.
+    let above = |top: usize| -> Option<usize> {
+        let p = papers.filter(|_| h > 2)?;
+        let DiffLine::Code(r) = d.lines[top..].iter().find(|l| matches!(l, DiffLine::Code(_)))? else { return None };
+        let side = r.new.is_some();
+        let head = if side { p.new.head_above(r.new?) } else { p.old.head_above(r.old?) }?;
+        d.lines[..top].iter().rposition(|l| matches!(l, DiffLine::Code(r) if if side { r.new } else { r.old } == Some(head)))
+    };
+    if n > 0 && above(t.top).is_some() && d.sel == t.top && t.loose.is_none() {
+        t.top -= 1;
+        range = t.top..(t.top + h).min(n)
+    }
+    let head = if n > 0 { above(t.top) } else { None };
     let now = d.change();
     for (y, k) in range.enumerate() {
         let yy = i.y + y as u16;
+        let pinned = y == 0 && head.is_some();
+        let k = head.filter(|_| pinned).unwrap_or(k);
         let here = k == d.sel && focus;
         a.pointer.hot(area(R::new(i.x, yy, i.width, 1)), Target::Row(Pane::Editor, k));
         let r = match &d.lines[k] {
@@ -1257,7 +1340,10 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
         };
         let marks = |old: bool| -> Vec<(Range<usize>, Style)> {
             let (Some(me), Some(other)) = (if old { r.old } else { r.new }, partner(old)) else { return vec![] };
-            let (x, z) = if old {
+            let cells = papers.and_then(|p| if old { p.marks(me, other) } else { p.marks(other, me) });
+            let (x, z) = if let Some(m) = cells {
+                m
+            } else if old {
                 hexcomb_app::diff::words(d.data.old.line(me), d.data.new.line(other))
             } else {
                 hexcomb_app::diff::words(d.data.old.line(other), d.data.new.line(me))
@@ -1288,7 +1374,7 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             ),
         };
         let mut half = |x: u16, w: u16, old: bool, bg: Option<Color>| {
-            if let Some(bg) = bg {
+            if let Some(bg) = bg.or(pinned.then_some(REST)) {
                 b.set_style(R::new(x, yy, w, 1), Style::new().bg(bg))
             }
             let Some(n) = (if old { r.old } else { r.new }) else { return };
@@ -1302,7 +1388,11 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             } else {
                 s(FAINT)
             };
-            put(b, x, yy, g.min(w), Span::styled(format!("{:>digits$} ", n + 1), number));
+            let shown = match papers {
+                Some(p) => if old { &p.old } else { &p.new }.number(n).map_or(String::new(), |n| n.to_string()),
+                None => (n + 1).to_string(),
+            };
+            put(b, x, yy, g.min(w), Span::styled(format!("{shown:>digits$} "), number));
             if w > g {
                 let mut marks = marks(old);
                 marks.extend(wrong.iter().rev().map(|w| (w.at.clone(), broken(w))));
@@ -2054,6 +2144,53 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
     top
 }
 
+/// One row with all of its values. In a comparison, those that changed stand next to what they were.
+fn record(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
+    let Some(r) = a.record() else { return 0 };
+    let w = 100.min(full.width.saturating_sub(4));
+    let name = r.fields.iter().map(|f| width(&clean(&f.name))).max().unwrap_or(0).clamp(4, 28);
+    let room = (w as usize).saturating_sub(name + 8).max(10);
+    let mut l: Vec<Line> = vec![];
+    for f in &r.fields {
+        let parts = match (&f.old, &f.new) {
+            (_, Some(v)) if !f.changed() => vec![(" ", TEXT, v, None)],
+            (old, new) => {
+                old.iter().map(|v| ("-", RED, v, new.as_ref())).chain(new.iter().map(|v| ("+", GREEN, v, old.as_ref()))).collect()
+            }
+        };
+        let mut first = true;
+        for (sign, colour, v, other) in parts {
+            let colour = if v.is == Is::Null && !f.changed() { DIM } else { colour };
+            for (n, t) in wrap(&whole(v, other), room).into_iter().enumerate() {
+                let label = if std::mem::take(&mut first) { cut(&clean(&f.name), name) } else { String::new() };
+                l.push(
+                    vec![
+                        Span::styled(format!(" {}  ", fit(&label, name)), s(if f.changed() { HONEY } else { BLUE })),
+                        Span::styled(format!("{} ", if n == 0 { sign } else { " " }), s(colour)),
+                        Span::styled(t, s(colour)),
+                    ]
+                    .into(),
+                )
+            }
+        }
+    }
+    let i = popup(
+        b,
+        a,
+        centred(full, w, (l.len() as u16 + 4).min(full.height.saturating_sub(2))),
+        &format!(" {} ", cut(&clean(&r.title), w as usize - 6)),
+    );
+    let h = i.height.saturating_sub(2) as usize;
+    let top = top.min(l.len().saturating_sub(h));
+    let more = l.len() > top + h;
+    for (y, line) in l.into_iter().skip(top).take(h).enumerate() {
+        put(b, i.x, i.y + y as u16, i.width, line)
+    }
+    let hint = format!(" {}←→ other rows   C copies   Esc back", if more { "↓ more   " } else { "" });
+    put(b, i.x, i.bottom().saturating_sub(1), i.width, Span::styled(hint, s(DIM)));
+    top
+}
+
 /// A stand-in for a symbol that the fonts of the classic Windows console don't have.
 pub fn plainer(symbol: &str) -> Option<&'static str> {
     Some(match symbol {
@@ -2068,6 +2205,8 @@ pub fn plainer(symbol: &str) -> Option<&'static str> {
         "✎" => "¶",
         "⌕" => "»",
         "⟳" => "~",
+        "⏎" => "¶",
+        "⋯" => "…",
         "↗" => "↑",
         "↙" => "↓",
         "▎" => "▌",

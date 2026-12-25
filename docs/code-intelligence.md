@@ -100,7 +100,7 @@ These are the sizes for a Mac. They have colours, outlines, definitions and usag
 - **Hexcomb doesn't ask, but it always tells you.** The bottom line shows `Getting Kotlin, 1.2 MB`, and says when it is done.
 - **Once is enough.** A grammar is kept in Hexcomb's own folder, for all projects. Uninstalling Hexcomb removes it.
 - **Without internet,** such files stay plain. Hexcomb says so once and tries again the next time you start it. The list of background tasks can try it sooner.
-- **You can turn it off** with **View › Download Grammars On or Off**, for computers that must not download anything.
+- **You can turn it off** with **View › Automatic Downloads On or Off**, for computers that must not download anything.
 - **It is as safe as Hexcomb itself.** We build each grammar from its makers' code and publish it with our releases. Hexcomb contains the address and checksum of each one. Nothing in a project can change them.
 
 **This changed a promise.** Until 0.3.0, our README said that Hexcomb never uses the network unless you fetch, update or push. Since 0.4.0 it names this one exception.

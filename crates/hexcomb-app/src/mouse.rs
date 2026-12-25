@@ -177,6 +177,7 @@ impl App {
                 }
             }
         }
+        self.mind_reader()
     }
 
     /// Whether the windows can be reached, with nothing open over them.
@@ -302,7 +303,7 @@ impl App {
                     _ => self.mode = Mode::Work,
                 };
             }
-            Mode::Help { .. } => {
+            Mode::Help { .. } | Mode::Record { .. } => {
                 if target != Some(Target::Popup) {
                     self.mode = Mode::Work
                 }
@@ -334,10 +335,18 @@ impl App {
                     if p == Pane::Commit { self.toggle_file() } else { self.enter() }
                 }
             }
-            Target::Text(p, line, side) => self.click_text(p, line, column(side, x, r.x), times, shift),
+            Target::Text(p, line, side) => {
+                self.click_text(p, line, column(side, x, r.x), times, shift);
+                if times == 2 && p == Pane::Editor && self.table_enter() {
+                    self.pointer.drag = None
+                }
+            }
             Target::Code(i, old, side) => {
                 self.enter_pane(Pane::Editor);
                 self.select(i);
+                if times == 2 && self.table_enter() {
+                    return;
+                }
                 self.point_at_word(i, old, column(side, x, r.x))
             }
             Target::Mark(i) => {
@@ -536,7 +545,7 @@ impl App {
                 self.note = note;
                 return;
             }
-            Mode::Help { top } => return *top = top.saturating_add_signed(by as isize),
+            Mode::Help { top } | Mode::Record { top } => return *top = top.saturating_add_signed(by as isize),
             Mode::Work | Mode::Nav { .. } => {}
         }
         let to = |top: &mut usize| *top = top.saturating_add_signed(by as isize);

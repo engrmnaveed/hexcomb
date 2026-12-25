@@ -118,7 +118,7 @@ Your version is on the left and theirs on the right. The result grows in the mid
 
 It works in Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts. Markdown files have an outline too.
 
-**Kotlin, Scala, C#, Ruby, Dart and SQL** work the same way, but their grammars aren't part of Hexcomb. When a project has such files, Hexcomb gets the grammar in the background, 1 to 2 MB each, and only once for all projects. The files open at once and stay plain until then. **View › Download Grammars On or Off** stops that.
+**Kotlin, Scala, C#, Ruby, Dart and SQL** work the same way, but their grammars aren't part of Hexcomb. When a project has such files, Hexcomb gets the grammar in the background, 1 to 2 MB each, and only once for all projects. The files open at once and stay plain until then. **View › Automatic Downloads On or Off** stops that.
 
 ### Syntax errors
 
@@ -168,6 +168,33 @@ In Python and PHP, only what is almost certainly wrong counts as an error, such 
 - **An agent's folder needs no build of its own.** Hexcomb takes the project's and changes the paths.
 - **In headers it is careful.** Many work only after another header. If something looks unknown there, Hexcomb shows no errors in that file at all.
 - **clangd's notes** go into a folder of Hexcomb's own, not into your project.
+
+## Databases and spreadsheets
+
+![What an agent changed in a database](images/tables.png)
+
+SQLite databases and Excel files (`.xlsx`, `.xlsm`, `.xlsb` and `.xls`) open like any other file. A comparison shows only the tables that differ, and in them the rows that changed, with a few around them. That works in the Review window, in the Commit window and for every commit in the log.
+
+| Key | What it does |
+|---|---|
+| **Enter** on a row | Show all of it, with long values in full. In a comparison, values that changed stand below what they were |
+| **Left** and **Right**, in that window | The row before or after |
+| **Enter** on “more rows” | Show more of a large table |
+| **Ctrl+F12** or **Ctrl+L** | List the tables or sheets, and go to one |
+| **Ctrl+G** | Go to a row by its number |
+| **F4**, in a comparison | Go to the same row in the file |
+
+- **Hexcomb only looks.** It never changes these files, and nothing in them can start a program.
+- **A database in use isn't disturbed.** What another program has saved is shown, even if it isn't in the main file yet. A comparison shows the file as Git sees it, and says if there is something newer.
+- **Rows are matched by their key,** so a new row at the top doesn't make all others look changed. Tables without a key and sheets are compared like the lines of a text.
+- **A new column is told once.** Rows count as changed only if they have something in it other than the default.
+- **Reviewing works as it does for code:** mark changes, and only what changes afterwards comes back. A comment for an agent names the table and the row.
+- **They are committed as a whole,** because Git can't store half of a database.
+- **How a database is made** counts too: changed tables, indexes, views and triggers come first. In a spreadsheet, the formulas and macros are compared as well.
+
+**Large files:** a table shows its first 400 and last 100 rows until you ask for more, or fewer if there are many tables. A comparison lists up to 500 changed rows per table and counts the rest. Files over 100 MB open, but can't be compared.
+
+**What reads them is a program of its own,** 2 MB to download. Hexcomb gets it in the background when a project has such files, and only once for all projects. **View › Automatic Downloads On or Off** stops that. Then Hexcomb asks when you open such a file.
 
 ## What is loading
 

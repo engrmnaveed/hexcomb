@@ -102,6 +102,8 @@ Syntax errors are marked while you type, and next to the agent that left them.
 
 **Languages:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts are part of Hexcomb. For Kotlin, Scala, C#, Ruby, Dart and SQL, it gets a small grammar by itself when a project needs it. [What works in which language](docs/interface.md#finding-your-way-in-code)
 
+**Databases and spreadsheets:** SQLite databases and Excel files open like any other file, and a review shows which rows an agent changed in them. Hexcomb gets the small program that reads them when a project has such files. [How it works](docs/interface.md#databases-and-spreadsheets)
+
 **Exact answers, if you want them:** in TypeScript, JavaScript, Python, PHP, Go, Swift, Rust, C and C++ projects, Hexcomb offers the language's own tool. It finds wrong types and unknown names while you type and while you review, and always the right definition. Nothing is downloaded or started before you say yes. [How it works](docs/interface.md#exact-answers-from-the-languages-own-tools)
 
 ## The keys to know
@@ -127,7 +129,7 @@ Most actions have more than one key, because terminals and other tools keep some
 - **Opening a project runs nothing from it.** Until you trust it, you can look but not change anything with Git.
 - **It uses your own Git for every change,** so your hooks, signing and settings apply.
 - **It asks before anything that is hard to undo,** and keeps copies of files it rolls back.
-- **It uses the network only** when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off. A language's own tool comes only after you said yes, and some of them get the packages that your project needs. There is no tracking, and no checking for new versions.
+- **It uses the network only** when you fetch, update or push, and to get the grammar for a language it doesn't have yet, or what reads databases and spreadsheets. It tells you when it does, and you can turn that off. A language's own tool comes only after you said yes, and some of them get the packages that your project needs. There is no tracking, and no checking for new versions.
 
 ## More about installing
 

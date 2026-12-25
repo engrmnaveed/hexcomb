@@ -1,0 +1,27 @@
+[package]
+name = "hexcomb-reader"
+description = "The program that reads databases and spreadsheets for Hexcomb, downloaded when a project has some"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+calamine = "0.41.0"
+cap = "0.1.2"
+hexcomb-tables = { version = "0.8.0", path = "../hexcomb-tables" }
+imara-diff = "0.2.0"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "serialize"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+hexcomb-app = { path = "../hexcomb-app" }
+hexcomb-tui = { path = "../hexcomb-tui" }
+ratatui = "0.30.2"
+sha2 = "0.11.3"
+zlib-rs = "0.6.10"

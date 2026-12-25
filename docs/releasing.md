@@ -12,7 +12,7 @@ One short command: with curl or wget on macOS and every Linux, and with PowerShe
 | Short address for Windows, `16xlabs.com/hexcomb.ps1` | The same kind of redirect, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.ps1` |
 | Installers | [`scripts/install.sh`](../scripts/install.sh) and [`scripts/install.ps1`](../scripts/install.ps1), published with every release |
 | Programs | Six per release: macOS, Linux and Windows, each for Intel or AMD and for ARM |
-| Rust packages | All ten crates on [crates.io](https://crates.io), once a token is set up |
+| Rust packages | All eleven crates on [crates.io](https://crates.io), once a token is set up |
 
 The redirects always lead to the latest release, so they never need changing. **Check them before you share a command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
 
@@ -44,7 +44,9 @@ The grammars that Hexcomb downloads by itself have releases of their own, such a
 3. Put the `grammars.json` from that release into `crates/hexcomb-app/`. It has the size and checksum of every file. Until it is there, Hexcomb downloads nothing.
 4. Release Hexcomb.
 
-`scripts/grammars.sh` builds them for one system. This tries them the way Hexcomb uses them:
+**The reader** for databases and spreadsheets works the same way, with tags such as `reader-1` and 6 files. Its number is `VERSION` in `crates/hexcomb-tables/src/lib.rs`, and it also stands in `crates/hexcomb-app/reader.json` and in `Pack::file` in `crates/hexcomb-text/src/colours.rs`. A test checks that they agree. `scripts/reader.sh` builds it for one system.
+
+`scripts/grammars.sh` builds the grammars for one system. This tries them the way Hexcomb uses them:
 
 ```bash
 HEXCOMB_PACKS=../../dist/grammars cargo test -p hexcomb-tui --test grammars -- --ignored

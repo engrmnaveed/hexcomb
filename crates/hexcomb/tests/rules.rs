@@ -22,9 +22,18 @@ fn uses(name: &str) -> BTreeSet<(String, String)> {
 #[test]
 fn nothing_below_the_interface_knows_about_a_screen() {
     let has = |c: &str, what: &str| uses(c).iter().any(|p| p.0 == what);
-    for c in
-        ["hexcomb-app", "hexcomb-tools", "hexcomb-code", "hexcomb-review", "hexcomb-git", "hexcomb-search", "hexcomb-text", "hexcomb-diff"]
-    {
+    for c in [
+        "hexcomb-app",
+        "hexcomb-tools",
+        "hexcomb-code",
+        "hexcomb-review",
+        "hexcomb-git",
+        "hexcomb-search",
+        "hexcomb-tables",
+        "hexcomb-text",
+        "hexcomb-diff",
+        "hexcomb-reader",
+    ] {
         for screen in ["ratatui", "ratatui-core", "crossterm", "gpui", "winit", "wgpu", "hexcomb-tui"] {
             assert!(!has(c, screen), "{c} must not depend on {screen}");
         }
@@ -51,6 +60,8 @@ fn every_dependency_has_a_licence_we_can_ship() {
     assert!(used.len() > 100, "this check must be able to see dependencies");
     used.extend(uses("hexcomb-grammar"));
     assert!(used.iter().any(|p| p.0 == "tree-sitter-kotlin-sg"), "the grammars that are downloaded count too");
+    used.extend(uses("hexcomb-reader"));
+    assert!(used.iter().any(|p| p.0 == "libsqlite3-sys"), "and so does the reader");
     // One choice is enough where a licence offers several, and all parts are needed where it joins them.
     let plain = |s: &str| s.replace(['(', ')'], "").trim().to_string();
     let fine = |l: &str| l.replace('/', " OR ").split(" OR ").any(|o| o.split(" AND ").all(|a| FINE.contains(&plain(a).as_str())));

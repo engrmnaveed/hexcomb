@@ -1,9 +1,10 @@
 name: Release grammars
 
-# Pushing a tag such as grammars-1 publishes the grammars that Hexcomb downloads. docs/releasing.md has the steps.
+# Pushing a tag such as grammars-1 publishes the grammars that Hexcomb downloads. A tag such as reader-1 publishes what reads
+# databases and spreadsheets. docs/releasing.md has the steps.
 on:
   push:
-    tags: ['grammars-[0-9]*']
+    tags: ['grammars-[0-9]*', 'reader-[0-9]*']
 
 permissions:
   contents: read
@@ -33,26 +34,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Six grammars for six systems, or the reader for each of them.
       - run: |
-          version=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);$/\1/p' crates/hexcomb-code/src/grammars.rs)
-          test "$GITHUB_REF_NAME" = "grammars-$version" || { echo "The tag is $GITHUB_REF_NAME, but the code says $version."; exit 1; }
+          case $GITHUB_REF_NAME in
+              grammars-*) what=grammars from=crates/hexcomb-code/src/grammars.rs count=36 ;;
+              *) what=reader from=crates/hexcomb-tables/src/lib.rs count=6 ;;
+          esac
+          version=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);$/\1/p' $from)
+          test "$GITHUB_REF_NAME" = "$what-$version" || { echo "The tag is $GITHUB_REF_NAME, but the code says $version."; exit 1; }
+          echo "WHAT=$what" >>"$GITHUB_ENV"
+          echo "COUNT=$count" >>"$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: grammars-*
-          path: dist/grammars
+          pattern: ${{ env.WHAT }}-*
+          path: dist/files
           merge-multiple: true
-      # Six grammars for six systems. This also compares every file with its checksum.
+      # This also compares every file with its checksum.
       - run: |
           from=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/
-          python3 scripts/pack-grammar.py --list dist/grammars "$from" >grammars.json
-          test "$(jq '.files | length' grammars.json)" = 36
-          test "$(find dist/grammars -name '*.gz' | wc -l)" = 36
+          python3 scripts/pack-grammar.py --list dist/files "$from" >"$WHAT.json"
+          test "$(jq '.files | length' "$WHAT.json")" = "$COUNT"
+          test "$(find dist/files -name '*.gz' | wc -l)" = "$COUNT"
       # Lets anyone check that a download was built here, from this repository.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/grammars/*.gz
+          subject-path: dist/files/*.gz
       # It must never become the latest release, because the install command takes whatever that is.
       - run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Grammars ${GITHUB_REF_NAME#grammars-}" \
-            --notes "Grammars that Hexcomb downloads by itself when a project needs them. There is nothing to install here." \
-            dist/grammars/*.gz grammars.json
+          case $WHAT in
+              grammars) title="Grammars ${GITHUB_REF_NAME#*-}" notes="Grammars that Hexcomb downloads by itself when a project needs them." ;;
+              *) title="Reader ${GITHUB_REF_NAME#*-}" notes="What reads databases and spreadsheets for Hexcomb, which downloads it when a project needs it." ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$title" \
+            --notes "$notes There is nothing to install here." dist/files/*.gz "$WHAT.json"

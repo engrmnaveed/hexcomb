@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-for name in text diff git search code tools review app tui ''; do
+for name in text tables diff git search code tools review app tui ''; do
     name=hexcomb${name:+-$name}
     tries=0
     until

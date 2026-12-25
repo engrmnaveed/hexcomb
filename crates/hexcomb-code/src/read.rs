@@ -78,6 +78,13 @@ pub struct Item {
     pub promise: bool,
     pub(crate) start: usize,
 }
+impl Item {
+    /// Something in a text that Hexcomb wrote itself. Its name starts its first line.
+    pub fn new(name: String, kind: Kind, lines: Range<usize>) -> Item {
+        let (line, at) = (lines.start, 0..name.len());
+        Item { name, kind, line, at, lines, depth: 0, owner: None, inner: false, promise: false, start: 0 }
+    }
+}
 
 /// A place that breaks the rules of the language.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
-//! Gets grammars from our releases, and the languages' tools from their makers. Grammars are the only thing that Hexcomb downloads
-//! without being told to. Tools come only after the user said yes. The interface hears everything that happens here.
+//! Gets grammars and the reader for databases and spreadsheets from our releases, and the languages' tools from their makers. Only the
+//! first two are downloaded without being told to. Tools come only after the user said yes. The interface hears everything that
+//! happens here.
 //!
 //! The address and the checksum of every file are part of Hexcomb. Nothing in a project can change them. The system's own `curl`
 //! or `wget` does the work, as in our installer, so the user's proxy and certificates count.
@@ -24,6 +25,9 @@ pub struct Shop {
     /// The address that comes before the name of a file.
     from: String,
     files: HashMap<String, File>,
+    /// Other releases have addresses of their own.
+    #[serde(default)]
+    also: Vec<Shop>,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct File {
@@ -36,27 +40,32 @@ struct File {
 impl Shop {
     /// The one that Hexcomb was made with.
     pub fn ours() -> Shop {
-        serde_json::from_str(include_str!("../grammars.json")).unwrap_or_default()
+        let read = |t| serde_json::from_str::<Shop>(t).unwrap_or_default();
+        Shop { also: vec![read(include_str!("../reader.json"))], ..read(include_str!("../grammars.json")) }
+    }
+    /// A file, and the address of the release that has it.
+    fn find(&self, name: &str) -> Option<(&File, &str)> {
+        self.files.get(name).map(|f| (f, self.from.as_str())).or_else(|| self.also.iter().find_map(|s| s.find(name)))
     }
     fn name(p: Pack) -> String {
         format!("{}-{}-{}.gz", p.id(), std::env::consts::OS, std::env::consts::ARCH)
     }
     /// How large the download for this computer is, if there is one.
     pub fn size(&self, p: Pack) -> Option<u64> {
-        self.files.get(&Self::name(p)).map(|f| f.size)
+        self.find(&Self::name(p)).map(|f| f.0.size)
     }
 
     /// Downloads a grammar, checks it, and puts its program in place. `so_far` hears about the progress.
     pub fn fetch(&self, p: Pack, program: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
         let name = Self::name(p);
-        let file = self.files.get(&name).ok_or("there is none for this kind of computer")?;
+        let (file, from) = self.find(&name).ok_or("there is none for this kind of computer")?;
         let folder = program.parent().ok_or("there is no place to keep it")?;
         let trouble = |e: io::Error| format!("it could not be saved: {e}");
         fs::create_dir_all(folder).map_err(trouble)?;
         // Two windows of Hexcomb may fetch the same file at the same time.
         let part = folder.join(format!(".{}-{}", p.id(), std::process::id()));
         let _clean = Remove(&part);
-        load(&format!("{}{name}", self.from), &part, file.size, stop, so_far)?;
+        load(&format!("{from}{name}"), &part, file.size, stop, so_far)?;
         let packed = fs::read(&part).map_err(trouble)?;
         if hex(&Sha256::digest(&packed)) != file.sha256 {
             return Err("what arrived is not what we published, so it was thrown away".into());

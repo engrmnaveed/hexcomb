@@ -59,7 +59,7 @@ Until language intelligence arrives, we won't call Hexcomb a full IDE in public.
 | **2. Windows** | Hexcomb in PowerShell, Command Prompt and Windows Terminal, with an installer of its own | All tests pass on Windows, and the whole path from review to merge has been used there by hand |
 | **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb. Conflict resolution is built, because people who run several agents need it first |
 | **4. Code intelligence** | Two levels: definitions, usages, outlines and syntax errors for every project at once, and a language's own tool for those who want exact answers. [The plan](code-intelligence.md) | Memory limits still hold with language support on. The first level is built, because it helps with reviewing |
-| **5. More kinds of files** | Looking into SQLite databases, spreadsheets, documents and PDFs, above all to see what an agent changed in them | To be decided |
+| **5. More kinds of files** | Looking into SQLite databases and Excel files, above all to see what an agent changed in them | It is built. We don't plan to show other kinds of files, such as PDFs or Word documents |
 
 Getting people to try stage 1 doesn't have to wait for Windows, or the other way round. Both can go on at once.
 
@@ -73,7 +73,7 @@ The price is that Hexcomb is limited to what terminals can show. Text has one si
 
 ### Databases
 
-Hexcomb will only look into SQLite databases, because those are files in the project like any other. Connecting to database servers is a different job with its own needs, so it would be a separate product.
+Hexcomb only looks into SQLite databases, because those are files in the project like any other. Connecting to database servers is a different job with its own needs, so it would be a separate product.
 
 ## What we promise
 

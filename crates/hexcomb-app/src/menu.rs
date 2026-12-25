@@ -52,6 +52,9 @@ pub enum Shows {
     File,
     Diff,
     Merge,
+    /// A database or a spreadsheet, or a comparison of two versions of one.
+    Table,
+    TableDiff,
 }
 
 pub static MENUS: &[(&str, &[Item])] = &[
@@ -101,6 +104,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::Restore),
             Line,
             Run(Cmd::Unified),
+            Run(Cmd::WholeRow),
             Run(Cmd::Mouse),
             Run(Cmd::Tasks),
             Run(Cmd::Tools),
@@ -217,6 +221,20 @@ pub fn here(p: Pane, shows: Shows) -> &'static [Item] {
             Line,
             Run(Cmd::Save),
             Run(Cmd::CancelMerge),
+        ],
+        Pane::Editor if shows == Shows::Table => {
+            &[Run(Cmd::WholeRow), Run(Cmd::Structure), Line, Run(Cmd::Copy), Run(Cmd::Find), Run(Cmd::GoToLine), Line, Run(Cmd::Reload)]
+        }
+        Pane::Editor if shows == Shows::TableDiff => &[
+            Run(Cmd::WholeRow),
+            Line,
+            Run(Cmd::Mark),
+            Run(Cmd::AddComment),
+            Line,
+            Run(Cmd::NextDiff),
+            Run(Cmd::PrevDiff),
+            Run(Cmd::EditSource),
+            Run(Cmd::Unified),
         ],
         Pane::Editor if shows == Shows::Diff => &[
             Run(Cmd::Definition),

@@ -3,6 +3,8 @@ use crate::{
     disk,
     fetch::Shop,
     leads::{self, Ask},
+    paper::{Paper, Papers},
+    tables::{self, Version},
     tools::{Checked, Order, Toolbox},
 };
 use hexcomb_code::{Answer, Grammars, Item, Mistake, Place};
@@ -72,6 +74,13 @@ pub enum Job {
         /// The file within its folder, and the commit that is checked out there if it isn't the project's own.
         path: String,
         tip: Option<Id>,
+    },
+    /// Reads a database or a spreadsheet.
+    Tables {
+        tab: u64,
+        kind: hexcomb_tables::Kind,
+        full: PathBuf,
+        more: Vec<(String, usize)>,
     },
     /// Follows a name to where it is defined or used.
     Ask(Box<Ask>),
@@ -213,6 +222,10 @@ pub struct Compared {
     pub mixed: bool,
     /// Why there are no lines to show, if so.
     pub why: Option<String>,
+    /// What the lines are, if they come from a database or a spreadsheet. Such a file can only be committed as a whole.
+    pub papers: Option<Box<Papers>>,
+    /// Nobody can look inside before the reader is here.
+    pub needs_reader: bool,
 }
 
 #[derive(Debug)]
@@ -259,6 +272,8 @@ pub enum Event {
     /// How much of a grammar has arrived, in bytes.
     Fetching(Pack, u64),
     Fetched(Pack, Result<(), String>),
+    /// The lines of a database or a spreadsheet.
+    Tables(u64, Box<Result<Paper, String>>),
     Ignored(Vec<String>),
     Details(Id, Result<Vec<FileChange>, String>),
     Compared(Source, FileChange, Box<Compared>),
@@ -331,6 +346,11 @@ impl Bench {
             Job::Files => {
                 let names = hexcomb_search::files(&self.root, stop);
                 let mut packs: Vec<Pack> = names.iter().filter_map(|n| Language::of(n)?.pack()).collect();
+                // Many files can have such a name, and only the first bytes tell. A few are enough.
+                let table = |n: &&str| hexcomb_tables::Kind::likely(n) && tables::kind_of(n, &self.root.join(n)).is_some();
+                if names.iter().filter(|n| hexcomb_tables::Kind::likely(n)).take(200).any(|n| table(&n)) {
+                    packs.push(Pack::Reader)
+                }
                 packs.sort();
                 packs.dedup();
                 let tools = Toolbox::wanted(&names);
@@ -368,6 +388,10 @@ impl Bench {
                 }
                 return;
             }
+            Job::Tables { tab, kind, full, more } => {
+                let r = tables::read(&self.grammars, kind, &full, &more, stop);
+                return send(Event::Tables(tab, Box::new(r)));
+            }
             Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, &self.toolbox, send),
             Job::Tool(o) => return self.toolbox.run(o, send),
             _ => {}
@@ -396,7 +420,10 @@ impl Bench {
                     send(Event::Status(words(repo.status(repo.root()))))
                 }
                 if review {
-                    send(Event::Review(self.review(&repo)))
+                    let found = self.review(&repo, stop);
+                    if !stop.load(Relaxed) {
+                        send(Event::Review(found))
+                    }
                 }
                 send(Event::Pulsed { millis: started.elapsed().as_millis() as u64 })
             }
@@ -419,7 +446,10 @@ impl Bench {
             Job::Ignored => send(Event::Ignored(repo.ignored())),
             Job::Details { id, parent } => send(Event::Details(id, words(repo.commit_files(id, parent)))),
             Job::Compare { source, file } => {
-                let c = compare(&repo, &source, &file);
+                let c = compare(&repo, &self.grammars, &source, &file, stop);
+                if stop.load(Relaxed) {
+                    return;
+                }
                 let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
                 send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
                 if let Some(l) = Language::of(&file.path) {
@@ -442,12 +472,12 @@ impl Bench {
                     send(Event::Done(act, r))
                 }
             }
-            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
+            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Tables { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
         }
     }
 
     /// Everything that might need a look: worktrees first, then recent branches that have none.
-    fn review(&mut self, repo: &Repo) -> Result<(Option<String>, Vec<Work>), String> {
+    fn review(&mut self, repo: &Repo, stop: &AtomicBool) -> Result<(Option<String>, Vec<Work>), String> {
         let trees = words(repo.worktrees())?;
         let refs = words(repo.reader().refs())?;
         let into = repo.default_branch();
@@ -455,7 +485,7 @@ impl Bench {
         let mut out = vec![];
         let mut used = HashMap::new();
         for t in &trees {
-            out.push(self.work(repo, Some(t), t.head.branch.clone(), t.head.commit, target, &into, &mut used));
+            out.push(self.work(repo, Some(t), t.head.branch.clone(), t.head.commit, target, &into, &mut used, stop));
         }
         let reader = repo.reader();
         let taken = |n: &str| trees.iter().any(|t| t.head.branch.as_deref() == Some(n));
@@ -466,12 +496,15 @@ impl Bench {
             .collect();
         loose.sort_by_key(|l| std::cmp::Reverse(l.0));
         for (_, r) in loose.into_iter().take(MOST_BRANCHES) {
-            let w = self.work(repo, None, Some(r.name.clone()), Some(r.target), target, &into, &mut used);
+            let w = self.work(repo, None, Some(r.name.clone()), Some(r.target), target, &into, &mut used, stop);
             if w.commits > 0 && !w.files.is_empty() {
                 out.push(w)
             }
         }
-        self.known = used;
+        // A comparison that was stopped halfway says nothing worth keeping.
+        if !stop.load(Relaxed) {
+            self.known = used
+        }
         Ok((into, out))
     }
 
@@ -485,6 +518,7 @@ impl Bench {
         target: Option<Id>,
         into: &Option<String>,
         used: &mut Known,
+        stop: &AtomicBool,
     ) -> Work {
         let folder = tree.map(|t| t.path.clone());
         let home = branch.is_some() && branch == *into;
@@ -523,6 +557,7 @@ impl Bench {
                         if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
                         // Errors can be seen only when the grammar is there.
                         Language::of(&f.path).is_some_and(|l| self.grammars.knows(l)),
+                        self.grammars.has(Pack::Reader),
                     )
                         .hash(&mut h);
                     let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
@@ -530,7 +565,7 @@ impl Bench {
                         Some((k, p, wrong)) if *k == now => (p.clone(), *wrong),
                         _ => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
-                            let c = compare(repo, &source, &f);
+                            let c = compare(repo, &self.grammars, &source, &f, stop);
                             let wrong =
                                 Language::of(&f.path).map_or(0, |l| new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l).len());
                             (c.prints, wrong)
@@ -591,7 +626,7 @@ fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Vec<M
 }
 
 /// Puts the two versions of a file side by side.
-fn compare(repo: &Repo, source: &Source, f: &FileChange) -> Compared {
+fn compare(repo: &Repo, g: &Grammars, source: &Source, f: &FileChange, stop: &AtomicBool) -> Compared {
     let mut c = Compared::default();
     let r = repo.reader();
     let folder = match source {
@@ -599,25 +634,83 @@ fn compare(repo: &Repo, source: &Source, f: &FileChange) -> Compared {
         Source::Work => Some(repo.root().to_path_buf()),
         Source::Commit { .. } => None,
     };
-    let old = f.old.map_or(Ok(vec![]), |i| stored(&r, i, f.old_mode));
-    let new = match (f.new, f.kind, &folder) {
-        (_, Kind::Deleted, _) => Ok(vec![]),
-        (Some(i), _, _) => stored(&r, i, f.new_mode),
-        (None, _, Some(d)) => on_disk(&d.join(&f.path)),
+    let place = folder.filter(|_| f.new.is_none() && f.kind != Kind::Deleted).map(|d| d.join(&f.path));
+    // Databases and spreadsheets may be larger, because only what differs is kept. Those on the disk are never read here.
+    let kind = place.as_ref().and_then(|p| tables::kind_of(&f.path, p));
+    let most = if kind.is_some() || hexcomb_tables::Kind::likely(&f.path) { tables::LARGEST } else { hexcomb_git::LARGEST_FILE };
+    let old = f.old.map_or(Ok(vec![]), |i| stored(&r, i, f.old_mode, most));
+    let new = match (f.new, &place) {
+        (Some(i), _) if f.kind != Kind::Deleted => stored(&r, i, f.new_mode, most),
+        (_, Some(p)) if kind.is_none() => on_disk(p),
         _ => Ok(vec![]),
     };
     let mark = |what: &[u8]| vec![Print::of(&f.path, &[what])];
-    let (old, mut new) = match (old, new) {
+    let stamped = || mark(format!("{:?}{:?}", f.new, place.as_ref().map(|p| disk::stamp(p))).as_bytes());
+    let (mut old, mut new) = match (old, new) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => {
-            c.prints = mark(format!("{:?}{:?}", f.new, folder.map(|d| disk::stamp(&d.join(&f.path)))).as_bytes());
+            c.prints = stamped();
             c.why = Some(e);
             return c;
         }
     };
+    if most > hexcomb_git::LARGEST_FILE {
+        // Git LFS keeps large files beside the repository, and only a note about each one in it.
+        [&mut old, &mut new].into_iter().for_each(|b| from_lfs(repo.common(), b, most))
+    }
+    let kinds = (hexcomb_tables::Kind::of(&f.path, &old), kind.or_else(|| hexcomb_tables::Kind::of(&f.path, &new)));
+    let both = (kinds.0.is_some() || old.is_empty())
+        && (kinds.1.is_some() || new.is_empty())
+        && kinds.0.is_none_or(|k| kinds.1.is_none_or(|l| k == l));
+    if let Some(k) = kinds.0.or(kinds.1).filter(|_| both) {
+        c.prints = stamped();
+        if !g.has(Pack::Reader) {
+            c.needs_reader = true;
+            c.why = Some(format!("This is a {}.", k.name().to_lowercase()));
+            return c;
+        }
+        let version = |b: &mut Vec<u8>| if b.is_empty() { Version::Nothing } else { Version::Stored(std::mem::take(b)) };
+        let new = match &place {
+            Some(p) if kind.is_some() => {
+                if let Some(size) = std::fs::metadata(p).ok().map(|m| m.len()).filter(|n| *n > tables::LARGEST) {
+                    c.why = Some(format!("This file is too large to compare: {}.", size_of(size)));
+                    return c;
+                }
+                Version::OnDisk(p.to_string_lossy().into_owned())
+            }
+            _ => version(&mut new),
+        };
+        match tables::compare(g, k, &f.path, version(&mut old), new, stop) {
+            Ok(p) => {
+                (c.old, c.new) = (Text::new(p.old.text.as_str()), Text::new(p.new.text.as_str()));
+                if p.changes.is_empty() {
+                    c.why = Some("What is in the tables is the same. Only the way it is stored has changed.".into())
+                } else {
+                    c.prints = p.prints.clone();
+                    c.changes = p.changes.clone()
+                }
+                if *source == Source::Work {
+                    let on = repo.status(repo.root()).ok().is_some_and(|s| s.iter().any(|s| s.path == f.path && s.staged && !s.unstaged));
+                    c.staged = vec![on; c.changes.len()]
+                }
+                c.papers = Some(Box::new(p))
+            }
+            Err(e) => c.why = Some(e),
+        }
+        return c;
+    }
+    if let (Some(p), true) = (&place, kind.is_some()) {
+        match on_disk(p) {
+            Ok(b) => new = b,
+            Err(e) => {
+                (c.why, c.prints) = (Some(e), stamped());
+                return c;
+            }
+        }
+    }
     if disk::is_binary(&old) || disk::is_binary(&new) {
         c.prints = mark(&new);
-        c.why = Some(format!("This is a binary file. It went from {} to {}.", size(old.len()), size(new.len())));
+        c.why = Some(format!("This is a binary file. It went from {} to {}.", size_of(old.len() as u64), size_of(new.len() as u64)));
         return c;
     }
     // Files checked out with Windows line endings are stored without them. That isn't a change.
@@ -702,7 +795,7 @@ fn save_handwork(repo: &Repo, path: &str, s: &Stages, keep: &Option<PathBuf>) ->
     Ok(Some(format!("Saved. Someone had edited {path} by hand, and a copy of that is in {}", keep.display())))
 }
 
-fn size(n: usize) -> String {
+fn size_of(n: u64) -> String {
     if n < 1024 {
         format!("{n} bytes")
     } else if n < 1 << 20 {
@@ -712,12 +805,25 @@ fn size(n: usize) -> String {
     }
 }
 
-fn stored(r: &hexcomb_git::Reader, id: Id, mode: u32) -> Result<Vec<u8>, String> {
+fn stored(r: &hexcomb_git::Reader, id: Id, mode: u32, most: u64) -> Result<Vec<u8>, String> {
     // A submodule is stored as the id of a commit in another repository.
     if mode == 0o160000 {
         return Ok(format!("Submodule at commit {id}\n").into_bytes());
     }
-    words(r.blob(id))
+    words(r.blob_up_to(id, most))
+}
+
+/// Puts the real file in the place of a note from Git LFS, if it is on this computer.
+fn from_lfs(git: &Path, b: &mut Vec<u8>, most: u64) {
+    let note = std::str::from_utf8(b).ok().filter(|t| t.len() < 1024 && t.starts_with("version https://git-lfs.github.com/spec/"));
+    let id = note.and_then(|t| t.lines().find_map(|l| l.strip_prefix("oid sha256:")));
+    let Some(id) = id.filter(|i| i.len() == 64 && i.bytes().all(|b| b.is_ascii_hexdigit())) else { return };
+    let real = git.join("lfs/objects").join(&id[..2]).join(&id[2..4]).join(id);
+    if std::fs::metadata(&real).is_ok_and(|m| m.len() <= most)
+        && let Ok(r) = std::fs::read(real)
+    {
+        *b = r
+    }
 }
 
 fn on_disk(p: &Path) -> Result<Vec<u8>, String> {
@@ -834,7 +940,7 @@ pub struct Runner {
     lanes: Vec<Arc<Lane>>,
 }
 
-const LANES: usize = 9;
+const LANES: usize = 10;
 
 fn lane(j: &Job) -> usize {
     match j {
@@ -847,6 +953,7 @@ fn lane(j: &Job) -> usize {
         Job::Ask(_) => 6,
         Job::Fetch { .. } | Job::Tool(Order::Get(..)) => 7,
         Job::Tool(_) => 8,
+        Job::Tables { .. } => 9,
     }
 }
 /// Jobs with the same number replace each other. The rest all run.
@@ -861,7 +968,7 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
         Job::Ask(_) => Some(8),
-        Job::Ignored | Job::Colour { .. } | Job::Act(_) | Job::Fetch { .. } | Job::Tool(_) => None,
+        Job::Ignored | Job::Colour { .. } | Job::Tables { .. } | Job::Act(_) | Job::Fetch { .. } | Job::Tool(_) => None,
     }
 }
 

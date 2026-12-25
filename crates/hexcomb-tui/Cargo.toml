@@ -12,7 +12,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-hexcomb-app = { version = "0.7.0", path = "../hexcomb-app" }
+hexcomb-app = { version = "0.8.0", path = "../hexcomb-app" }
 ratatui = "0.30.2"
 unicode-segmentation = "1.14.0"
 

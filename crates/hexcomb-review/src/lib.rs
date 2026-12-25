@@ -68,15 +68,26 @@ pub struct Comment {
     pub line: u32,
     /// The line itself, to find it again after the file changes.
     pub code: String,
+    /// The row and its table, if the line shows one from a database or a spreadsheet. The line's own number means nothing then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub row: String,
     pub text: String,
     pub time: i64,
 }
 
 impl Comment {
+    /// Where in the file it belongs, in words.
+    pub fn at(&self) -> String {
+        if self.row.is_empty() { format!("line {}", self.line) } else { self.row.clone() }
+    }
     /// Where the commented line is now, counted from 0. `None` if it no longer exists.
     pub fn place(&self, now: &Text) -> Option<usize> {
         let at = self.line as usize - 1;
-        (0..now.lines()).filter(|i| now.line(*i) == self.code).min_by_key(|i| i.abs_diff(at))
+        // The columns of a table become wider or narrower with what is in them.
+        let tidy = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let code = (!self.row.is_empty()).then(|| tidy(&self.code));
+        let same = |l: &str| l == self.code || code.as_ref().is_some_and(|c| *c == tidy(l));
+        (0..now.lines()).filter(|i| same(now.line(*i))).min_by_key(|i| i.abs_diff(at))
     }
 }
 
@@ -226,7 +237,9 @@ impl Notes {
             // The fence is always longer than any run of backticks in the code, so the code can't close it.
             let longest = c.code.split(|x| x != '`').map(str::len).max().unwrap_or(0);
             let fence = "`".repeat(3.max(longest + 1));
-            let _ = write!(out, "\n{}. {}, line {}{gone}\n\n{fence}\n{}\n{fence}\n\n{}\n", i + 1, c.path, c.line, c.code, c.text.trim());
+            let (at, code) = (c.at(), if c.row.is_empty() { &c.code } else { c.code.trim() });
+            let gone = if c.row.is_empty() { gone } else { &gone.replace("line", "row") };
+            let _ = write!(out, "\n{}. {}, {at}{gone}\n\n{fence}\n{code}\n{fence}\n\n{}\n", i + 1, c.path, c.text.trim());
         }
         Some(out)
     }
@@ -333,6 +346,7 @@ mod tests {
             old: false,
             line,
             code: code.into(),
+            row: String::new(),
             text: text.into(),
             time: 0,
         };
@@ -346,6 +360,10 @@ mod tests {
         assert!(t.contains("1. a.rs, line 2\n\n````\nlet ``` = 1;\n````"));
         n.comment(Comment { text: " ".into(), ..n.comments()[0].clone() }).unwrap();
         assert_eq!(n.comments().len(), 1);
+        let row = Comment { path: "a.db".into(), row: "trees, row 7".into(), ..c(9, "  7 │ plum │ 5", "Too tall") };
+        assert_eq!(row.place(&Text::new("  7 │ plum     │ 6\n  7 │ plum     │ 5\n")), Some(1), "however wide the columns are");
+        n.comment(row).unwrap();
+        assert!(n.for_agent("x").unwrap().contains("a.db, trees, row 7\n\n```\n7 │ plum │ 5\n```\n\nToo tall"));
         n.clear_comments("x").unwrap();
         assert_eq!(n.for_agent("x"), None);
     }

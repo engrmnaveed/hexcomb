@@ -167,15 +167,20 @@ impl App {
         match r {
             Ok(()) => {
                 self.end(Doing::Grammar(p));
-                self.say(format!("{} is ready, and stays on this computer for all projects", p.name()));
-                self.colour_again(p)
+                let mut name = p.name().to_string();
+                name[..1].make_ascii_uppercase();
+                self.say(format!("{name} is ready, and stays on this computer for all projects"));
+                if p == Pack::Reader { self.reader_came() } else { self.colour_again(p) }
             }
             Err(why) => {
                 // If the user stopped it, there is nothing left to say.
                 let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Grammar(p)) else { return };
                 (t.failed, t.done) = (Some(why.clone()), None);
                 self.gave_up.insert(p);
-                self.say(format!("{} files stay plain for now, because {why}", p.name()))
+                self.say(match p {
+                    Pack::Reader => format!("Databases and spreadsheets can't be shown for now, because {why}"),
+                    _ => format!("{} files stay plain for now, because {why}", p.name()),
+                })
             }
         }
     }

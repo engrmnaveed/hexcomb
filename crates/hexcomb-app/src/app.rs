@@ -371,6 +371,7 @@ impl App {
     pub fn press(&mut self, p: Press) {
         self.last_key = Instant::now();
         self.press_key(p);
+        self.mind_reader();
         self.mind_tools()
     }
     fn press_key(&mut self, p: Press) {
@@ -409,6 +410,7 @@ impl App {
             Mode::Leads => self.leads_key(p),
             Mode::Tasks { sel } => self.tasks_key(sel, p),
             Mode::Tools { sel } => self.tools_key(sel, p),
+            Mode::Record { top } => self.record_key(top, p),
             Mode::Help { top } => match p.key {
                 Key::Down => self.mode = Mode::Help { top: top + 1 },
                 Key::Up => self.mode = Mode::Help { top: top.saturating_sub(1) },
@@ -621,6 +623,7 @@ impl App {
             Cmd::AddComment => {
                 no(!diff.is_some_and(|d| matches!(d.source, Source::Review { .. })), "Open a file from the Review window first")
             }
+            Cmd::WholeRow => no(self.record().is_none(), "Go to a row of a database or a spreadsheet first"),
             Cmd::Trust => no(self.trusted(), "This project is already trusted"),
             Cmd::FilterClear => no(self.log.filter.is_empty(), "The log already shows everything"),
             Cmd::Review
@@ -770,6 +773,7 @@ impl App {
             if let Some(Tab { body: Body::File(f), .. }) = self.tab_mut() {
                 edit(&mut f.buffer, p, true, page, mac);
             }
+        } else if p.key == Key::Enter && p.plain() && self.table_enter() {
         } else if p.plain() || matches!(p.key, Key::Backspace | Key::Delete | Key::Char('j' | 'h')) {
             self.change(|b| {
                 edit(b, p, true, page, mac);
@@ -895,6 +899,8 @@ impl App {
             }
             Cmd::Context => {
                 let shows = match self.tab().map(|t| &t.body) {
+                    Some(Body::File(f)) if f.table.is_some() => menu::Shows::Table,
+                    Some(Body::Diff(d)) if d.data.papers.is_some() => menu::Shows::TableDiff,
                     Some(Body::Diff(_)) => menu::Shows::Diff,
                     Some(Body::Merge(_)) => menu::Shows::Merge,
                     _ => menu::Shows::File,
@@ -1026,11 +1032,12 @@ impl App {
                     self.stop_grammars()
                 }
                 self.say(if self.downloads {
-                    "Hexcomb gets the grammars that a project needs, in the background"
+                    "Hexcomb gets what it needs to read a project's files, in the background"
                 } else {
-                    "Hexcomb downloads nothing any more. Files in languages it doesn't have stay plain"
+                    "Hexcomb downloads nothing by itself any more. Files in languages it doesn't have stay plain"
                 })
             }
+            Cmd::WholeRow => self.mode = Mode::Record { top: 0 },
             Cmd::NextDiff => self.next_diff(true),
             Cmd::PrevDiff => self.next_diff(false),
             Cmd::EditSource => self.edit_source(),
@@ -1384,6 +1391,7 @@ impl App {
                     self.compare(Source::Commit { id: c.id }, f)
                 }
             }
+            Pane::Editor => drop(self.table_enter()),
             _ => {}
         }
     }
@@ -1391,6 +1399,7 @@ impl App {
     // ---- Answers from background work ---------------------------------------------------------------------------
     pub fn take(&mut self, e: Event) {
         self.take_in(e);
+        self.mind_reader();
         self.mind_tools()
     }
     fn take_in(&mut self, e: Event) {
@@ -1462,6 +1471,7 @@ impl App {
                     }
                 }
             }
+            Event::Tables(id, r) => self.tables_read(id, *r),
             Event::Ignored(i) => self.ignored = i.into_iter().collect(),
             Event::Details(id, r) => {
                 let r = match r {
