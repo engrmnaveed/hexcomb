@@ -123,7 +123,12 @@ fn server() {
 fn pretend(way: &str, root: &Path) -> Result<Client, String> {
     let program = std::env::current_exe().unwrap();
     let settings = vec![("HEXCOMB_PRETEND".into(), way.into())];
-    Client::start(Tool::Python, &Found { program, version: "1".into(), whose: Whose::Computer, settings, args: vec![] }, root, &NO)
+    Client::start(
+        Tool::Python,
+        &Found { program, version: "1".into(), whose: Whose::Computer, settings, args: vec![], options: Default::default() },
+        root,
+        &NO,
+    )
 }
 
 #[test]
@@ -181,7 +186,14 @@ fn tools_that_misbehave() {
     let t = Instant::now();
     drop(c);
     assert!(t.elapsed() < Duration::from_secs(5), "it is made to end");
-    let nothing = Found { program: d.0.join("nothing"), version: String::new(), whose: Whose::Hexcomb, settings: vec![], args: vec![] };
+    let nothing = Found {
+        program: d.0.join("nothing"),
+        version: String::new(),
+        whose: Whose::Hexcomb,
+        settings: vec![],
+        args: vec![],
+        options: Default::default(),
+    };
     assert!(Client::start(Tool::Python, &nothing, &d.0, &NO).err().unwrap().contains("could not be started"));
 }
 
@@ -196,7 +208,7 @@ fn real(tool: Tool, root: &Path) -> Client {
         let first = fs::read_dir(from.join(tool.id())).unwrap().flatten().find(|e| e.path().is_dir()).unwrap();
         program = first.path().join(tool.inside())
     }
-    let f = Found { program, version: String::new(), whose: Whose::Hexcomb, settings: vec![], args: vec![] };
+    let f = Found { program, version: String::new(), whose: Whose::Hexcomb, settings: vec![], args: vec![], options: Default::default() };
     Client::start(tool, &f, root, &NO).unwrap()
 }
 /// Goes through everything that Hexcomb asks. `◂` stands before the definition of `plant`.

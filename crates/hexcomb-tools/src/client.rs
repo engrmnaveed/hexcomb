@@ -4,7 +4,7 @@ use hexcomb_text::Language;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -60,6 +60,10 @@ struct State {
     busy: HashSet<String>,
     /// Whether it was done with that at least once.
     was_done: bool,
+    /// Whether Rust's tool has read everything. It says so itself.
+    quiet: bool,
+    /// Why it can't work as it should, in its own words.
+    trouble: Option<String>,
     gone: bool,
 }
 #[derive(Default)]
@@ -83,6 +87,8 @@ pub struct Client {
     settings: Mutex<Vec<String>>,
     /// Whether positions in a line are counted in bytes, as here, or in the units of UTF-16.
     bytes: bool,
+    /// Whether Rust's tool had to start without the packages from elsewhere.
+    alone: bool,
 }
 
 impl Client {
@@ -97,7 +103,17 @@ impl Client {
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-        let mut child = c.spawn().map_err(|e| format!("it could not be started: {e}"))?;
+        // Linux doesn't start a file that someone may still write to. Right after a download, that can be another program that Hexcomb
+        // started at the same moment. It lets go of the file almost at once.
+        let mut tries = 0;
+        let child = loop {
+            match c.spawn() {
+                Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && tries < 100 => tries += 1,
+                r => break r,
+            }
+            thread::sleep(Duration::from_millis(10))
+        };
+        let mut child = child.map_err(|e| format!("it could not be started: {e}"))?;
         let pipes = (child.stdin.take(), child.stdout.take());
         let (Some(mut stdin), Some(stdout)) = pipes else { return Err("it could not be started".into()) };
 
@@ -130,6 +146,7 @@ impl Client {
             open: Mutex::default(),
             settings: Mutex::default(),
             bytes: false,
+            alone: crate::rust::is_alone(&found.options),
         };
         let here = address(root);
         let r = c.ask(
@@ -149,9 +166,9 @@ impl Client {
                         "publishDiagnostics": { "tagSupport": { "valueSet": [1] } },
                     },
                     "window": { "workDoneProgress": tool.tells_progress() },
+                    "experimental": { "serverStatusNotification": tool == Tool::Rust },
                 },
-                // Without this, gopls only sends errors when it wants to.
-                "initializationOptions": if tool == Tool::Go { json!({ "pullDiagnostics": true }) } else { Value::Null },
+                "initializationOptions": found.options,
             }),
             PATIENCE,
             stop,
@@ -171,12 +188,27 @@ impl Client {
 
     /// Whether it is still reading the project, so it doesn't know every place where a name is used.
     pub fn busy(&self) -> bool {
-        !self.shared.state.lock().unwrap().busy.is_empty() || self.is_new()
+        let (busy, quiet) = {
+            let s = self.shared.state.lock().unwrap();
+            (!s.busy.is_empty(), s.quiet)
+        };
+        busy || self.is_new() || self.tool == Tool::Rust && !quiet
     }
     /// Whether it has yet to read the project for the first time. If it says nothing about that for a while, there was nothing to read.
     fn is_new(&self) -> bool {
         let s = self.shared.state.lock().unwrap();
+        if self.tool == Tool::Rust {
+            return !s.was_done;
+        }
         self.tool.tells_progress() && !s.was_done && (!s.busy.is_empty() || self.started.elapsed() < Duration::from_secs(20))
+    }
+    /// Why it can't work as it should, if it says so.
+    pub fn trouble(&self) -> Option<String> {
+        if self.alone {
+            let why = "packages can't be looked up without changing Cargo.lock. Rust 1.97 or newer can do that";
+            return Some(why.into());
+        }
+        self.shared.state.lock().unwrap().trouble.clone()
     }
     pub fn gone(&self) -> bool {
         self.shared.state.lock().unwrap().gone
@@ -197,6 +229,7 @@ impl Client {
             if !matches!(e["code"].as_i64(), Some(-32801 | -32802)) {
                 return Err(e["message"].as_str().unwrap_or("it gave no reason").to_string());
             }
+            thread::sleep(Duration::from_millis(100))
         }
         Err("the project changes too quickly".into())
     }
@@ -276,6 +309,10 @@ impl Client {
     // ---- Questions ------------------------------------------------------------------------------------------------------
     /// Everything that is wrong in a file, from the top.
     pub fn problems(&self, path: &str, text: &str, stop: &AtomicBool) -> Result<Vec<Problem>, String> {
+        // What it can't see would look wrong.
+        if let Some(why) = self.trouble() {
+            return Err(why);
+        }
         let r = self.ask("textDocument/diagnostic", json!({ "textDocument": { "uri": self.uri(path) } }), PATIENCE, stop)?;
         let lines: Vec<&str> = text.split('\n').collect();
         let mut out: Vec<Problem> = vec![];
@@ -297,8 +334,8 @@ impl Client {
             let code = d["code"].as_str().map_or_else(|| d["code"].to_string(), String::from);
             out.push(Problem { line, at, weight, what, code })
         }
-        // Swift's tool finds nothing wrong before it knows the project.
-        if out.is_empty() && self.tool == Tool::Swift && self.is_new() {
+        // These two find nothing wrong before they know the project.
+        if out.is_empty() && matches!(self.tool, Tool::Swift | Tool::Rust) && self.is_new() {
             return Err("it is still reading the project".into());
         }
         out.sort_by_key(|p| (p.line, p.at.start, p.weight));
@@ -450,6 +487,14 @@ fn listen(mut from: impl BufRead, shared: &Shared, back: &Sender<Value>) {
                     *a = Some(m);
                     shared.came.notify_all()
                 }
+            }
+            (Some("experimental/serverStatus"), None) => {
+                let p = &m["params"];
+                let mut s = shared.state.lock().unwrap();
+                s.quiet = p["quiescent"] == true;
+                s.was_done |= s.quiet;
+                let says = p["message"].as_str().unwrap_or("it doesn't say why").to_string();
+                s.trouble = (p["health"] != "ok").then_some(says)
             }
             (Some("$/progress"), None) => {
                 let what = m["params"]["token"].to_string();

@@ -244,8 +244,8 @@ pub enum Event {
     Found(Filter, Result<Graph, String>),
     /// Every file of the project, the grammars they need that aren't part of Hexcomb, and the tools they could use.
     Files(Names, Vec<Pack>, Vec<Tool>),
-    /// The tools that are on this computer already, and how much memory it has.
-    Sought(Vec<(Tool, Option<Found>)>, Option<u64>),
+    /// The tools that are on this computer already, how much each still needs to download, and how much memory the computer has.
+    Sought(Vec<(Tool, Option<Found>, Option<u64>)>, Option<u64>),
     /// How much of a tool has arrived, in bytes.
     Getting(Tool, u64),
     Got(Tool, Result<(), String>),

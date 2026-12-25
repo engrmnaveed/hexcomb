@@ -1807,6 +1807,9 @@ fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
         if a.computer.is_some_and(|m| m < 5 << 30) {
             notes.push(("This computer has little memory, so it may get slower.".into(), HONEY))
         }
+        if let Some(n) = v.also(&a.toolbox.makers) {
+            notes.push((n, DIM))
+        }
         if let Some(n) = v.tool.note() {
             notes.push((n.into(), DIM))
         }
@@ -1816,6 +1819,9 @@ fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
                 _ => "The packages that this file needs aren't installed in its folder, so only certain errors are shown.",
             };
             notes.push((missing.into(), HONEY))
+        }
+        if let Some(why) = &v.trouble {
+            notes.push((format!("It shows no errors now, because {why}."), HONEY))
         }
         if let Doings::Failed(why) = &v.now {
             notes.push((format!("It doesn't work, because {why}. Enter tries it again."), RED))
@@ -1881,7 +1887,8 @@ fn offer(b: &mut Buffer, a: &App, full: R) {
     let inner = w.saturating_sub(4).max(1) as usize;
     let mut lines: Vec<(String, Color)> =
         wrap("Finds wrong types and unknown names, and always the right definition.", inner).into_iter().map(|l| (l, TEXT)).collect();
-    lines.extend(open.iter().flat_map(|v| wrap(&v.from(&a.toolbox.makers), inner)).map(|l| (l, DIM)));
+    let about = open.iter().flat_map(|v| [Some(v.from(&a.toolbox.makers)), v.also(&a.toolbox.makers)]).flatten();
+    lines.extend(about.flat_map(|t| wrap(&t, inner)).map(|l| (l, DIM)));
     let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc");
     lines.push((format!("{nav}, then L"), HONEY));
     let h = lines.len() as u16 + 2;

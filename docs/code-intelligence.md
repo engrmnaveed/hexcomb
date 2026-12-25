@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust is next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust, in its lightest form, is part of 0.6.0. C and C++ are next.*
 
 ## What it is for
 
@@ -137,6 +137,8 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 | **Kotlin** | JetBrains' own Kotlin server | About 380 MB to download | Free (Apache-2.0), but its makers still call it alpha. Memory unknown |
 | **Scala** | Metals | Java and a build tool | Free (Apache-2.0). Memory unknown |
 
+**Rust** was measured again in the form that Hexcomb uses, on a very busy Mac: 620 MB for a tiny project, 1.1 GB for ripgrep and 1.5 GB for Hexcomb's own code. In both together, 84,000 lines, no false error is left. Three kinds of messages were wrong 30 times, all about code that macros or build scripts write, so Hexcomb leaves those kinds out.
+
 **With 4 GB and a browser open,** TypeScript, Python and C fit well, Go fits after its first run, Rust fits only with small projects, and Java hardly at all.
 
 ## The order we suggest
@@ -146,7 +148,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds. Built.
 4. **PHP**, for the same reason. Measured and built.
 5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed. Measured and built.
-6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project.
+6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project. Built.
 7. **C and C++.**
 8. **Kotlin**'s own tool, when JetBrains calls its tool stable. Java and Scala only if people ask for them.
 

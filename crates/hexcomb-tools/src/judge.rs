@@ -10,7 +10,7 @@ pub fn own_rules(t: Tool, root: &Path) -> bool {
     };
     match t {
         // Projects in these languages are always checked by the compiler.
-        Tool::TypeScript | Tool::Go | Tool::Swift => true,
+        Tool::TypeScript | Tool::Go | Tool::Swift | Tool::Rust => true,
         Tool::Python => folders(root).iter().any(|d| d.join("ty.toml").is_file() || mentions(d)),
         Tool::Php => root.join(".phpantom.toml").is_file(),
     }
@@ -27,8 +27,14 @@ pub fn judge(t: Tool, root: &Path, main: &Path, path: &str, own_rules: bool, all
     if t == Tool::Swift && all.iter().any(|p| p.what.starts_with("No such module")) {
         return (None, true);
     }
+    // This file is part of no package, so the tool never looked at it.
+    if t == Tool::Rust && all.iter().any(|p| p.code == "unlinked-file") {
+        return (None, false);
+    }
     let missing = without_packages(t, root, main, path);
     let fair = |p| match t {
+        // No setting of a project makes these right.
+        Tool::Rust => rust(p),
         _ if own_rules => Some(p),
         // Go and Swift can't be built with these errors either.
         Tool::TypeScript | Tool::Go | Tool::Swift => Some(p),
@@ -43,7 +49,7 @@ fn certain(t: Tool, code: &str) -> bool {
     match t {
         // Syntax errors have numbers from 1000 to 1999.
         Tool::TypeScript => code.parse::<u32>().is_ok_and(|n| (1000..2000).contains(&n)),
-        Tool::Go | Tool::Swift => true,
+        Tool::Go | Tool::Swift | Tool::Rust => true,
         Tool::Python => !matches!(code, "import-not-found" | "unresolved-import"),
         // Without a class, everything that has to do with it looks wrong.
         Tool::Php => code == "unknown_variable" || !["unknown_", "type_", "invalid_"].iter().any(|s| code.starts_with(s)),
@@ -57,6 +63,12 @@ fn php(mut p: Problem) -> Problem {
         p.weight = Weight::Warning
     }
     p
+}
+
+/// In the lightest form, code that macros and build scripts write is unknown. Then these are wrong, and in 84,000 lines of real code
+/// nothing else was: a trait that a macro would implement, a type that depends on one, and the macro itself.
+fn rust(p: Problem) -> Option<Problem> {
+    (!["E0277", "E0282", "E0283", "macro-error", "unresolved-macro-call"].contains(&p.code.as_str())).then_some(p)
 }
 
 /// Most Python projects never had their types checked, or by another tool that disagrees now and then. In well-known packages,
@@ -99,6 +111,18 @@ mod tests {
         fs::write(d.join("composer.json"), r#"{ "require": { "psr/log": "^3" } }"#).unwrap();
         assert_eq!(judged("a.php"), [Weight::Error], "the packages aren't there");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn rust_says_nothing_about_generated_code() {
+        let d = std::env::temp_dir();
+        let judged = |codes: &[&str]| {
+            let p = |c: &&str| Problem { line: 0, at: 0..1, weight: Weight::Error, what: String::new(), code: c.to_string() };
+            let (all, _) = judge(Tool::Rust, &d, &d, "a.rs", true, codes.iter().map(p).collect());
+            all.map(|a| a.into_iter().map(|p| p.code).collect::<Vec<_>>())
+        };
+        assert_eq!(judged(&["E0308", "E0277", "E0599", "macro-error"]).unwrap(), ["E0308", "E0599"]);
+        assert_eq!(judged(&["unlinked-file"]), None);
     }
 
     #[test]

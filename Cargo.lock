@@ -1491,7 +1491,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hexcomb"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-app",
  "hexcomb-tui",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "hexcomb-code",
@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-code"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-search",
  "hexcomb-text",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-diff"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-text",
  "imara-diff",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-git"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gix",
  "libc",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-grammar"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-code",
  "hexcomb-text",
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-review"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-diff",
  "hexcomb-text",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-search"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -1579,7 +1579,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-text"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "tree-sitter",
@@ -1616,7 +1616,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-tools"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-search",
  "hexcomb-text",
@@ -1625,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-tui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hexcomb-app",
  "ratatui",

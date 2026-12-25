@@ -7,6 +7,7 @@ mod client;
 mod find;
 mod judge;
 mod memory;
+mod rust;
 mod settings;
 mod watch;
 
@@ -14,6 +15,7 @@ pub use client::{Change, Client, Problem, Spot, Weight};
 pub use find::{Found, Whose, find, go, is_covered, without_packages};
 pub use judge::{judge, own_rules};
 pub use memory::{memory_of, of_this_computer};
+pub use rust::{Rust, prepare, resolves};
 pub use settings::{is_settings, old_settings};
 pub use watch::Watch;
 
@@ -27,9 +29,10 @@ pub enum Tool {
     Php,
     Go,
     Swift,
+    Rust,
 }
 impl Tool {
-    pub const ALL: [Tool; 5] = [Tool::TypeScript, Tool::Python, Tool::Php, Tool::Go, Tool::Swift];
+    pub const ALL: [Tool; 6] = [Tool::TypeScript, Tool::Python, Tool::Php, Tool::Go, Tool::Swift, Tool::Rust];
     pub fn of(l: Language) -> Option<Tool> {
         match l {
             Language::TypeScript | Language::Tsx | Language::JavaScript => Some(Tool::TypeScript),
@@ -37,6 +40,7 @@ impl Tool {
             Language::Php => Some(Tool::Php),
             Language::Go => Some(Tool::Go),
             Language::Swift => Some(Tool::Swift),
+            Language::Rust => Some(Tool::Rust),
             _ => None,
         }
     }
@@ -48,6 +52,7 @@ impl Tool {
             Tool::Php => "php",
             Tool::Go => "go",
             Tool::Swift => "swift",
+            Tool::Rust => "rust",
         }
     }
     /// The language it is for.
@@ -58,6 +63,7 @@ impl Tool {
             Tool::Php => "PHP",
             Tool::Go => "Go",
             Tool::Swift => "Swift",
+            Tool::Rust => "Rust",
         }
     }
     /// What the program itself is called, and who makes it.
@@ -68,6 +74,7 @@ impl Tool {
             Tool::Php => ("PHPantom", "its open-source community"),
             Tool::Go => ("gopls", "the Go team"),
             Tool::Swift => ("sourcekit-lsp", "Apple"),
+            Tool::Rust => ("rust-analyzer", "the Rust project"),
         }
     }
     /// How much memory it took in our measurements, in megabytes, from a small to a large project.
@@ -78,6 +85,7 @@ impl Tool {
             Tool::Php => (40, 500),
             Tool::Go => (200, 1200),
             Tool::Swift => (40, 340),
+            Tool::Rust => (620, 1900),
         }
     }
     /// What it does beyond reading the project, which people should know before they say yes.
@@ -87,6 +95,9 @@ impl Tool {
             Tool::Swift => Some(
                 "It builds the package, in a folder outside the project, and downloads what the package needs. The first time can take minutes.",
             ),
+            Tool::Rust => Some(
+                "It only reads and builds nothing, so it doesn't know code that macros of other packages write. Like Cargo, it downloads the packages that the project needs.",
+            ),
             _ => None,
         }
     }
@@ -95,6 +106,7 @@ impl Tool {
         match self {
             Tool::Go => Some("go.mod"),
             Tool::Swift => Some("Package.swift"),
+            Tool::Rust => Some("Cargo.toml"),
             _ => None,
         }
     }
@@ -115,6 +127,8 @@ impl Tool {
             (Tool::Go, true) => "gopls.exe",
             // This one is never downloaded. It comes with Swift.
             (Tool::Swift, _) => "sourcekit-lsp",
+            (Tool::Rust, false) => "rust-analyzer",
+            (Tool::Rust, true) => "rust-analyzer.exe",
         }
     }
     pub(crate) fn args(self) -> &'static [&'static str] {
@@ -122,7 +136,7 @@ impl Tool {
             Tool::TypeScript => &["--lsp", "--stdio"],
             Tool::Python => &["server"],
             Tool::Php => &["--stdio"],
-            Tool::Go | Tool::Swift => &[],
+            Tool::Go | Tool::Swift | Tool::Rust => &[],
         }
     }
 }
@@ -137,6 +151,7 @@ fn id_of(l: Language) -> &'static str {
         Language::Php => "php",
         Language::Go => "go",
         Language::Swift => "swift",
+        Language::Rust => "rust",
         Language::Json => "jsonc",
         _ => "plaintext",
     }

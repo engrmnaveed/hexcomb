@@ -81,10 +81,35 @@ def go():
     }
 
 
+def rust():
+    """Single packed files, and the source code of Rust itself, which comes from the address for its version."""
+    release = json.load(ask("https://api.github.com/repos/rust-lang/rust-analyzer/releases/latest"))
+    assets = {a["name"]: a for a in release["assets"]}
+    files = {}
+    for ours, (_, theirs) in SYSTEMS.items():
+        name = "rust-analyzer-" + theirs.replace(".tar.gz", ".gz")
+        # Unlike those of other makers, the one for musl needs Alpine or a system like it.
+        for system, a, linker in [
+            (ours, assets.get(name.replace("-musl", "-gnu")), LINKER.get(ours)),
+            (ours + "-musl", assets.get(name) if "-musl" in name else None, f"/lib/ld-musl-{ours.split('-')[1]}.so.1"),
+        ]:
+            if a:
+                files[system] = {"url": a["browser_download_url"], "size": a["size"], "sum": a["digest"]}
+                if linker:
+                    files[system]["needs"] = linker
+    stable = ask("https://static.rust-lang.org/dist/channel-rust-stable.toml").read().decode()
+    version = stable.split("[pkg.rustc]")[1].split('version = "')[1].split()[0]
+    url = "https://static.rust-lang.org/dist/rust-src-{}.tar.gz"
+    source = {"url": url, "size": int(ask(url.format(version), method="HEAD").headers["Content-Length"])}
+    source["folder"] = "rust-src-{}/rust-src/lib/rustlib/src/rust/library"
+    return {"version": release["tag_name"], "files": files, "source": source}
+
+
 lists = {
     "typescript": typescript(),
     "python": github("astral-sh/ty", "ty"),
     "php": github("PHPantom-dev/phpantom_lsp", "phpantom_lsp"),
     "go": go(),
+    "rust": rust(),
 }
 print(json.dumps(lists, indent=2))

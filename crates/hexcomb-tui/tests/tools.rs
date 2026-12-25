@@ -10,7 +10,7 @@ use hexcomb_app::{
     git::{Repo, real},
     jobs::{Event, Job, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
-    langs::{Found, Problem, Tool, Weight, Whose, find, go},
+    langs::{Found, Problem, Rust, Tool, Weight, Whose, find, go},
 };
 use hexcomb_tui::draw;
 use ratatui::{Terminal as Screen, backend::TestBackend, style::Color};
@@ -166,7 +166,14 @@ impl Desk {
     }
 }
 fn there(version: &str) -> Option<Found> {
-    Some(Found { program: "tool".into(), version: version.into(), whose: Whose::Computer, settings: vec![], args: vec![] })
+    Some(Found {
+        program: "tool".into(),
+        version: version.into(),
+        whose: Whose::Computer,
+        settings: vec![],
+        args: vec![],
+        options: Default::default(),
+    })
 }
 fn problem(line: usize, at: std::ops::Range<usize>, weight: Weight, what: &str) -> Problem {
     Problem { line, at, weight, what: what.into(), code: "1".into() }
@@ -180,7 +187,7 @@ fn offered() -> Desk {
     d.trust();
     d.app.take(Event::Files(hexcomb_app::search::files(&d.app.root, &false.into()), vec![], vec![Tool::TypeScript, Tool::Python]));
     assert!(matches!(d.orders()[..], [Order::Seek(ref t)] if t.len() == 2));
-    d.app.take(Event::Sought(vec![(Tool::TypeScript, there("7.1.2")), (Tool::Python, there("1.5.0"))], Some(16 << 30)));
+    d.app.take(Event::Sought(vec![(Tool::TypeScript, there("7.1.2"), None), (Tool::Python, there("1.5.0"), None)], Some(16 << 30)));
     d
 }
 
@@ -193,6 +200,7 @@ fn only_languages_that_matter_get_an_offer() {
     assert_eq!(Toolbox::wanted(&names(&all)), [], "one file with settings is no reason");
     assert_eq!(Toolbox::wanted(&names(&["a.py", "b.rs", "README.md"])), [Tool::Python]);
     assert_eq!(Toolbox::wanted(&names(&["a.tsx", "b.py"])), [Tool::TypeScript, Tool::Python]);
+    assert_eq!(Toolbox::wanted(&names(&["a.rs", "Cargo.toml"])), [Tool::Rust]);
     assert_eq!(Toolbox::wanted(&names(&["a.go", "b.swift"])), [], "nothing says what belongs together");
     assert_eq!(Toolbox::wanted(&names(&["api/go.mod", "api/a.go", "Package.swift"])), [Tool::Go, Tool::Swift]);
 }
@@ -223,7 +231,7 @@ fn the_offer_blocks_nobody_and_the_answer_is_kept() {
     std::mem::forget(d);
     let mut d = Desk::again(top, Makers::default(), false);
     d.app.take(Event::Files(Default::default(), vec![], vec![Tool::TypeScript, Tool::Python]));
-    d.app.take(Event::Sought(vec![(Tool::TypeScript, there("7.1.2")), (Tool::Python, there("1.5.0"))], None));
+    d.app.take(Event::Sought(vec![(Tool::TypeScript, there("7.1.2"), None), (Tool::Python, there("1.5.0"), None)], None));
     assert!(!d.app.offering() && d.top_line().contains("TypeScript tool: on   Python tool: off"), "{}", d.top_line());
     // A click on the word brings everything back.
     let r = d.app.pointer.place(Target::Run(Cmd::Tools)).unwrap();
@@ -268,6 +276,7 @@ fn say(d: &mut Desk, problems: Vec<Problem>) {
         without_packages: false,
         memory: 48 << 20,
         busy: false,
+        trouble: None,
     })))
 }
 
@@ -296,8 +305,15 @@ fn what_a_tool_says_is_shown_in_three_strengths() {
     assert_eq!(line(&d), 4);
     assert!(matches!(&d.orders()[..], [Order::Check(c)] if c.text.starts_with('\n')), "every change is checked");
     let id = d.app.tab().unwrap().id;
-    let late =
-        Checked { tool: Tool::TypeScript, about: (id, old), problems: Some(vec![]), without_packages: false, memory: 1, busy: false };
+    let late = Checked {
+        tool: Tool::TypeScript,
+        about: (id, old),
+        problems: Some(vec![]),
+        without_packages: false,
+        memory: 1,
+        busy: false,
+        trouble: None,
+    };
     d.app.take(Event::Checked(Box::new(late)));
     assert_eq!(line(&d), 4);
     // Without errors, F2 goes to warnings. Without a tool, only syntax errors are left.
@@ -335,7 +351,15 @@ fn a_tool_that_fails_or_takes_too_much_is_left_alone() {
     assert_eq!(*d.state(Tool::TypeScript), Doings::Ready);
     // Half of the memory of this computer is too much.
     let id = (d.app.tab().unwrap().id, 0);
-    let c = Checked { tool: Tool::TypeScript, about: id, problems: Some(vec![]), without_packages: false, memory: 9 << 30, busy: false };
+    let c = Checked {
+        tool: Tool::TypeScript,
+        about: id,
+        problems: Some(vec![]),
+        without_packages: false,
+        memory: 9 << 30,
+        busy: false,
+        trouble: None,
+    };
     d.app.take(Event::Checked(Box::new(c)));
     assert!(d.note().contains("more than half of this computer's memory"), "{}", d.note());
     assert!(d.orders().iter().any(|o| matches!(o, Order::Stop(_))));
@@ -384,6 +408,21 @@ fn archive() -> Vec<u8> {
 }
 fn is_settled(a: &App) -> bool {
     a.tool(Tool::Python).is_some_and(|v| matches!(v.now, Doings::Failed(_)) || v.found.is_some())
+}
+
+#[test]
+fn the_download_is_one_that_runs_on_this_system() {
+    let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let here = std::env::current_exe().unwrap();
+    let list = |usual: &Path, other: &Path| -> Makers {
+        let file = |size: u32, needs: &Path| serde_json::json!({ "url": "x", "size": size, "sum": "", "needs": needs });
+        let files = serde_json::json!({ &system: file(1, usual), format!("{system}-musl"): file(2, other) });
+        serde_json::from_value(serde_json::json!({ "rust": { "version": "1", "files": files } })).unwrap()
+    };
+    let gone = Path::new("/no/such/loader");
+    assert_eq!(list(&here, &here).size(Tool::Rust), Some(1));
+    assert_eq!(list(gone, &here).size(Tool::Rust), Some(2));
+    assert_eq!(list(gone, gone).size(Tool::Rust), None);
 }
 
 #[test]
@@ -608,16 +647,83 @@ fn swift_the_whole_way() {
 }
 
 #[test]
+fn a_tool_that_cannot_work_says_why() {
+    let mut d = running();
+    let t = d.app.tab().unwrap();
+    let about = (t.id, t.file().unwrap().buffer.version);
+    let trouble = Some("packages can't be looked up\nand more".to_string());
+    let c = Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 1, busy: false, trouble };
+    d.app.take(Event::Checked(Box::new(c)));
+    d.app.run(Cmd::Tools);
+    d.keys("Up");
+    let s = d.screen();
+    assert!(s.contains("It shows no errors now, because packages can't be looked up.") && !s.contains("and more"), "{s}");
+}
+
+#[test]
+fn what_is_missing_beside_a_tool_is_offered_with_its_size() {
+    let mut d = Desk::open(Makers::ours(), false);
+    d.trust();
+    d.app.take(Event::Files(Default::default(), vec![], vec![Tool::Rust]));
+    let size = |get| vec![(Tool::Rust, there("1.100.0"), get)];
+    d.app.take(Event::Sought(size(Some(9_600_000)), None));
+    d.app.run(Cmd::Tools);
+    let s = d.screen();
+    assert!(s.contains("Rust's own source code is missing. That is 9.6 MB to download."), "{s}");
+    d.orders();
+    d.keys("Enter");
+    assert!(d.orders().iter().any(|o| matches!(o, Order::Seek(_))), "it looks once more first");
+    d.app.take(Event::Sought(size(Some(9_600_000)), None));
+    assert!(matches!(&d.orders()[..], [Order::Get(Tool::Rust, _)]));
+    d.app.take(Event::Got(Tool::Rust, Ok(())));
+    d.app.take(Event::Sought(size(None), None));
+    assert!(!d.orders().iter().any(|o| matches!(o, Order::Get(..))), "once is enough");
+}
+
+#[test]
 fn a_tool_that_still_reads_says_so() {
     let mut d = running();
     let t = d.app.tab().unwrap();
     let about = (t.id, t.file().unwrap().buffer.version);
     assert!(d.top_line().contains("TypeScript tool: reading the project"), "{}", d.top_line());
     for (busy, says) in [(true, "TypeScript tool: reading the project"), (false, "TypeScript ✓ 5 MB")] {
-        let c = Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 5 << 20, busy };
+        let c = Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 5 << 20, busy, trouble: None };
         d.app.take(Event::Checked(Box::new(c)));
         assert!(d.top_line().contains(says), "{}", d.top_line());
     }
+}
+
+#[test]
+#[ignore = "downloads the tool and Rust's source code from their makers"]
+fn rust_the_whole_way() {
+    let files = [
+        ("Cargo.toml", "[package]\nname = \"orchard\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        (
+            "src/main.rs",
+            "mod tree;\nfn main() {\n    let t = tree::plant(\"apple\");\n    let n: usize = tree::plant(\"pear\");\n    println!(\"{t} {n} {}\", tree::GONE);\n}\n",
+        ),
+        ("src/tree.rs", "pub fn plant(kind: &str) -> String {\n    kind.to_string()\n}\n"),
+    ];
+    let d = Desk::with(&files, Makers::ours(), true);
+    let home = d.top.join("project");
+    let before = Rust::of(&home);
+    println!("{before:?}");
+    // Someone has to look while it runs, because the folder is gone afterwards.
+    let (over, dirty) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+    let (stop, seen, at) = (over.clone(), dirty.clone(), home.clone());
+    let look = thread::spawn(move || {
+        while stop.load(Relaxed) == 0 {
+            let new = at.join("Cargo.lock").exists() || at.join("target").exists();
+            seen.fetch_max(u32::from(new), Relaxed);
+            thread::sleep(Duration::from_millis(50))
+        }
+    });
+    let grown = "pub fn plant(kind: &str) -> usize {\n    kind.len()\n}\npub const GONE: usize = 1;\n";
+    go_through(d, Tool::Rust, "src/main.rs", "src/tree.rs", 3, (2, 20), grown);
+    over.store(1, Relaxed);
+    look.join().unwrap();
+    assert_eq!(dirty.load(Relaxed), 0, "the project stays as it is");
+    assert_eq!(Rust::of(&std::env::temp_dir()), before, "and so does the user's Rust");
 }
 
 // ---- Found in a review --------------------------------------------------------------------------------------------------------
@@ -627,10 +733,10 @@ fn off_means_off_also_for_a_download_or_a_question_under_way() {
     let mut d = Desk::open(makers(&Server::start(), archive(), None), false);
     d.trust();
     d.app.take(Event::Files(Default::default(), vec![], vec![Tool::Python]));
-    d.app.take(Event::Sought(vec![(Tool::Python, None)], None));
+    d.app.take(Event::Sought(vec![(Tool::Python, None, Some(1000))], None));
     d.app.run(Cmd::Tools);
     d.keys("Enter");
-    d.app.take(Event::Sought(vec![(Tool::Python, None)], None));
+    d.app.take(Event::Sought(vec![(Tool::Python, None, Some(1000))], None));
     let get = d.orders().into_iter().find_map(|o| if let Order::Get(_, stop) = o { Some(stop) } else { None }).unwrap();
     d.keys("Enter");
     assert!(get.load(Relaxed) && *d.state(Tool::Python) == Doings::Off);
@@ -654,7 +760,8 @@ fn a_check_brings_unsaved_text_from_other_tabs() {
     d.orders();
     let t = d.app.tab().unwrap();
     let about = (t.id, t.file().unwrap().buffer.version);
-    let c = Checked { tool: Tool::TypeScript, about: (0, 0), problems: None, without_packages: false, memory: 1, busy: false };
+    let c =
+        Checked { tool: Tool::TypeScript, about: (0, 0), problems: None, without_packages: false, memory: 1, busy: false, trouble: None };
     d.app.take(Event::Checked(Box::new(Checked { about, ..c })));
     d.app.open_file("src/main.ts", None);
     d.keys("Down");
@@ -676,6 +783,7 @@ fn no_answer_is_not_the_same_as_no_errors() {
         without_packages: false,
         memory: 1,
         busy: false,
+        trouble: None,
     })));
     assert!(d.app.tab().unwrap().file().unwrap().problems.is_none(), "syntax errors still count");
 }
