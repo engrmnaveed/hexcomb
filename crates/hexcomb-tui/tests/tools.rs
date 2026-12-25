@@ -469,20 +469,26 @@ fn go_through(mut d: Desk, tool: Tool, main: &str, tree: &str, wrong: usize, cal
     let there = tree.to_string();
     d.until("the definition", move |a| a.tab().unwrap().path == there);
     // Go and Swift don't know every place before they have read the whole project. Until then, names have to do.
+    let version = d.app.tool(tool).unwrap().found.as_ref().unwrap().version.clone();
+    println!("{name} tool {version}");
+    // Swift 6.1 never lists them. The ones found by name are the same here.
+    let number = |v: &str| v.split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    let lists = tool != Tool::Swift || number(&version) >= vec![6, 4];
     let t = Instant::now();
     loop {
         go(&mut d, call.0, call.1);
         d.app.run(Cmd::Usages);
         d.until("the usages", |a| matches!(a.mode, Mode::Leads) && !a.leads.busy);
-        if d.app.leads.exact || t.elapsed() > Duration::from_secs(120) {
+        if d.app.leads.exact || !lists || t.elapsed() > Duration::from_secs(120) {
             break;
         }
         assert!(tool.needs().is_some(), "{tool:?} knows at once");
         d.keys("Esc");
         thread::sleep(Duration::from_millis(300))
     }
-    assert!(d.app.leads.exact && d.app.leads.places.len() == 3, "{:?}", d.app.leads.places);
-    assert!(d.app.leads.places[0].defines.is_some() && d.screen().contains("3 places in 2 files ─"), "{}", d.screen());
+    assert!(d.app.leads.exact == lists && d.app.leads.places.len() == 3, "{:?}", d.app.leads.places);
+    let says = if lists { "3 places in 2 files ─" } else { "3 places in 2 files. Found by name" };
+    assert!(d.app.leads.places[0].defines.is_some() && d.screen().contains(says), "{}", d.screen());
     d.keys("Esc");
     // An agent changes the other file, and the marks here follow without a key.
     d.app.open_file(main, None);
