@@ -147,39 +147,142 @@ fn wrong_clocks_never_put_a_parent_before_its_child() {
     assert!(!first.complete && first.len() == 400);
 }
 
-/// Follows every line of the graph downwards. Each commit must lead to exactly its parents.
-#[test]
-fn graph_lines_lead_from_every_commit_to_its_parents() {
-    let d = folder();
-    tangled(&d, 800, true, 9);
-    let h = load(&Repo::open(&d.0).unwrap());
-    let g = Graph::new(&h, None);
-    let rows = g.cells(&h, 0..h.len());
-    // Which commits each open lane may still lead to.
+/// Many agents at once: each works on a branch of its own for a while, then it is merged, and some never are.
+fn agents(d: &Temp, n: u64, mut seed: u64) {
+    let mut s: String = "blob\nmark :900000\ndata 1\nx\n".into();
+    let (mut main, mut open): (u64, Vec<u64>) = (1, vec![]);
+    for i in 1..=n {
+        let k = random(&mut seed, 14) as usize;
+        let parents = match k {
+            _ if i == 1 => vec![],
+            0 | 1 => vec![main],
+            2 if !open.is_empty() => vec![main, open.remove(random(&mut seed, open.len() as u64) as usize)],
+            _ if open.len() < 9 && random(&mut seed, 6) == 0 => {
+                open.push(main);
+                vec![main]
+            }
+            _ if !open.is_empty() => vec![open[k % open.len()]],
+            _ => vec![main],
+        };
+        if parents.first() == Some(&main) && (k < 3 || open.is_empty()) || i == 1 {
+            main = i
+        } else if let Some(o) = open.iter_mut().rev().find(|o| parents.first() == Some(*o)) {
+            *o = i
+        }
+        let time = 1_600_000_000 + i * 60;
+        write!(s, "commit refs/heads/b{i}\nmark :{i}\ncommitter C <c@example.com> {time} +0000\ndata 3\nm {}\n", i % 10).unwrap();
+        for (k, p) in parents.iter().enumerate() {
+            writeln!(s, "{} :{p}", if k == 0 { "from" } else { "merge" }).unwrap();
+        }
+        writeln!(s, "M 100644 :900000 f{}\n", i % 9).unwrap();
+    }
+    git(&d.0, &["fast-import", "--quiet"], &s);
+    git(&d.0, &["symbolic-ref", "HEAD", &format!("refs/heads/b{main}")], "");
+}
+
+/// Follows every line of a graph downwards. Each commit must lead to exactly its parents. Returns how many lines were cut.
+fn follow(g: &Graph, h: &History) -> usize {
+    let rows = g.cells(h, 0..g.len());
+    // Which commits each open lane may still lead to, and which links were cut: from where to where.
     let mut open: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut last: HashMap<u32, u32> = HashMap::new();
+    let mut cut: Vec<(u32, u32)> = vec![];
+    // Every link that was drawn in some way, to compare with the ones there are.
+    let mut links: Vec<(u32, u32)> = vec![];
     for (i, cells) in rows.iter().enumerate() {
-        let (me, parents) = (i as u32, h.parents(i).collect::<Vec<_>>());
+        let (me, parents) = (i as u32, g.parents(h, i));
         assert_eq!(cells.iter().filter(|c| c.ch == '●').count(), 1);
+        links.extend(parents.iter().map(|p| (me, *p)));
         for c in cells {
+            assert_eq!(c.to != NONE, matches!(c.ch, '↓' | '↑'), "row {i}: only arrows lead somewhere");
             match c.ch {
                 '│' | '┼' => assert!(open.contains_key(&c.lane), "row {i}: a line that belongs to no commit"),
                 '╯' | '╰' | '┴' => assert!(open.remove(&c.lane).unwrap().contains(&me), "row {i}: a line ends at the wrong commit"),
-                '╮' | '╭' | '┬' => drop(open.insert(c.lane, parents[1..].to_vec())),
+                '╮' | '╭' | '┬' => {
+                    open.insert(c.lane, parents[1..].to_vec());
+                    last.insert(c.lane, me);
+                }
                 '┤' | '├' => assert!(open[&c.lane].iter().any(|p| parents.contains(p)), "row {i}: joined to the wrong line"),
+                '↓' => {
+                    assert!(open.remove(&c.lane).unwrap().contains(&c.to), "row {i}: an arrow to the wrong commit");
+                    assert_eq!(last[&c.lane] + 1, me, "row {i}: a long line gets its arrow at once");
+                    assert!(c.to - (me - 1) > LONG, "row {i}: a short line was cut");
+                    cut.push((me - 1, c.to))
+                }
+                '↑' => {
+                    let nearest = cut.iter().filter(|l| l.1 == me + 1).map(|l| l.0).max();
+                    assert_eq!(nearest, Some(c.to), "row {i}: an arrow back to the wrong commit");
+                    assert!(open.insert(c.lane, vec![me + 1]).is_none(), "row {i}: two lines in one lane")
+                }
                 '●' => {
                     assert!(open.remove(&c.lane).is_none_or(|t| t.contains(&me)), "row {i}: a line leads to the wrong commit");
                     if let Some(p) = parents.first() {
                         open.insert(c.lane, vec![*p]);
+                        last.insert(c.lane, me);
                     }
                 }
                 _ => {}
             }
         }
+        for l in &cut {
+            assert!(l.1 != me || rows[i - 1].iter().any(|c| c.ch == '↑'), "row {i}: nothing shows that a line comes from above")
+        }
     }
     assert!(open.is_empty(), "lines that lead nowhere: {open:?}");
+    assert!(cut.iter().all(|l| links.contains(l)), "an arrow for a link that doesn't exist");
+    let long = links.iter().filter(|(a, b)| b - a > LONG).count();
+    assert!(cut.len() <= long && (long == 0 || !cut.is_empty()), "{} of {long} long links are cut", cut.len());
     for start in [0, 100, 255, 256, 511, 700] {
-        assert_eq!(g.cells(&h, start..start + 40), rows[start..start + 40], "drawing from the middle must look the same");
+        let end = (start + 40).min(g.len());
+        assert_eq!(g.cells(h, start.min(end)..end), rows[start.min(end)..end], "drawing from the middle must look the same");
     }
+    cut.len()
+}
+
+#[test]
+fn graph_lines_lead_from_every_commit_to_its_parents() {
+    let d = folder();
+    tangled(&d, 800, true, 9);
+    let h = load(&Repo::open(&d.0).unwrap());
+    follow(&Graph::new(&h, None), &h);
+    for seed in 1..5 {
+        let d = folder();
+        agents(&d, 900, seed);
+        let h = load(&Repo::open(&d.0).unwrap());
+        let cut = follow(&Graph::new(&h, None), &h);
+        assert!(cut >= 10, "only {cut} long lines, so this proves little");
+        // A filtered list has other distances, and must be just as right.
+        let some = (0..h.len() as u32).filter(|r| r % 3 != seed as u32 % 3).collect();
+        follow(&Graph::new(&h, Some(some)), &h);
+    }
+}
+
+#[test]
+fn cutting_long_lines_keeps_the_graph_narrow() {
+    let d = folder();
+    let mut s: String = "blob\nmark :900000\ndata 1\nx\n".into();
+    // Twelve agents start at the same commit. Main goes on for a while, and then all of them are merged.
+    for i in 1..=73 {
+        let from = match i {
+            1 => "".into(),
+            2..=13 => "from :1\n".to_string(),
+            14 => "from :1\n".into(),
+            62..=73 => format!("from :{}\nmerge :{}\n", i - 1, i - 60),
+            _ => format!("from :{}\n", i - 1),
+        };
+        let time = 1_600_000_000 + i * 60;
+        write!(s, "commit refs/heads/b{i}\nmark :{i}\ncommitter C <c@example.com> {time} +0000\ndata 1\nm\n{from}M 100644 :900000 f\n\n")
+            .unwrap();
+    }
+    git(&d.0, &["fast-import", "--quiet"], &s);
+    let h = load(&Repo::open(&d.0).unwrap());
+    let g = Graph::new(&h, None);
+    follow(&g, &h);
+    let drawn = graph::lines(&g, &h);
+    assert_eq!(drawn[..3], ["●─╮", "●─↓─╮", "●─╮ ↓"], "{drawn:#?}");
+    let arrows = |ch: char| drawn.iter().filter(|l| l.contains(ch)).count();
+    assert_eq!((arrows('↓'), arrows('↑')), (12, 12), "each branch leaves once and comes back once: {drawn:#?}");
+    assert!(drawn[14..40].iter().all(|l| l == "●"), "nothing but main in the middle: {drawn:#?}");
 }
 
 #[test]

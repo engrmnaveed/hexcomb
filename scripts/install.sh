@@ -123,7 +123,7 @@ target() {
     case "$cpu" in
         arm64 | aarch64) cpu=aarch64 ;;
         x86_64 | amd64) cpu=x86_64 ;;
-        *) fail "there is no ready-made version for a $cpu processor. With Rust, you can build it: cargo install --locked --git https://github.com/engrmnaveed/hexcomb hexcomb" ;;
+        *) fail "there is no ready-made version for a $cpu processor. With Rust, you can build it: cargo install --locked hexcomb" ;;
     esac
     case "$os" in
         Darwin) say "$cpu-apple-darwin" ;;

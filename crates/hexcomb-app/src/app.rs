@@ -70,6 +70,8 @@ pub struct LogWindow {
     pub(crate) seen: u64,
     pub(crate) whole: Option<Graph>,
     pub(crate) seek: Option<Id>,
+    /// Where jumps along the lines started, for going back.
+    pub(crate) back: Vec<Id>,
 }
 
 pub struct App {
@@ -566,6 +568,10 @@ impl App {
             | Cmd::CurrentBranch
             | Cmd::ChangedFiles
             | Cmd::FullMessage
+            | Cmd::ParentCommit
+            | Cmd::ChildCommit
+            | Cmd::MergedCommit
+            | Cmd::JumpBack
             | Cmd::CopyId
             | Cmd::FilterText
             | Cmd::FilterUser
@@ -610,6 +616,13 @@ impl App {
             if let Some(c) = c {
                 return self.run(c);
             }
+        }
+        // While searching, Backspace belongs to the search.
+        if self.focus == Pane::Log
+            && (self.find.is_empty() || p.key != Key::Backspace)
+            && let Some(c) = self.keymap.find(Scope::Log, p)
+        {
+            return self.run(c);
         }
         if let Some(c) = self.keymap.find(Scope::Work, p) {
             return self.run(c);
@@ -990,6 +1003,10 @@ impl App {
             },
             Cmd::ChangedFiles => self.go(Pane::Files),
             Cmd::FullMessage => self.go(Pane::Details),
+            Cmd::ParentCommit => self.go_to_parent(0),
+            Cmd::MergedCommit => self.go_to_parent(1),
+            Cmd::ChildCommit => self.go_to_child(),
+            Cmd::JumpBack => self.jump_back(),
             Cmd::CopyId => {
                 if let Some(c) = self.selected_commit() {
                     self.effects.push(Effect::Copy(c.id.to_string()));

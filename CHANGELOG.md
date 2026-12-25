@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- **History:** long lines in the graph are cut, with an arrow at each end, so many branches side by side stay narrow. Click an arrow to jump to its other end. With the keyboard, Right and Left follow the lines, Shift+Right goes to a merged branch, and Backspace takes you back
+
 ## 0.3.0
 
 - **Conflicts:** when both sides changed the same lines, Hexcomb now helps you resolve them. A merge window shows both versions and the result, and single keys take yours, theirs or both. You can also write a part yourself, and cancel the merge at any time

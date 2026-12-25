@@ -4,7 +4,7 @@ use hexcomb_app::{
     count,
     diff::{From, How, Side, Take, words},
     full_date,
-    git::{FileChange, Kind, RefKind, What},
+    git::{FileChange, Kind, NONE as NOWHERE, RefKind, What},
     jobs::Source,
     keys::{Cmd, Scope},
     menu::{self, Item},
@@ -336,6 +336,7 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
         }
         Line::from(l)
     };
+    let far = if a.focus == Pane::Log && matches!(a.mode, Mode::Work) { a.far() } else { vec![] };
     let l = match &a.mode {
         Mode::Nav { .. } => keys(
             "NAVIGATE",
@@ -364,6 +365,13 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
             Span::styled(format!(" Search: {}", clean(&a.find)), s(HONEY)),
             Span::styled("   ↑↓ next match   Esc clear", s(DIM)),
         ]),
+        _ if !far.is_empty() => {
+            let far = far.into_iter().map(|(ch, c)| {
+                let key = a.keymap.shown(if ch == '↓' { Cmd::ParentCommit } else { Cmd::ChildCommit }, &a.term).unwrap_or("menu");
+                format!(" {ch} {} · {} · {}   {key}: go there ", cut(&clean(&c.subject), 44), cut(&clean(&c.author), 20), when(c.committed))
+            });
+            Line::styled(far.collect::<Vec<_>>().join("  "), s(HONEY))
+        }
         _ => {
             let path = a.tab().map_or(String::new(), |t| format!(" › {}", clean(&t.path).trim_start_matches('/').replace('/', " › ")));
             Line::styled(format!(" {}{path}", a.name), s(DIM))
@@ -775,7 +783,16 @@ fn log(b: &mut Buffer, a: &mut App, i: R, focus: bool, find: &str) {
         }
         let mut l: Vec<Span> = vec![Span::raw(" ")];
         let mut used = 1;
-        for x in cells[y].iter().take(gw - 2) {
+        for (n, x) in cells[y].iter().take(gw - 2).enumerate() {
+            if x.to != NOWHERE {
+                // The arrow belongs to the line that starts in the row above, or ends in the row below.
+                let from = if x.ch == '↓' { k.saturating_sub(1) } else { k + 1 };
+                let at = R::new(i.x + 1 + n as u16, i.y + y as u16, 2, 1).intersection(i);
+                a.pointer.hot(area(at), Target::Jump(from, x.to));
+                l.push(Span::styled(x.ch.to_string(), bold(LANES[x.lane as usize % LANES.len()])));
+                used += 1;
+                continue;
+            }
             l.push(Span::styled(
                 if x.ch == '●' && head == Some(at) { '◉' } else { x.ch }.to_string(),
                 s(LANES[x.lane as usize % LANES.len()]),

@@ -4,7 +4,7 @@ use crate::{
     jobs::{Act, Job, Loaded},
     *,
 };
-use hexcomb_git::{Commit, Filter, Graph, Id, Ref, RefKind};
+use hexcomb_git::{CUT, Commit, Filter, Graph, Id, LONG, NONE as NOWHERE, Ref, RefKind};
 use std::rc::Rc;
 
 impl App {
@@ -55,6 +55,81 @@ impl App {
             self.say("Still loading history…")
         }
     }
+    // ---- Along the lines of the graph ---------------------------------------------------------------------------
+    /// Goes to the commit that this one was made from. A merge has a second one: the end of the branch it brought in.
+    pub(crate) fn go_to_parent(&mut self, n: usize) {
+        self.focus = Pane::Log;
+        let at = self.log.list.sel;
+        if at >= self.log.graph.len() {
+            return;
+        }
+        match self.log.graph.parents(&self.log.history, at).get(n) {
+            Some(p) => self.along(at, *p),
+            None if n > 0 => self.say("This commit isn't a merge"),
+            None if self.selected_commit().is_some_and(|c| !c.parents.is_empty()) => {
+                self.say("The commit before this one isn't in the filtered list")
+            }
+            None => self.say("This is where the history starts"),
+        }
+    }
+    /// Goes to the nearest commit that was made from this one.
+    pub(crate) fn go_to_child(&mut self) {
+        self.focus = Pane::Log;
+        let at = self.log.list.sel;
+        match self.log.graph.child(&self.log.history, at) {
+            Some(c) => self.along(at, c as u32),
+            None => self.say("Nothing newer was made from this commit"),
+        }
+    }
+    /// Goes from one end of a line to the other, and remembers where that was.
+    pub(crate) fn along(&mut self, from: usize, to: u32) {
+        if to == CUT {
+            let why = if self.log.history.complete { "That commit isn't in this copy of the project" } else { "Still loading history…" };
+            return self.say(why);
+        }
+        if let Some(c) = self.commit_at(from) {
+            self.log.back.push(c.id);
+            // Nobody goes back further than this.
+            if self.log.back.len() > 100 {
+                self.log.back.remove(0);
+            }
+        }
+        self.land_on(to as usize)
+    }
+    pub(crate) fn jump_back(&mut self) {
+        self.focus = Pane::Log;
+        while let Some(id) = self.log.back.pop() {
+            // A filter may have taken it out of the list since.
+            if let Some(i) = self.log.history.row(id).and_then(|r| self.log.graph.place(r)) {
+                return self.land_on(i);
+            }
+        }
+        self.say("There is no jump to go back to")
+    }
+    /// Selects a commit that may be far away, with some of what is around it in view.
+    fn land_on(&mut self, i: usize) {
+        self.find.clear();
+        let page = self.page(Pane::Log);
+        let l = &mut self.log.list;
+        (l.sel, l.loose) = (i, None);
+        if i < l.top || i >= l.top + page {
+            l.top = i.saturating_sub(page / 3)
+        }
+        self.picked()
+    }
+    /// Where the lines of the selected commit lead if their other end is far away: down to a parent, or up to a child.
+    pub fn far(&self) -> Vec<(char, Rc<Commit>)> {
+        let (g, h, at) = (&self.log.graph, &self.log.history, self.log.list.sel);
+        if at >= g.len() {
+            return vec![];
+        }
+        let down = g.parents(h, at).into_iter().find(|p| *p != CUT && *p - at as u32 > LONG).map(|p| ('↓', p));
+        // The arrow back up stands in the row above.
+        let row = at.checked_sub(1).and_then(|k| g.cells(h, k..at).pop()).unwrap_or_default();
+        let up = row.iter().find(|c| c.ch == '↑' && c.to != NOWHERE).map(|c| ('↑', c.to));
+        [down, up].into_iter().flatten().filter_map(|(ch, i)| Some((ch, self.commit_at(i as usize)?))).collect()
+    }
+
     pub(crate) fn branch_tree(&mut self) {
         self.branch_rows = vec![BranchRow::Head];
         for k in [RefKind::Local, RefKind::Remote, RefKind::Tag] {

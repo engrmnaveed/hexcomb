@@ -104,6 +104,8 @@ Your version is on the left and theirs on the right. The result grows in the mid
 ## Inside any window
 
 - **Typing letters** in a list jumps to a match, as in JetBrains. Up and Down then go to the next one.
+- **In the log**, Right goes to the commit that this one was made from, and Left to the one made from it. Shift+Right goes to the branch that a merge brought in, and Backspace returns to where you were.
+- **An arrow in the graph**, ↓ or ↑, stands for a line that leads far away. The bottom line says to which commit.
 - **Enter** goes one step deeper: from a commit, to its files, to the differences in a file.
 - **Esc** steps out one level at a time: it clears the search, then leaves full screen, then returns to the editor, then opens navigation mode.
 
@@ -120,6 +122,7 @@ Nothing in Hexcomb needs a mouse. If you have one, it works the way you'd expect
 | Drag a border | Make a window larger or smaller. Hexcomb remembers the sizes |
 | Click an icon on the left edge | Open or hide that window |
 | Double-click a window's title or a tab | Fill the screen with it, and back |
+| Click an arrow in the graph | Go to the commit at the other end of the line |
 | Click the mark beside a change | Mark it as reviewed, or tick it for the commit |
 | Drag over text | Select it |
 

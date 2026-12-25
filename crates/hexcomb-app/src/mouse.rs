@@ -27,6 +27,8 @@ pub enum Target {
     Text(Pane, usize, usize),
     /// The mark beside a changed line in a comparison.
     Mark(usize),
+    /// An arrow in the graph: the place where its line starts, and the one it leads to.
+    Jump(usize, u32),
     /// The arrow that takes one side of a part into the result of a merge.
     Take(usize, Side),
     Tab(usize),
@@ -297,6 +299,10 @@ impl App {
                     Some(Source::Work) => self.tick_change(),
                     _ => {}
                 }
+            }
+            Target::Jump(from, to) => {
+                self.enter_pane(Pane::Log);
+                self.along(from, to)
             }
             Target::Take(chunk, side) => {
                 self.enter_pane(Pane::Editor);

@@ -97,8 +97,10 @@ If you chose a folder, name it again when you update or remove Hexcomb.
 If you have [Rust](https://rustup.rs) 1.100 or newer and a C compiler, you can build it yourself. This also works on processors without a ready-made version:
 
 ```bash
-cargo install --locked --git https://github.com/engrmnaveed/hexcomb hexcomb
+cargo install --locked hexcomb
 ```
+
+This gives you `hexcomb`, without the short name `hxc`.
 
 ## By hand
 

@@ -45,6 +45,8 @@ We read history, branches and stored files with [gitoxide](https://github.com/Gi
 
 We show the newest commits immediately and load the rest in the background, in about 40 bytes per commit. Authors and messages are read only for the rows on screen. The branch graph is worked out for those rows too, starting from checkpoints kept every 256 commits.
 
+A line that passes more than 30 commits isn't drawn all the way. It ends in an arrow after one row, and comes back one row before the commit it leads to. That keeps the graph narrow when many agents work side by side: in a made-up project with nine branches, it needs four lanes. Tests follow every line of random histories and compare it with what Git says.
+
 Git can keep a helper file, called a commit-graph, that makes this far faster. Git's own clean-up writes it by default, but not every repository has one. Hexcomb never creates it silently. Offering to create one is planned.
 
 ### Search: no index at first
@@ -169,5 +171,4 @@ Conflict resolution, the first part of stage 3, is built. Rebase, live agent sta
 ## Open questions
 
 - Is it quick enough on a real old computer? Memory is no problem with 4 GB, but the processor was a new one.
-- Does the graph stay readable in a narrow terminal when many branches run side by side?
 - Which languages come first in stage 4?

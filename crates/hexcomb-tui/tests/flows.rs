@@ -1240,6 +1240,108 @@ fn find_in_files_and_in_history() {
     assert_eq!(d.app.selected_commit().unwrap().subject, "Start");
 }
 
+/// A history where a branch starts early, waits for a long time, and is merged late. Newest first:
+/// the merge, 50 commits on main, the branch's only commit, and the commit that both come from.
+fn long_lines() -> Desk {
+    let mut d = Desk::new();
+    let mut s = String::from("blob\nmark :900\ndata 1\nx\n");
+    for i in 1..=53 {
+        let (name, from) = match i {
+            1 => ("Plant the first tree".to_string(), String::new()),
+            2 => ("Draw a map".into(), "from :1\n".into()),
+            3 => ("Water number 3".into(), "from :1\n".into()),
+            53 => ("Merge the map".into(), "from :52\nmerge :2\n".into()),
+            _ => (format!("Water number {i}"), format!("from :{}\n", i - 1)),
+        };
+        let r = if i == 2 { "map" } else { "main" };
+        s += &format!(
+            "commit refs/heads/{r}\nmark :{i}\ncommitter Sam <s@example.com> {} +0000\ndata {}\n{name}\n{from}M 100644 :900 f{i}\n\n",
+            1_700_000_000 + i * 60,
+            name.len()
+        );
+    }
+    let far = d.top.join("far");
+    fs::create_dir_all(&far).unwrap();
+    git(&far, &["init", "-q", "-b", "main"]);
+    let mut c =
+        Command::new("git").arg("-C").arg(&far).args(["fast-import", "--quiet"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut c.stdin.take().unwrap(), s.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    git(&far, &["reset", "-q", "--hard"]);
+    let far = hexcomb_app::git::real(&far).unwrap();
+    let repo = Repo::open(&far).unwrap();
+    let term = Terminal { every_key: true, ..Terminal::default() };
+    d.app = App::new(far.clone(), Some(repo.clone()), Some(d.top.join("far-notes")), term, Keymap::default());
+    d.app.size = (160, 40);
+    d.bench = Bench::new(far, Some(repo));
+    if d.app.dialog.is_some() {
+        d.keys("Enter")
+    }
+    d.settle();
+    d.app.go(Pane::Log);
+    d
+}
+
+#[test]
+fn long_lines_in_the_log_can_be_followed_with_keys() {
+    let mut d = long_lines();
+    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    assert_eq!((d.app.log.graph.len(), here(&d).as_str()), (53, "Merge the map"));
+    assert!(d.screen().contains("↓ Draw a map · Sam"), "the bottom line says where the arrow leads");
+    d.keys("Shift+Right");
+    assert_eq!(here(&d), "Draw a map");
+    assert!(d.screen().contains("↑ Merge the map · Sam"));
+    d.keys("Backspace");
+    assert_eq!(here(&d), "Merge the map");
+    d.keys("Right");
+    assert_eq!(here(&d), "Water number 52", "the first parent is the commit before");
+    d.keys("Shift+Right");
+    assert_eq!((here(&d).as_str(), d.note()), ("Water number 52", "This commit isn't a merge"));
+    d.keys("Left");
+    assert_eq!(here(&d), "Merge the map");
+    // From the oldest commit up again: its line goes on in the branch or in main, and both lead to the top.
+    d.keys("End");
+    assert_eq!(here(&d), "Plant the first tree");
+    d.keys("Right");
+    assert_eq!((here(&d).as_str(), d.note()), ("Plant the first tree", "This is where the history starts"));
+    d.keys("Left Left");
+    assert!(["Merge the map", "Water number 4"].contains(&here(&d).as_str()), "{}", here(&d));
+    d.keys("Home Left");
+    assert_eq!((here(&d).as_str(), d.note()), ("Merge the map", "Nothing newer was made from this commit"));
+    // While searching, Backspace belongs to the search.
+    d.write("wate");
+    let at = here(&d);
+    d.keys("Backspace");
+    assert_eq!((d.app.find.as_str(), here(&d)), ("wat", at));
+    d.keys("Esc");
+    // All jumps can be taken back, and then it says so.
+    for _ in 0..12 {
+        d.keys("Backspace")
+    }
+    assert_eq!(d.note(), "There is no jump to go back to");
+}
+
+#[test]
+fn long_lines_in_the_log_can_be_followed_with_a_click() {
+    let mut d = long_lines();
+    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    let s = d.screen();
+    assert!(s.contains('↓') && !s.contains('↑'), "{s}");
+    let branch = d.app.log.graph.len() - 2;
+    d.click(Target::Jump(0, branch as u32));
+    assert_eq!(here(&d), "Draw a map");
+    assert!(d.screen().contains('↑'), "the other end of the line is in view");
+    d.click(Target::Jump(branch, 0));
+    assert_eq!(here(&d), "Merge the map");
+    // A filter leaves out most commits. What is close together then needs no arrow.
+    d.app.run(Cmd::FilterPath);
+    d.write("f2");
+    d.keys("Enter");
+    assert_eq!((d.app.log.graph.len(), here(&d).as_str()), (1, "Draw a map"));
+    d.keys("Right");
+    assert_eq!(d.note(), "The commit before this one isn't in the filtered list");
+}
+
 #[test]
 fn from_a_commit_to_its_differences_with_enter_alone() {
     let mut d = Desk::new();

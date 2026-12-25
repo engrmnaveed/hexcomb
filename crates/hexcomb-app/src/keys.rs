@@ -151,6 +151,8 @@ pub enum Scope {
     Diff,
     /// While resolving conflicts.
     Merge,
+    /// In the list of commits.
+    Log,
 }
 
 macro_rules! commands {
@@ -235,6 +237,10 @@ commands! {
     CurrentBranch "Go to Current Branch" Work []
     ChangedFiles "Show Changed Files" Work []
     FullMessage "Read Full Message" Work []
+    ParentCommit "Go to Parent Commit" Log ["Right"]
+    ChildCommit "Go to Child Commit" Log ["Left"]
+    MergedCommit "Go to Merged Branch" Log ["Shift+Right"]
+    JumpBack "Back to Before the Jump" Log ["Backspace"]
     CopyId "Copy Commit Id" Work []
     FilterText "By Text or Id…" Work []
     FilterUser "By User…" Work []

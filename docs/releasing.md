@@ -41,9 +41,7 @@ The tag builds and tests everything again, then publishes on GitHub and on crate
 2. Under **Account Settings › API Tokens**, make a token that may publish new crates and updates, limited to `hexcomb*`.
 3. In the GitHub repository, under **Settings › Environments**, make an environment called `release` and add the token to it as the secret `CARGO_REGISTRY_TOKEN`.
 
-Without the token, a release skips this step and says so. crates.io lets new packages in slowly, so the first release takes about half an hour there.
-
-Afterwards, change the Cargo command in [installing.md](installing.md) and in the installer to `cargo install --locked hexcomb`.
+This was done for 0.3.0. Without the token, a release skips this step and says so.
 
 ## Not now, and why
 
