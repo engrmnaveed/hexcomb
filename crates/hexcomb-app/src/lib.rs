@@ -7,6 +7,7 @@ mod commit;
 mod conflicts;
 pub mod disk;
 pub mod fetch;
+mod inplace;
 pub mod jobs;
 pub mod keys;
 mod layout;

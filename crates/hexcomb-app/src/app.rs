@@ -593,10 +593,12 @@ impl App {
     /// Why an action can't be used right now, if it can't.
     pub fn why_not(&self, c: Cmd) -> Option<&'static str> {
         let (file, diff) = (self.tab().is_some_and(|t| t.file().is_some()), self.tab().and_then(Tab::diff));
+        let writes = diff.is_some_and(crate::DiffView::writes);
         let merge = self.tab().is_some_and(|t| t.merge().is_some());
         let no = |bad: bool, why| bad.then_some(why);
         match c {
-            Cmd::Undo | Cmd::Redo | Cmd::Save if merge => None,
+            Cmd::Undo | Cmd::Redo | Cmd::Save if merge || diff.is_some_and(|d| d.edit.is_some()) => None,
+            Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::Duplicate | Cmd::DeleteLine | Cmd::Comment if writes => None,
             Cmd::Undo
             | Cmd::Redo
             | Cmd::Cut
@@ -617,7 +619,7 @@ impl App {
             Cmd::FinishMerge | Cmd::CancelMerge => {
                 no(!self.unfinished.as_ref().is_some_and(|u| u.what == hexcomb_git::What::Merge), "No merge is waiting to be finished")
             }
-            Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified | Cmd::EditSource | Cmd::Mark => {
+            Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified | Cmd::EditSource | Cmd::EditHere | Cmd::TakeBack | Cmd::Mark => {
                 no(diff.is_none(), "Open a comparison first: choose a commit or some work, then a file")
             }
             Cmd::AddComment => {
@@ -666,7 +668,8 @@ impl App {
         let writing = self.focus == Pane::Message && self.commit.spot == Spot::Text;
         let is_diff = self.tab().is_some_and(|t| t.diff().is_some());
         let is_merge = self.tab().is_some_and(|t| t.merge().is_some());
-        let in_file = self.focus == Pane::Editor && !is_diff && !is_merge && !self.tabs.is_empty();
+        let writes = self.focus == Pane::Editor && self.tab().and_then(Tab::diff).is_some_and(crate::DiffView::writes);
+        let in_file = self.focus == Pane::Editor && (!is_diff || writes) && !is_merge && !self.tabs.is_empty();
         if in_file || writing {
             if let Some(c) = self.keymap.find(Scope::Text, p) {
                 return self.run(c);
@@ -681,11 +684,13 @@ impl App {
                 return;
             }
         }
-        if self.focus == Pane::Editor
-            && is_diff
-            && let Some(c) = self.keymap.find(Scope::Diff, typed(p))
-        {
-            return self.run(c);
+        // While someone writes in a comparison, only keys that don't type anything still mean something else.
+        let types = writes && !p.ctrl && !p.alt && !matches!(p.key, Key::F(_));
+        if self.focus == Pane::Editor && is_diff && !types {
+            let undo = |c: &Cmd| matches!(c, Cmd::Undo | Cmd::Redo);
+            if let Some(c) = self.keymap.find(Scope::Diff, typed(p)).or_else(|| self.keymap.find(Scope::Text, p).filter(undo)) {
+                return self.run(c);
+            }
         }
         if self.focus == Pane::Editor && is_merge {
             let also = |s: Scope, p: Press, all: &[Cmd]| self.keymap.find(s, p).filter(|c| all.contains(c));
@@ -729,7 +734,8 @@ impl App {
                 Pane::Project | Pane::Branches => self.enter(),
                 _ => {}
             },
-            Key::Char(c) if p.plain() && !matches!(self.focus, Pane::Editor | Pane::Details) => {
+            Key::Char(_) if p.plain() && self.focus == Pane::Editor => self.hint_writing(),
+            Key::Char(c) if p.plain() && self.focus != Pane::Details => {
                 self.find.push(c);
                 if !self.jump(0, true) {
                     let t = format!("Nothing here matches “{}”", self.find);
@@ -770,8 +776,11 @@ impl App {
         let moves = matches!(p.key, Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End | Key::PageUp | Key::PageDown)
             || (p.alt && matches!(p.key, Key::Char('b' | 'f')));
         if moves {
-            if let Some(Tab { body: Body::File(f), .. }) = self.tab_mut() {
-                edit(&mut f.buffer, p, true, page, mac);
+            if let Some(b) = self.tab_mut().and_then(Tab::open_text_mut) {
+                edit(b, p, true, page, mac);
+            }
+            if self.tab().is_some_and(|t| t.diff().is_some()) {
+                self.settle_caret()
             }
         } else if p.key == Key::Enter && p.plain() && self.table_enter() {
         } else if p.plain() || matches!(p.key, Key::Backspace | Key::Delete | Key::Char('j' | 'h')) {
@@ -819,10 +828,12 @@ impl App {
             return self.find.clear();
         }
         if self.focus == Pane::Editor
-            && let Some(Tab { body: Body::File(f), .. }) = self.tab_mut()
-            && f.buffer.selection().is_some()
+            && let Some(b) = self.tab_mut().and_then(Tab::open_text_mut).filter(|b| b.selection().is_some())
         {
-            return f.buffer.select_none();
+            return b.select_none();
+        }
+        if self.focus == Pane::Editor && self.tab().and_then(Tab::diff).is_some_and(crate::DiffView::writes) {
+            return self.stop_writing();
         }
         if self.max.is_some() {
             self.max = None
@@ -973,6 +984,9 @@ impl App {
                 if self.focus != Pane::Message && self.merge_mut().is_some() {
                     return self.take_back(back);
                 }
+                if self.focus != Pane::Message && self.tab().and_then(Tab::diff).is_some_and(|d| !d.writes()) {
+                    return self.undo_taking_back(back);
+                }
                 self.text(move |b| {
                     if back {
                         b.undo()
@@ -991,7 +1005,7 @@ impl App {
             }
             Cmd::Copy => self.copy_here(),
             Cmd::Paste => self.effects.push(Effect::Paste),
-            Cmd::Comment => match self.tab().and_then(Tab::file).and_then(|f| f.language).and_then(Language::comment) {
+            Cmd::Comment => match self.tab().and_then(Tab::writing_view).and_then(|f| f.language).and_then(Language::comment) {
                 Some(m) => self.change(|b| b.toggle_comment(m)),
                 None => self.say("This kind of file has no line comments"),
             },
@@ -1041,6 +1055,8 @@ impl App {
             Cmd::NextDiff => self.next_diff(true),
             Cmd::PrevDiff => self.next_diff(false),
             Cmd::EditSource => self.edit_source(),
+            Cmd::EditHere => self.write_here(None),
+            Cmd::TakeBack => self.take_back_change(None),
             Cmd::Unified => {
                 self.unified = !self.unified;
                 for i in 0..self.tabs.len() {
@@ -1049,10 +1065,11 @@ impl App {
                         let c = d.change();
                         d.unified = u;
                         self.line_up(i);
-                        if let Body::Diff(d) = &mut self.tabs[i].body
-                            && let Some(s) = c.and_then(|c| d.start(c))
-                        {
-                            d.sel = s
+                        if let Body::Diff(d) = &mut self.tabs[i].body {
+                            if let Some(s) = c.and_then(|c| d.start(c)) {
+                                d.sel = s
+                            }
+                            d.follow_caret()
                         }
                     }
                     if let Body::Merge(m) = &mut self.tabs[i].body {
@@ -1083,6 +1100,8 @@ impl App {
             Cmd::CopyComments => self.copy_comments(),
             Cmd::ClearComments => self.clear_comments(),
             Cmd::MergeReviewed => self.merge_work(),
+            // In a comparison, it is about the change that the user is looking at.
+            Cmd::Rollback if self.focus == Pane::Editor && self.tab().is_some_and(|t| t.diff().is_some()) => self.take_back_change(None),
             Cmd::Rollback => self.roll_back(),
             Cmd::Push => self.push(),
             Cmd::Update => self.act(Act::Update),
@@ -1157,7 +1176,7 @@ impl App {
         if self.focus == Pane::Message { f(&mut self.commit.message) } else { self.change(f) }
     }
     pub(crate) fn selected_text(&self) -> Option<String> {
-        if self.focus == Pane::Message { self.commit.message.selected() } else { self.tab()?.file()?.buffer.selected() }
+        if self.focus == Pane::Message { self.commit.message.selected() } else { self.tab()?.open_text()?.selected() }
     }
     pub(crate) fn copy(&mut self, t: String) {
         if !t.is_empty() {
@@ -1174,6 +1193,10 @@ impl App {
             (Pane::Message, _) => self.commit.message.selected(),
             (Pane::Editor, Some(Body::File(f))) => {
                 f.buffer.selected().or_else(|| Some(format!("{}\n", f.buffer.lines()[f.buffer.caret.line])))
+            }
+            (Pane::Editor, Some(Body::Diff(d))) if d.writes() => {
+                let b = d.edit.as_ref().map(|e| &e.buffer);
+                b.and_then(|b| b.selected().or_else(|| Some(format!("{}\n", b.lines()[b.caret.line]))))
             }
             (Pane::Editor, Some(Body::Diff(d))) => d.lines.get(d.sel).and_then(|l| match l {
                 crate::DiffLine::Code(r) => r.new.map(|n| d.data.new.line(n)).or(r.old.map(|o| d.data.old.line(o))).map(String::from),
@@ -1214,6 +1237,7 @@ impl App {
                 let k = usize::from(again);
                 if let Some(i) = (k..n + k).map(|s| if down { (d.sel + s) % n } else { (d.sel + 2 * n - s) % n }).find(has) {
                     d.sel = i;
+                    d.bring_caret();
                     hit = true
                 }
             }
@@ -1296,7 +1320,8 @@ impl App {
             Pane::Details => self.message_top = i,
             Pane::Editor => {
                 if let Some(d) = self.diff_mut() {
-                    d.sel = i
+                    d.sel = i;
+                    d.bring_caret()
                 }
                 if let Some(m) = self.merge_mut() {
                     m.sel = i
@@ -1391,7 +1416,7 @@ impl App {
                     self.compare(Source::Commit { id: c.id }, f)
                 }
             }
-            Pane::Editor => drop(self.table_enter()),
+            Pane::Editor => self.enter_tab(),
             _ => {}
         }
     }

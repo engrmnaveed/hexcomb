@@ -123,6 +123,19 @@ pub fn apply<'a>(old: &Text, new: &Text, chosen: impl IntoIterator<Item = &'a Ch
     out
 }
 
+/// The new text with one of its changes taken back.
+pub fn without(old: &Text, new: &Text, c: &Change) -> String {
+    let mut out = new.slice(0..c.new.start).to_string();
+    for part in [old.slice(c.old.clone()), new.slice(c.new.end..new.lines())] {
+        // Either text may end without a line break. In the middle, lines must not run together.
+        if !out.is_empty() && !out.ends_with('\n') && !part.is_empty() {
+            out.push('\n')
+        }
+        out.push_str(part)
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +157,16 @@ mod tests {
         }
         assert_eq!(apply(&old, &new, &c), b, "{a:?} to {b:?}");
         assert_eq!(apply(&old, &new, []), a);
+        // Taking back all changes one after the other gives the old text, whichever comes first.
+        for last in [false, true] {
+            let (mut now, mut steps) = (new.clone(), 0);
+            while let Some(c) = { if last { changes(&old, &now).pop() } else { changes(&old, &now).into_iter().next() } } {
+                now = Text::new(without(&old, &now, &c));
+                steps += 1;
+                assert!(steps <= old.lines() + new.lines() + 1, "{a:?} to {b:?} never ends");
+            }
+            assert_eq!(now.raw(), a, "from {b:?}");
+        }
     }
 
     #[test]

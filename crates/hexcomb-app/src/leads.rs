@@ -235,6 +235,10 @@ impl App {
                 self.ask(c.line, c.at, usages)
             }
             Some(Body::Diff(d)) => {
+                if let Some(e) = d.edit.as_ref().filter(|_| d.writes()) {
+                    let (k, at) = (d.sel, e.buffer.caret.at);
+                    return self.ask(k, at, usages);
+                }
                 if let Some((k, _, at)) = d.word.filter(|w| w.0 == d.sel) {
                     return self.ask(k, at, usages);
                 }
@@ -262,7 +266,7 @@ impl App {
             Body::File(f) => (t.path.clone(), f.buffer.plain(), line),
             Body::Diff(d) => {
                 let Some(DiffLine::Code(r)) = d.lines.get(line) else { return };
-                let old = d.word.filter(|w| w.0 == line).map_or(r.new.is_none(), |w| w.1);
+                let old = d.word.filter(|w| w.0 == line && !d.writes()).map_or(r.new.is_none(), |w| w.1);
                 let (text, row) = if old { (&d.data.old, r.old) } else { (&d.data.new, r.new) };
                 let Some(row) = row else { return };
                 let path = match &d.source {
@@ -563,7 +567,10 @@ impl App {
                 let column = width(&l[..l.floor_char_boundary(at.min(l.len()))]);
                 f.buffer.go_to(line, column)
             }
-            Some(Body::Diff(d)) => d.sel = line,
+            Some(Body::Diff(d)) => {
+                d.sel = line;
+                d.bring_caret()
+            }
             _ => {}
         }
         self.centre()

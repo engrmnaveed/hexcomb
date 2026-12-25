@@ -206,6 +206,26 @@ Anything slow happens in the background, and you can go on working. If it takes 
 
 **Space** ticks a file. To commit only part of one, press **Enter** to compare it, then **Space** on each change. **Tab** goes on to the message and the buttons.
 
+### Changing something while you compare
+
+![A comparison with an arrow beside each change](images/rollback.png)
+
+The committed version is on the left, and your own file on the right. The right side can be changed without leaving the comparison.
+
+| Key | What it does |
+|---|---|
+| **R**, **Ctrl+Alt+Z**, or a click on **»** | Roll back this change only. The committed lines take its place, and that is saved at once |
+| **Ctrl+Z** and **Ctrl+Shift+Z** | Bring it back, or roll it back again |
+| **E**, **Enter**, or a click in the text | Edit your side. What differs is marked as you type |
+| **Ctrl+S** | Save what you typed |
+| **Esc** | Stop editing, so that single keys such as **Space** and **U** mean what they usually do |
+| **F4** | Open the file in a tab of its own |
+
+- **A ticked change that you roll back is unticked too,** so it can't end up in the next commit.
+- **If someone else has changed the file,** Hexcomb shows that first and rolls back nothing. If you have unsaved changes, it asks which version to keep.
+- **In the Review window** the same works for work that has a folder. A click only chooses a line there, because you are more likely to comment on it than to change it.
+- **A new file has no arrows,** because all of it is one change. Roll it back in the Commit window. History can't be changed.
+
 ## Inside any window
 
 - **Typing letters** in a list jumps to a match, as in JetBrains. Up and Down then go to the next one.
@@ -230,6 +250,7 @@ Nothing in Hexcomb needs a mouse. If you have one, it works the way you'd expect
 | Click an arrow in the graph | Go to the commit at the other end of the line |
 | Click a name with Ctrl held, or Option on a Mac | Go to its definition |
 | Click the mark beside a change | Mark it as reviewed, or tick it for the commit |
+| Click the arrow **»** beside a change | Roll it back |
 | Drag over text | Select it |
 
 **You don't have to turn anything on.** A terminal reports the mouse only when someone uses one, so on a machine without a mouse nothing changes. It also works over SSH, where the mouse is on your side and not on the server. The small × buttons for closing tabs and windows appear after you first use the mouse, so keyboard users never see them.

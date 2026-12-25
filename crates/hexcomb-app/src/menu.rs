@@ -92,6 +92,9 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::Duplicate),
             Run(Cmd::DeleteLine),
             Run(Cmd::Comment),
+            Line,
+            Run(Cmd::EditHere),
+            Run(Cmd::TakeBack),
         ],
     ),
     (
@@ -245,6 +248,8 @@ pub fn here(p: Pane, shows: Shows) -> &'static [Item] {
             Line,
             Run(Cmd::NextDiff),
             Run(Cmd::PrevDiff),
+            Run(Cmd::EditHere),
+            Run(Cmd::TakeBack),
             Run(Cmd::EditSource),
             Run(Cmd::Unified),
         ],

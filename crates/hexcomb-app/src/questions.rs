@@ -153,7 +153,8 @@ impl App {
                         Some(Body::File(f)) => f.buffer.go_to(l, c),
                         Some(Body::Diff(d)) => {
                             if let Some(i) = d.lines.iter().position(|x| matches!(x, crate::DiffLine::Code(r) if r.new == Some(l))) {
-                                d.sel = i
+                                d.sel = i;
+                                d.bring_caret()
                             }
                         }
                         Some(Body::Merge(m)) => {

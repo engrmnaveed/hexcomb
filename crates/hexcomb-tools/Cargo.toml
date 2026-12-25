@@ -11,6 +11,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-hexcomb-search = { version = "0.8.0", path = "../hexcomb-search" }
-hexcomb-text = { version = "0.8.0", path = "../hexcomb-text" }
+hexcomb-search = { version = "0.8.1", path = "../hexcomb-search" }
+hexcomb-text = { version = "0.8.1", path = "../hexcomb-text" }
 serde_json = "1.0.157"

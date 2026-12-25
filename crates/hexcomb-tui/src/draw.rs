@@ -432,64 +432,72 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
         0 => String::new(),
         n => format!("✗ {} {}   ", count(n, "error"), k(Cmd::NextError)),
     };
-    let t = {
-        match a.focus {
-            Pane::Editor => match a.tab().map(|t| &t.body) {
-                Some(Body::Diff(d)) => {
-                    let what = match d.source {
-                        Source::Review { .. } => "Space reviewed   C comment   ",
-                        Source::Work => "Space tick   ",
-                        _ => "",
-                    };
-                    if d.data.papers.is_some() {
-                        format!("{what}Enter whole row   F7 next   {} open   U columns   {nav} navigate ", k(Cmd::EditSource))
-                    } else {
-                        format!("{what}F7 next   {} edit   U columns   {nav} navigate ", k(Cmd::EditSource))
+    let hint = || match a.focus {
+        Pane::Editor => match a.tab().map(|t| (t, &t.body)) {
+            Some((t, Body::Diff(d))) => {
+                let what = match d.source {
+                    Source::Review { .. } => "Space reviewed   C comment   ",
+                    Source::Work => "Space tick   ",
+                    _ => "",
+                };
+                let unsaved = if t.dirty() { format!("Not saved   {} save   ", k(Cmd::Save)) } else { String::new() };
+                if let Some(e) = d.edit.as_ref().filter(|_| d.writes()) {
+                    let c = e.buffer.caret;
+                    let column = width(&e.buffer.lines()[c.line][..c.at]) + 1;
+                    return format!("{unsaved}{}:{column}   F7 next   Esc done editing ", c.line + 1);
+                }
+                if d.data.papers.is_some() {
+                    format!("{what}Enter whole row   F7 next   {} open   U columns   {nav} navigate ", k(Cmd::EditSource))
+                } else {
+                    let own = a.can_take_back(d);
+                    let own = if own { format!("{} edit   {} roll back   ", k(Cmd::EditHere), k(Cmd::TakeBack)) } else { String::new() };
+                    {
+                        let more = if r.width < 150 { String::new() } else { format!("U columns   {nav} navigate ") };
+                        format!("{unsaved}{what}{own}F7 next   {more}")
                     }
                 }
-                Some(Body::File(f)) if let Some(v) = &f.table => {
-                    let line = f.buffer.caret.line;
-                    let row = v.paper.spot(line).map_or(String::new(), |s| format!("{}   ", cut(&clean(&s), 40)));
-                    let enter = if v.paper.number(line).is_some() { "Enter whole row   " } else { "" };
-                    format!("{row}{enter}{}   {nav} navigate ", v.kind.name())
-                }
-                Some(Body::File(f)) => {
-                    let p = f.buffer.caret;
-                    let col = width(&f.buffer.lines()[p.line][..p.at]) + 1;
-                    let warn = if f.clash { "Changed on disk   " } else { "" };
-                    format!(
-                        "{warn}{}{}:{col}   {}   {nav} navigate ",
-                        f.why.map_or(String::new(), |_| "Read only   ".into()),
-                        p.line + 1,
-                        f.language.map_or("Text", |l| l.name())
-                    )
-                }
-                Some(Body::Merge(m)) => {
-                    let left = m.merge.open();
-                    let left = if left == 0 { String::new() } else { format!("{left} left   ") };
-                    let short = r.width < 110;
-                    let (write, save) = (k(Cmd::WritePart), k(Cmd::Save));
-                    if short {
-                        format!("{left}Y T B {write}   F8 next   {save} save ")
-                    } else {
-                        format!("{left}Y yours   T theirs   B both   {write} write   F8 next   {save} save   U columns ")
-                    }
-                }
-                None => format!("{nav} navigate "),
-            },
-            Pane::Log => format!("{}   Enter files   Tab next   Esc editor ", count(a.log.graph.len(), "commit")),
-            Pane::Files => "Enter compare   Tab next   Esc editor ".into(),
-            Pane::Branches => "Enter find in log   Shift+F10 actions   Tab next   Esc editor ".into(),
-            Pane::Review => "Enter open   Space reviewed   Shift+F10 actions   F8 next to review ".into(),
-            Pane::Commit if a.conflicts().next().is_some() => {
-                "Enter resolve or compare   Space tick   Shift+F10 actions   Esc editor ".into()
             }
-            Pane::Commit => "Space tick   Enter compare   Tab message   Esc editor ".into(),
-            Pane::Message => "Tab buttons   Esc editor ".into(),
-            Pane::Project => "Enter open   type to search   Esc editor ".into(),
-            Pane::Details => "Esc editor ".into(),
-        }
+            Some((_, Body::File(f))) if let Some(v) = &f.table => {
+                let line = f.buffer.caret.line;
+                let row = v.paper.spot(line).map_or(String::new(), |s| format!("{}   ", cut(&clean(&s), 40)));
+                let enter = if v.paper.number(line).is_some() { "Enter whole row   " } else { "" };
+                format!("{row}{enter}{}   {nav} navigate ", v.kind.name())
+            }
+            Some((_, Body::File(f))) => {
+                let p = f.buffer.caret;
+                let col = width(&f.buffer.lines()[p.line][..p.at]) + 1;
+                let warn = if f.clash { "Changed on disk   " } else { "" };
+                format!(
+                    "{warn}{}{}:{col}   {}   {nav} navigate ",
+                    f.why.map_or(String::new(), |_| "Read only   ".into()),
+                    p.line + 1,
+                    f.language.map_or("Text", |l| l.name())
+                )
+            }
+            Some((_, Body::Merge(m))) => {
+                let left = m.merge.open();
+                let left = if left == 0 { String::new() } else { format!("{left} left   ") };
+                let short = r.width < 110;
+                let (write, save) = (k(Cmd::WritePart), k(Cmd::Save));
+                if short {
+                    format!("{left}Y T B {write}   F8 next   {save} save ")
+                } else {
+                    format!("{left}Y yours   T theirs   B both   {write} write   F8 next   {save} save   U columns ")
+                }
+            }
+            None => format!("{nav} navigate "),
+        },
+        Pane::Log => format!("{}   Enter files   Tab next   Esc editor ", count(a.log.graph.len(), "commit")),
+        Pane::Files => "Enter compare   Tab next   Esc editor ".into(),
+        Pane::Branches => "Enter find in log   Shift+F10 actions   Tab next   Esc editor ".into(),
+        Pane::Review => "Enter open   Space reviewed   Shift+F10 actions   F8 next to review ".into(),
+        Pane::Commit if a.conflicts().next().is_some() => "Enter resolve or compare   Space tick   Shift+F10 actions   Esc editor ".into(),
+        Pane::Commit => "Space tick   Enter compare   Tab message   Esc editor ".into(),
+        Pane::Message => "Tab buttons   Esc editor ".into(),
+        Pane::Project => "Enter open   type to search   Esc editor ".into(),
+        Pane::Details => "Esc editor ".into(),
     };
+    let t = hint();
     let wrong = if a.focus == Pane::Editor { wrong } else { String::new() };
     let path = a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5;
     // What is wrong here matters more than hints. If it is long, only the number of errors stays beside it.
@@ -1127,8 +1135,7 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
     }
     let tab = a.tab;
     if matches!(a.tabs[tab].body, Body::Diff(_)) {
-        compare(b, a, i, focus);
-        return None;
+        return compare(b, a, i, focus);
     }
     if matches!(a.tabs[tab].body, Body::Merge(_)) {
         merge(b, a, i, focus);
@@ -1216,17 +1223,21 @@ fn told(b: &mut Buffer, i: R, (why, then): (String, String)) {
     }
 }
 
-fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
+fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> {
     let (w, h, tab) = (i.width as usize, i.height as usize, a.tab);
+    // Only changes in a file on the disk can be taken back, so only they have an arrow.
+    let arrows = a.tabs[tab].diff().is_some_and(|d| a.can_take_back(d));
     if a.tabs[tab].diff().is_some_and(|d| d.ready && d.data.needs_reader)
         && let Some(n) = a.no_reader()
     {
-        return told(b, i, n);
+        told(b, i, n);
+        return None;
     }
     let t = &mut a.tabs[tab];
-    let Body::Diff(d) = &mut t.body else { return };
+    let Body::Diff(d) = &mut t.body else { return None };
     if !d.ready {
-        return put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("Comparing…", s(DIM)));
+        put(b, i.x + 1, i.y, i.width.saturating_sub(1), Span::styled("Comparing…", s(DIM)));
+        return None;
     }
     let done: Vec<bool> = match d.source {
         Source::Review { .. } => d.data.prints.iter().map(|p| a.notes.reviewed(p)).collect(),
@@ -1249,8 +1260,8 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             i.height -= 1;
             h -= 1
         }
-        if h == 0 || d.data.changes.is_empty() && d.data.new.lines() == 0 {
-            return;
+        if h == 0 || d.data.changes.is_empty() && d.data.new.lines() == 0 && !d.writes() {
+            return None;
         }
     }
     // A change far to the right of a wide table comes into view.
@@ -1270,12 +1281,31 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             t.side = if to <= room { 0 } else { from.saturating_sub(room.saturating_sub(to - from) / 2) }
         }
     }
-    let t_side = t.side;
     let papers = d.data.papers.as_deref();
     let highest = papers.map_or(d.data.old.lines().max(d.data.new.lines()) as u64, |p| p.old.highest().max(p.new.highest()));
     let digits = highest.to_string().len().max(3);
     let two = !d.unified && w >= 60;
+    // Between the two sides: a line, the arrow, the mark, and some space.
+    let between: u16 = if arrows { 5 } else { 3 };
+    let before: u16 = if arrows { 4 } else { 3 };
     let n = d.lines.len();
+    // The caret stays in sight while someone writes.
+    let caret = d.edit.as_ref().filter(|_| d.writes()).map(|e| e.buffer.caret);
+    let selection = d.edit.as_ref().filter(|_| d.writes()).and_then(|e| e.buffer.selection());
+    let column = caret.map(|c| width(d.data.new.line(c.line).get(..c.at).unwrap_or_default()));
+    if let (Some(col), None) = (column, t.loose) {
+        let all =
+            if two { i.width.saturating_sub((w as u16).saturating_sub(between) / 2 + between) } else { i.width.saturating_sub(before) };
+        let room = (all as usize).saturating_sub(digits + 3).max(1);
+        if col < t.side {
+            t.side = col.saturating_sub(4)
+        }
+        if col >= t.side + room {
+            t.side = col + 5 - room.min(col + 5)
+        }
+    }
+    let t_side = t.side;
+    let mut cursor = None;
     let mut range = view(&mut d.sel, &mut t.top, &mut t.loose, n, h);
     // The names of the columns stay in sight.
     let above = |top: usize| -> Option<usize> {
@@ -1311,9 +1341,16 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             }
             DiffLine::Code(r) => *r,
         };
+        let first = r.change.filter(|c| {
+            let above = d.lines[..k].iter().rev().find_map(|l| if let DiffLine::Code(r) = l { Some(r.change) } else { None });
+            arrows && above != Some(Some(*c))
+        });
         if r.change.is_some() && !matches!(d.source, Source::Commit { .. }) {
-            let x = if two { (i.width - 3) / 2 } else { 0 };
-            a.pointer.hot(area(R::new(i.x + x, yy, 3, 1)), Target::Mark(k))
+            let x = if two { (i.width - between) / 2 } else { 0 };
+            a.pointer.hot(area(R::new(i.x + x, yy, if two { between } else { before }, 1)), Target::Mark(k));
+            if let Some(c) = first {
+                a.pointer.hot(area(R::new(i.x + x, yy, 2 + u16::from(two), 1)), Target::Back(c))
+            }
         }
         let ok = r.change.is_some_and(|c| done.get(c) == Some(&true));
         let kind = r.change.map(|c| &d.data.changes[c]);
@@ -1381,6 +1418,7 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             let (t, col) = if old { (d.data.old.line(n), d.old_colours.line(n)) } else { (d.data.new.line(n), d.new_colours.line(n)) };
             let g = digits as u16 + 2;
             let wrong = if old { vec![] } else { d.wrong(n) };
+            let here = here && (caret.is_none() || !old);
             let number = if let Some(c) = alarm(&wrong) {
                 bold(c)
             } else if here {
@@ -1397,31 +1435,49 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
                 let mut marks = marks(old);
                 marks.extend(wrong.iter().rev().map(|w| (w.at.clone(), broken(w))));
                 // The word that a click chose, for going to its definition.
-                if let Some((_, _, at)) = d.word.filter(|w| here && w.0 == k && w.1 == old) {
-                    let end = t[at..].find(|c: char| !c.is_alphanumeric() && c != '_').map_or(t.len(), |e| at + e);
+                if let Some((_, _, at)) = d.word.filter(|w| here && w.0 == k && w.1 == old && caret.is_none())
+                    && let Some(rest) = t.get(at..)
+                {
+                    let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_').map_or(t.len(), |e| at + e);
                     marks.push((at..end, Style::new().add_modifier(Modifier::UNDERLINED)))
                 }
                 a.pointer.hot(area(R::new(x + g, yy, w - g, 1)), Target::Code(k, old, t_side));
+                if !old {
+                    marks.extend(selected(selection, n, t));
+                    if let (Some(c), Some(col)) = (caret.filter(|c| c.line == n), column)
+                        && (t_side..t_side + (w - g) as usize).contains(&col)
+                        && c.at <= t.len()
+                    {
+                        cursor = Some((x + g + (col - t_side) as u16, yy))
+                    }
+                }
                 code(b, R::new(x + g, yy, w - g, 1), t, col, t_side, &marks, s(TEXT))
             }
         };
+        let now_here = r.change == now && focus;
+        let arrow = Span::styled(if first.is_some() { "»" } else { " " }, if now_here { bold(HONEY) } else { s(BLUE) });
         if two {
-            let mid = (w as u16 - 3) / 2;
+            let mid = (w as u16 - between) / 2;
             half(i.x, mid, true, lb);
-            half(i.x + mid + 3, i.width.saturating_sub(mid + 3), false, rb);
+            half(i.x + mid + between, i.width.saturating_sub(mid + between), false, rb);
             let bar = Span::styled(if here { "▌" } else { "│" }, s(if here { HONEY } else { EDGE }));
-            put(b, i.x + mid, yy, 3, vec![bar, mark, Span::raw(" ")])
+            let space = Span::raw(" ");
+            let all = if arrows { vec![bar, arrow, space.clone(), mark, space] } else { vec![bar, mark, space] };
+            put(b, i.x + mid, yy, between, all)
         } else {
             let old = r.new.is_none();
-            half(i.x + 3, i.width.saturating_sub(3), old, if old { lb } else { rb });
+            half(i.x + before, i.width.saturating_sub(before), old, if old { lb } else { rb });
             let sign = match (kind.is_some(), old) {
                 (false, _) => " ",
                 (_, true) => "-",
                 _ => "+",
             };
-            put(b, i.x, yy, 3, vec![Span::styled(if here { "▌" } else { " " }, s(HONEY)), mark, Span::styled(sign, s(DIM))])
+            let bar = Span::styled(if here { "▌" } else { " " }, s(HONEY));
+            let sign = Span::styled(sign, s(DIM));
+            put(b, i.x, yy, before, if arrows { vec![bar, arrow, mark, sign] } else { vec![bar, mark, sign] })
         }
     }
+    cursor.filter(|_| focus)
 }
 
 /// Who a line of a merge belongs to.

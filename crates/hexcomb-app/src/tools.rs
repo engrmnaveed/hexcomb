@@ -631,10 +631,10 @@ impl App {
                 });
                 let home = |p: &str| Some(self.home_of(p)).filter(|h| h.0 == c.root).map(|h| h.1);
                 // Someone else may change files that are open here too. Only what isn't saved yet is newer than the disk.
-                let edited = self.tabs.iter().filter(|t| t.id != c.about.0).filter_map(|t| Some((&t.path, t.file()?)));
+                let edited = self.tabs.iter().filter(|t| t.id != c.about.0).filter_map(|t| Some((self.path_of(t), t.writing_view()?)));
                 let edited = edited.filter(|(_, f)| f.buffer.dirty());
                 c.edited = edited
-                    .filter_map(|(p, f)| Some((home(p)?, f.language?, f.buffer.plain())))
+                    .filter_map(|(p, f)| Some((home(&p)?, f.language?, f.buffer.plain())))
                     .filter(|e| Tool::of(e.1) == Some(t) && e.0 != c.path)
                     .collect();
                 self.jobs.push(Job::Tool(Order::Check(Box::new(c))))

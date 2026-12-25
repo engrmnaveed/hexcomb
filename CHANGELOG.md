@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.1 (not released yet)
+
+- **Edit while you compare:** your own side of a comparison is a text you can change. Click into it, or press **E** or **Enter**, and type. The comparison follows along, **Ctrl+S** saves and **Esc** ends editing. It works for your own changes and in an agent's folder
+- **Roll back a single change:** each change has an arrow, **»**, that puts the committed lines back and leaves the other changes alone. **R** or **Ctrl+Alt+Z** does the same for the change you are on, and **Ctrl+Z** brings it back. If the change was ticked for the next commit, it is unticked as well
+
 ## 0.8.0
 
 - **SQLite databases and Excel files:** open them like any other file, and see which rows, columns and sheets changed, in your own work, in an agent's and in every commit. Enter shows a whole row, also with what its values were before. You can mark changes as reviewed and write comments on rows. Hexcomb only looks: it never changes these files, and a database that is in use isn't disturbed. What reads them is a small program of 2 MB, which Hexcomb gets by itself when a project has such files

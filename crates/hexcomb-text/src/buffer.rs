@@ -228,6 +228,32 @@ impl Buffer {
         self.change(a, b, &s.replace("\r\n", "\n").replace('\r', "\n"));
     }
 
+    /// Makes this the same as another text, as one step that can be undone. Only the lines that differ are touched, and the caret goes
+    /// to the first of them.
+    pub fn turn_into(&mut self, raw: &str) {
+        let to: Vec<&str> = raw.split('\n').map(|l| if self.crlf { l.strip_suffix('\r').unwrap_or(l) } else { l }).collect();
+        let (n, m) = (self.lines.len(), to.len());
+        let first = self.lines.iter().zip(&to).take_while(|(a, b)| a == b).count();
+        if first == n && n == m {
+            return;
+        }
+        let rest = n.min(m) - first;
+        let last = self.lines.iter().rev().zip(to.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
+        let (gone, new) = (first..n - last, &to[first..m - last]);
+        let start = Pos { line: first, at: 0 };
+        let end_of = |b: &Self, line: usize| Pos { line, at: b.lines[line].len() };
+        self.new_group();
+        match (gone.is_empty(), new.is_empty()) {
+            // Between two lines, one line break comes or goes with the lines.
+            (true, _) if first < n => self.change(start, start, &(new.join("\n") + "\n")),
+            (true, _) => self.change(self.end(), self.end(), &format!("\n{}", new.join("\n"))),
+            (false, true) if gone.end < n => self.change(start, Pos { line: gone.end, at: 0 }, ""),
+            (false, true) => self.change(end_of(self, first - 1), self.end(), ""),
+            (false, false) => self.change(start, end_of(self, gone.end - 1), &new.join("\n")),
+        }
+        self.caret = Pos { line: first.min(self.lines.len() - 1), at: 0 }
+    }
+
     /// Starts a new line with the same indentation, one level deeper after an opening bracket.
     pub fn new_line(&mut self) {
         let at = self.selection().map_or(self.caret, |s| s.0);
@@ -501,6 +527,25 @@ mod tests {
 
     fn at(b: &Buffer) -> (usize, usize) {
         (b.caret.line, b.caret.at)
+    }
+
+    #[test]
+    fn a_text_becomes_another_one_in_a_single_step() {
+        let texts = ["", "\n", "a", "a\n", "a\nb", "a\nb\n", "b\na\nb\n", "a\n\nb\n\n", "x\ny\nz", "a\nx\nb\n", "\n\n\n", "é\nb"];
+        for a in texts {
+            for b in texts {
+                for (a, b) in [(a.to_string(), b.to_string()), (a.replace('\n', "\r\n"), b.replace('\n', "\r\n"))] {
+                    let mut t = Buffer::new(&a);
+                    let ours = |t: &Buffer| t.text().replace("\r\n", "\n");
+                    t.turn_into(&b);
+                    assert_eq!(ours(&t), b.replace("\r\n", "\n"), "{a:?} to {b:?}");
+                    assert_eq!(t.dirty(), a != b);
+                    assert!(t.caret.line < t.lines().len());
+                    t.undo();
+                    assert_eq!((t.text(), t.dirty()), (a, false), "back from {b:?}");
+                }
+            }
+        }
     }
 
     #[test]
