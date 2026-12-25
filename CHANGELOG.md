@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.6.0
 
 - **Exact answers for Rust:** Hexcomb offers rust-analyzer in its lightest form. It finds wrong types and unknown names without building your project, and it changes neither your project nor your Rust. See **View › Language Tools**
 

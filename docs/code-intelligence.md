@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust is built in its lightest form and comes after that. C and C++ are next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust, in its lightest form, is part of 0.6.0. C and C++ are next.*
 
 ## What it is for
 
