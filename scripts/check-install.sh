@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Only the chosen downloader can be found, as on a computer that has just that one.
 mkdir "$work/bin"
-for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed tail tar gzip dirname sha256sum shasum perl git printf ln readlink "$with"; do
+for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed tail tar gzip dirname sha256sum shasum perl git printf ln readlink wc date sleep tr stty "$with"; do
     p=$(command -v "$t" 2>/dev/null) || continue
     case "$p" in /*) ln -s "$p" "$work/bin/$t" ;; esac
 done
@@ -31,7 +31,7 @@ run() {
     shell=$1
     shift
     fetch "$from/scripts/install.sh" |
-        env -i HOME="$home" SHELL="$shell" PATH="${path:-$work/bin}" HEXCOMB_FROM="${source:-$from}" sh -s -- "$@" 2>&1
+        env -i HOME="$home" SHELL="$shell" PATH="${path:-$work/bin}" HEXCOMB_FROM="${source:-$from}" HEXCOMB_SHOW="${show:-}" sh -s -- "$@" 2>&1
 }
 fresh() {
     home=$work/home-$1
@@ -77,6 +77,27 @@ path=$home/.local/bin:$work/bin
 out=$(run /bin/zsh) || bad "folder already on PATH"
 [ ! -e "$home/.zshrc" ] || bad "no shell file is touched when the folder is already on PATH"
 ok "leaves shell files alone when it can"
+
+fresh shown
+show=always
+for look in 'install' 'update'; do
+    out=$(run /bin/bash) || bad "$look with the display"
+    case "$out" in *"Your computer: "*"Downloaded Hexcomb"*"Checked that"*" is ready"*hxc*) ;; *) bad "the display says what happens at the $look" ;; esac
+done
+case "$out" in *"you had it already"*) ;; *) bad "the display says that nothing new came" ;; esac
+source=$from/damaged
+if out=$(run /bin/zsh); then bad "a damaged download is refused with the display"; fi
+case "$out" in *damaged*) ;; *) bad "the display says that the download is damaged" ;; esac
+source=$from/nowhere
+if out=$(run /bin/zsh); then bad "a missing version is refused with the display"; fi
+case "$out" in *"could not be downloaded"*"Nothing on your computer was changed"*) ;; *) bad "the display says that nothing was changed" ;; esac
+source=$from
+out=$(run /bin/bash --uninstall) || bad "uninstall with the display"
+case "$out" in *"Hexcomb is gone"*) ;; *) bad "the display says that it is gone" ;; esac
+[ ! -e "$home/.local/bin/hexcomb" ] || bad "the program is gone with the display too"
+! grep -rq Hexcomb "$home" || bad "no trace is left with the display either"
+show=
+ok "the display, from the first install to the end"
 
 fresh taken
 printf '#!/bin/sh\necho mine\n' >"$work/bin/hxc"

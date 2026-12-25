@@ -37,7 +37,7 @@ It needs no sudo and no administrator rights. [Other ways to install, updating a
 </p>
 
 > [!NOTE]
-> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It finds its way in code by names, not by types, so it can't tell you about wrong types yet. [Where it is heading](docs/product-direction.md)
+> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It finds its way in code by names at once. It can tell you about wrong types if you let it use the language's own tool, so far for seven languages. [Where it is heading](docs/product-direction.md)
 
 ## What it does
 

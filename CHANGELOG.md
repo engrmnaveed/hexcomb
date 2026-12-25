@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.1
+
+- **Installing shows what happens:** each step with a tick, a progress bar while it downloads, and what to do next in plain words. If something goes wrong, it says what to try. An update says from which version to which, and where to read what is new. In scripts and logs, it stays with a few plain lines
+
 ## 0.6.0
 
 - **Exact answers for Rust:** Hexcomb offers rust-analyzer in its lightest form. It finds wrong types and unknown names without building your project, and it changes neither your project nor your Rust. See **View › Language Tools**
