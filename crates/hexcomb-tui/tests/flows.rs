@@ -1268,6 +1268,23 @@ impl Desk {
 }
 
 #[test]
+fn a_long_line_is_moved_so_that_the_match_can_be_seen() {
+    let mut d = garden();
+    let long = format!("fn far() {{ let words = \"{}\"; water(words) }}\n", "very ".repeat(24));
+    put(&d.home, "src/bed.rs", &format!("fn water(n: u8) {{}}\n{long}"));
+    d.look();
+    d.caret("src/bed.rs", 1, 5);
+    d.keys("Ctrl+U");
+    let list = d.screen();
+    assert!(list.contains("…") && list.contains("water(words)"), "{list}");
+    assert!(list.contains("fn water(n: u8)"), "short lines start at their beginning\n{list}");
+    d.keys("Esc Ctrl+Shift+F");
+    d.write("water(w");
+    let list = d.screen();
+    assert!(list.contains("water(words)"), "{list}");
+}
+
+#[test]
 fn a_name_leads_to_its_definition_and_back_again() {
     let mut d = garden();
     d.caret("src/main.rs", 5, 6);

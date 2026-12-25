@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level is built, and so are the grammars that download by themselves. They work once their first release is published. The languages' own tools come next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The languages' own tools come next.*
 
 ## What it is for
 
@@ -103,7 +103,7 @@ These are the sizes for a Mac. They have colours, outlines, definitions and usag
 - **You can turn it off** with **View › Download Grammars On or Off**, for computers that must not download anything.
 - **It is as safe as Hexcomb itself.** We build each grammar from its makers' code and publish it with our releases. Hexcomb contains the address and checksum of each one. Nothing in a project can change them.
 
-**This changes a promise.** Our README says that Hexcomb never uses the network unless you fetch, update or push. With the first release that has this, it must say: *It uses the network only when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off.*
+**This changed a promise.** Until 0.3.0, our README said that Hexcomb never uses the network unless you fetch, update or push. Since 0.4.0 it names this one exception.
 
 **How it works inside.** A grammar is compiled code, and there are three ways to add it later:
 
@@ -142,7 +142,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 ## The order we suggest
 
 1. **The built-in level, for all programming languages inside Hexcomb.** Built.
-2. **Grammars that arrive when needed,** with the line that shows what is loading. Built, and waiting for their first release.
+2. **Grammars that arrive when needed,** with the line that shows what is loading. Built.
 3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds.
 4. **PHP**, for the same reason, once we have measured it ourselves.
 5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.

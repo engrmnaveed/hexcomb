@@ -37,7 +37,7 @@ It needs no sudo and no administrator rights. [Other ways to install, updating a
 </p>
 
 > [!NOTE]
-> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It doesn't understand code yet: there is no go to definition, no completion and no debugger. [Where it is heading](docs/product-direction.md)
+> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It finds its way in code by names, not by types, so it can't tell you about wrong types yet. [Where it is heading](docs/product-direction.md)
 
 ## What it does
 
@@ -84,7 +84,23 @@ Make small edits, commit whole files or single changes, merge, resolve conflicts
 <br><br>
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/follow.png" alt="Usages of Tree: five places in two files" width="100%">
+<br><br><b>Follow the code</b><br>
+Go to a definition, find who uses it, and go back. It works at once, also in an agent's branch, with nothing to install.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/broken.png" alt="The Review window, with a red cross next to the agent and the file that has a syntax error" width="100%">
+<br><br><b>See what is broken</b><br>
+Syntax errors are marked while you type, and next to the agent that left them.
+<br><br>
+</td>
+</tr>
 </table>
+
+**Languages:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts are part of Hexcomb. For Kotlin, Scala, C#, Ruby, Dart and SQL, it gets a small grammar by itself when a project needs it. [What works in which language](docs/interface.md#finding-your-way-in-code)
 
 ## The keys to know
 
@@ -95,6 +111,8 @@ Make small edits, commit whole files or single changes, merge, resolve conflicts
 | <kbd>F8</kbd> | Next change to review |
 | <kbd>Space</kbd> | Mark it as reviewed and go on |
 | <kbd>C</kbd> | Comment on the line |
+| <kbd>Ctrl</kbd> <kbd>B</kbd> | Go to the definition, or from there to its usages |
+| <kbd>Ctrl</kbd> <kbd>O</kbd> | Go back |
 | <kbd>F1</kbd> | All keys that work in your terminal |
 | <kbd>Ctrl</kbd> <kbd>Q</kbd> | Quit |
 
@@ -107,7 +125,7 @@ Most actions have more than one key, because terminals and other tools keep some
 - **Opening a project runs nothing from it.** Until you trust it, you can look but not change anything with Git.
 - **It uses your own Git for every change,** so your hooks, signing and settings apply.
 - **It asks before anything that is hard to undo,** and keeps copies of files it rolls back.
-- **It never uses the network** unless you fetch, update or push. There is no tracking, and no checking for new versions.
+- **It uses the network only** when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off. There is no tracking, and no checking for new versions.
 
 ## More about installing
 

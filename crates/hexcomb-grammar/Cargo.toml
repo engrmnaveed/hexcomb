@@ -21,8 +21,8 @@ ruby = ["hexcomb-text/ruby"]
 scala = ["hexcomb-text/scala"]
 
 [dependencies]
-hexcomb-code = { version = "0.3.0", path = "../hexcomb-code" }
-hexcomb-text = { version = "0.3.0", path = "../hexcomb-text", default-features = false }
+hexcomb-code = { version = "0.4.0", path = "../hexcomb-code" }
+hexcomb-text = { version = "0.4.0", path = "../hexcomb-text", default-features = false }
 
 [dev-dependencies]
 serde_json = "1.0.157"
