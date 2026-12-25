@@ -132,6 +132,16 @@ impl App {
 
 // ---- Grammars that aren't part of Hexcomb ---------------------------------------------------------------------------------
 impl App {
+    /// Stops every grammar that is on its way.
+    pub(crate) fn stop_grammars(&mut self) {
+        self.tasks.retain(|t| {
+            let grammar = matches!(t.what, Doing::Grammar(_));
+            if let (true, Some(s)) = (grammar, &t.stop) {
+                s.store(true, Relaxed)
+            }
+            !grammar
+        })
+    }
     /// Gets a grammar in the background if it isn't here yet. Files stay plain until it is.
     pub(crate) fn need(&mut self, p: Pack) {
         let Some(size) = self.shop.size(p) else { return };

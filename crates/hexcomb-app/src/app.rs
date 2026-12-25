@@ -1022,6 +1022,8 @@ impl App {
                 if self.downloads {
                     self.gave_up.clear();
                     self.read_names()
+                } else {
+                    self.stop_grammars()
                 }
                 self.say(if self.downloads {
                     "Hexcomb gets the grammars that a project needs, in the background"
