@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust, in its lightest form, is part of 0.6.0. C and C++ are next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust, in its lightest form, is part of 0.6.0. C and C++ are part of 0.7.0. With that, every language in the plan has its tool.*
 
 ## What it is for
 
@@ -139,6 +139,8 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 
 **Rust** was measured again in the form that Hexcomb uses, on a very busy Mac: 620 MB for a tiny project, 1.1 GB for ripgrep and 1.5 GB for Hexcomb's own code. In both together, 84,000 lines, no false error is left. Three kinds of messages were wrong 30 times, all about code that macros or build scripts write, so Hexcomb leaves those kinds out.
 
+**C and C++** were measured again with fmt, LevelDB and libuv, 172,000 lines. In files that are compiled, one message was wrong, and in headers 45, because these mean something only after other headers. With the rules that Hexcomb has now, none is left, and 24 of 447 files get no answer. clangd took 350 MB to 1.1 GB.
+
 **With 4 GB and a browser open,** TypeScript, Python and C fit well, Go fits after its first run, Rust fits only with small projects, and Java hardly at all.
 
 ## The order we suggest
@@ -149,7 +151,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 4. **PHP**, for the same reason. Measured and built.
 5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed. Measured and built.
 6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project. Built.
-7. **C and C++.**
+7. **C and C++.** Built.
 8. **Kotlin**'s own tool, when JetBrains calls its tool stable. Java and Scala only if people ask for them.
 
 ## How Hexcomb offers a tool

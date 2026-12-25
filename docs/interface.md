@@ -127,9 +127,11 @@ It works in Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP a
 Hexcomb marks what breaks the rules of a language while you type, and in everything you review. A red ✗ in the Review window says that an agent left a file broken.
 
 - **What was in the last commit already is only marked in grey.** Committed code works, so Hexcomb is most likely the one who doesn't know something.
-- **C, C++, HTML and Markdown get no marks.** Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
+- **C, C++, HTML and Markdown get no marks** from Hexcomb itself. Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
 
-### Exact answers for TypeScript, Python, PHP, Go, Swift and Rust
+### Exact answers from the languages' own tools
+
+For TypeScript, JavaScript, Python, PHP, Go, Swift, Rust, C and C++.
 
 ![Wrong types, marked in the code](images/types.png)
 
@@ -158,6 +160,14 @@ In Python and PHP, only what is almost certainly wrong counts as an error, such 
 - **It needs Rust's own source code,** about 10 MB. If that isn't installed, Hexcomb keeps a copy in its own folder. Your Rust stays as it is.
 - **It takes a lot of memory:** about 620 MB even for a small project, because the standard library alone needs that much.
 - **Your `Cargo.lock` stays as it is.** Rust older than 1.97 can't look packages up without writing one. If your project has none, there are definitions and usages then, but no errors.
+
+**C and C++** need to know how each file is compiled, and a Git project that you trust:
+
+- **This stands in a file called `compile_commands.json`.** CMake writes it with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, and Meson always does. Hexcomb looks for it at the top and in folders for the build, and offers the tool as soon as it is there.
+- **The tool is clangd.** Macs have it with Apple's developer tools. For Linux it is a download of 118 MB and for Windows of 30 MB, both for Intel and AMD only. On ARM, Hexcomb uses the one of your system, if there is one.
+- **An agent's folder needs no build of its own.** Hexcomb takes the project's and changes the paths.
+- **In headers it is careful.** Many work only after another header. If something looks unknown there, Hexcomb shows no errors in that file at all.
+- **clangd's notes** go into a folder of Hexcomb's own, not into your project.
 
 ## What is loading
 

@@ -66,12 +66,14 @@ impl Watch {
             Tool::Go => &["go.mod", "go.sum", "go.work"],
             Tool::Swift => &["Package.resolved"],
             Tool::Rust => &["Cargo.toml", "Cargo.lock"],
+            Tool::Cpp => &[],
         };
         Language::of(p).and_then(Tool::of) == Some(self.tool) || settings.iter().any(|s| p.ends_with(s))
     }
     /// Files and folders that change when packages are installed.
     fn places(&self) -> Vec<PathBuf> {
-        let mut out = vec![];
+        // After a new build, files may be compiled in another way.
+        let mut out = if self.tool == Tool::Cpp { crate::build_lists(&self.root) } else { vec![] };
         for d in folders(&self.root) {
             match self.tool {
                 Tool::TypeScript => {
@@ -82,7 +84,7 @@ impl Watch {
                 }
                 Tool::Php => out.push(d.join("vendor/composer/installed.json")),
                 // They get packages by themselves.
-                Tool::Go | Tool::Swift | Tool::Rust => {}
+                Tool::Go | Tool::Swift | Tool::Rust | Tool::Cpp => {}
                 Tool::Python => {
                     for v in [".venv", "venv"].map(|v| d.join(v)) {
                         let lib = fs::read_dir(v.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));

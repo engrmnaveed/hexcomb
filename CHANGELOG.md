@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.0
+
+- **Exact answers for C and C++:** Hexcomb offers clangd in projects that have a `compile_commands.json`, which CMake, Meson and others write. It finds wrong types and unknown names, also in an agent's folder that has never been built, and leaves no files in your project. See **View › Language Tools**
+
 ## 0.6.1
 
 - **Installing shows what happens:** each step with a tick, a progress bar while it downloads, and what to do next in plain words. If something goes wrong, it says what to try. An update says from which version to which, and where to read what is new. In scripts and logs, it stays with a few plain lines

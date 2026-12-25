@@ -106,7 +106,7 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
     };
 
     // The language's own tool knows best. If it has no answer, names have to do.
-    let covered = |t: &Tool| a.stored.is_empty() && hexcomb_tools::is_covered(*t, &a.root, &a.path);
+    let covered = |t: &Tool| a.stored.is_empty() && toolbox.covers(*t, &a.root, &a.path);
     let client = a.tool.filter(covered).and_then(|t| toolbox.running(t, &a.root));
     if let Some(c) = client {
         if !a.usages && !defined_here {

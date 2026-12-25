@@ -13,11 +13,11 @@ use hexcomb_code::{Answer, Grammars, Place};
 use hexcomb_search::Names;
 use hexcomb_text::{Language, clean};
 use hexcomb_tools::{
-    Client, Found, Problem, Rust, Spot, Tool, Watch, Weight, Whose, find, is_covered, is_settings, judge, of_this_computer, old_settings,
-    own_rules, prepare,
+    Client, Found, Problem, Rust, Spot, Tool, Watch, Weight, Whose, build_lists, find, gather, is_covered, is_header, is_settings, judge,
+    of_this_computer, old_settings, own_rules, prepare,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -40,6 +40,8 @@ pub struct Toolbox {
     watches: Mutex<HashMap<Tool, Watch>>,
     /// Tools that the project has rules of its own for.
     own_rules: Mutex<HashMap<Tool, bool>>,
+    /// The files of C and C++ that the build knows, in the folder that clangd runs for.
+    compiled: Mutex<HashSet<String>>,
 }
 
 /// What a job should do with a tool.
@@ -86,7 +88,16 @@ pub struct Checked {
 
 impl Toolbox {
     pub fn new(folder: Option<PathBuf>, makers: Makers, main: PathBuf, own: bool) -> Self {
-        Toolbox { folder, makers, main, own, running: Mutex::default(), watches: Mutex::default(), own_rules: Mutex::default() }
+        Toolbox {
+            folder,
+            makers,
+            main,
+            own,
+            running: Mutex::default(),
+            watches: Mutex::default(),
+            own_rules: Mutex::default(),
+            compiled: Mutex::default(),
+        }
     }
     /// Languages with a tool that are more than an exception in a project.
     pub fn wanted(names: &Names) -> Vec<Tool> {
@@ -111,6 +122,15 @@ impl Toolbox {
     /// The tool that runs for a folder, if it can be asked now.
     pub(crate) fn running(&self, t: Tool, root: &Path) -> Option<Arc<Client>> {
         self.running.lock().unwrap().get(&t).filter(|c| c.root == root && !c.gone()).cloned()
+    }
+    /// Whether a file is part of something that a running tool understands.
+    pub(crate) fn covers(&self, t: Tool, root: &Path, path: &str) -> bool {
+        if t != Tool::Cpp {
+            return is_covered(t, root, path);
+        }
+        // Headers aren't compiled themselves. clangd takes a file that uses them as an example.
+        let known = self.compiled.lock().unwrap();
+        if is_header(path) { !known.is_empty() } else { known.contains(path) }
     }
     fn stop(&self, t: Tool) {
         // The lock is free again before the tool ends, which can take a moment.
@@ -137,6 +157,10 @@ impl Toolbox {
     fn look_for(&self, t: Tool) -> (Tool, Option<Found>, Option<u64>) {
         // Cargo runs programs that a project names, so nobody but the user may start this.
         if t == Tool::Rust && (!self.own || Rust::of(&self.main).is_none()) {
+            return (t, None, None);
+        }
+        // Without knowing how files are compiled, clangd would call most of them wrong.
+        if t == Tool::Cpp && (!self.own || build_lists(&self.main).is_empty()) {
             return (t, None, None);
         }
         let found = self.find(t, &self.main);
@@ -172,6 +196,13 @@ impl Toolbox {
                 keep(s)
             }
             prepare(&mut f, root, &r, source.as_deref(), &build_folder(&d.join("builds"), root))
+        }
+        if let (Tool::Cpp, Some(d)) = (t, &self.folder) {
+            let notes = build_folder(&d.join("builds"), root);
+            let files = gather(root, &self.main, &notes).map_err(|e| format!("its notes could not be saved: {e}"))?;
+            let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4));
+            f.args = vec![format!("--compile-commands-dir={}", notes.to_string_lossy()), format!("-j={threads}")];
+            *self.compiled.lock().unwrap() = files
         }
         // What changes from now on is what it has to be told.
         let w = Watch::new(t, root, stop);
@@ -218,7 +249,7 @@ impl Toolbox {
                 }
                 client.keep_only(&c.edited.iter().map(|e| e.0.as_str()).chain([c.path.as_str()]).collect::<Vec<_>>());
                 c.edited.iter().for_each(|(p, l, t)| client.show(p, *l, t));
-                let covered = is_covered(c.tool, &c.root, &c.path);
+                let covered = self.covers(c.tool, &c.root, &c.path);
                 let answer = if covered {
                     client.show(&c.path, c.language, &c.text);
                     client.problems(&c.path, &c.text, stop)
@@ -455,7 +486,7 @@ impl App {
             return;
         }
         if self.tools.is_empty() {
-            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python, PHP, Go, Swift and Rust");
+            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python, PHP, Go, Swift, Rust, and C and C++ if there is a compile_commands.json");
             return;
         }
         // The one that needs attention comes first.

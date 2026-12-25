@@ -64,6 +64,8 @@ struct State {
     quiet: bool,
     /// Why it can't work as it should, in its own words.
     trouble: Option<String>,
+    /// Errors in files that a tool sends when it wants to, and the version of the text that they are about.
+    sent: HashMap<PathBuf, (i64, Value)>,
     gone: bool,
 }
 #[derive(Default)]
@@ -81,14 +83,23 @@ pub struct Client {
     shared: Arc<Shared>,
     next: AtomicI64,
     started: Instant,
-    /// Files whose text the tool has from us and not from the disk: how often they changed, and the text.
-    open: Mutex<HashMap<String, (i64, String)>>,
+    /// Files whose text the tool has from us and not from the disk.
+    open: Mutex<HashMap<String, Opened>>,
+    /// How often other files changed.
+    changes: AtomicI64,
     /// Settings files that it should read in another way than they are on the disk.
     settings: Mutex<Vec<String>>,
     /// Whether positions in a line are counted in bytes, as here, or in the units of UTF-16.
     bytes: bool,
     /// Whether Rust's tool had to start without the packages from elsewhere.
     alone: bool,
+}
+
+struct Opened {
+    version: i64,
+    text: String,
+    /// How often other files had changed when the tool last looked at this one.
+    changes: i64,
 }
 
 impl Client {
@@ -144,6 +155,7 @@ impl Client {
             next: AtomicI64::new(1),
             started: Instant::now(),
             open: Mutex::default(),
+            changes: AtomicI64::new(0),
             settings: Mutex::default(),
             bytes: false,
             alone: crate::rust::is_alone(&found.options),
@@ -163,7 +175,7 @@ impl Client {
                         "definition": { "linkSupport": true },
                         "references": {},
                         "diagnostic": { "dynamicRegistration": tool == Tool::Swift, "tagSupport": { "valueSet": [1] } },
-                        "publishDiagnostics": { "tagSupport": { "valueSet": [1] } },
+                        "publishDiagnostics": { "tagSupport": { "valueSet": [1] }, "versionSupport": true },
                     },
                     "window": { "workDoneProgress": tool.tells_progress() },
                     "experimental": { "serverStatusNotification": tool == Tool::Rust },
@@ -176,8 +188,8 @@ impl Client {
         let can = &r["capabilities"];
         c.bytes = can["positionEncoding"] == "utf-8";
         for (what, key) in [("errors", "diagnosticProvider"), ("definitions", "definitionProvider"), ("usages", "referencesProvider")] {
-            // Swift's tool says that it knows errors only after a file is open.
-            let later = tool == Tool::Swift && what == "errors";
+            // Swift's tool says that it knows errors only after a file is open, and clangd sends them.
+            let later = matches!(tool, Tool::Swift | Tool::Cpp) && what == "errors";
             if matches!(can[key], Value::Null | Value::Bool(false)) && !later {
                 return Err(format!("this version can't be asked for {what}"));
             }
@@ -265,18 +277,21 @@ impl Client {
     /// Gives the tool the text of a file, which may not be saved yet.
     pub fn show(&self, path: &str, language: Language, text: &str) {
         let mut open = self.open.lock().unwrap();
+        let changes = self.changes.load(Relaxed);
         let uri = self.uri(path);
         match open.get_mut(path) {
-            Some((_, old)) if old == text => {}
-            Some((n, old)) => {
-                (*n, *old) = (*n + 1, text.to_string());
-                self.tell(
-                    "textDocument/didChange",
-                    json!({ "textDocument": { "uri": uri, "version": *n }, "contentChanges": [{ "text": text }] }),
-                )
+            // clangd looks at a file again only when it is told to, also if a header has changed.
+            Some(o) if o.text == text && (self.tool != Tool::Cpp || o.changes == changes) => {}
+            Some(o) => {
+                *o = Opened { version: o.version + 1, text: text.to_string(), changes };
+                let mut m = json!({ "textDocument": { "uri": uri, "version": o.version }, "contentChanges": [{ "text": text }] });
+                if self.tool == Tool::Cpp {
+                    m["forceRebuild"] = true.into()
+                }
+                self.tell("textDocument/didChange", m)
             }
             None => {
-                open.insert(path.to_string(), (1, text.to_string()));
+                open.insert(path.to_string(), Opened { version: 1, text: text.to_string(), changes });
                 let doc = json!({ "uri": uri, "languageId": id_of(language), "version": 1, "text": text });
                 self.tell("textDocument/didOpen", json!({ "textDocument": doc }))
             }
@@ -300,6 +315,7 @@ impl Client {
     }
     /// Files that are new, changed or gone on the disk. Tools don't look by themselves.
     pub fn changed(&self, files: &[(String, Change)]) {
+        self.changes.fetch_add(i64::from(!files.is_empty()), Relaxed);
         for part in files.chunks(1000) {
             let all: Vec<Value> = part.iter().map(|(p, c)| json!({ "uri": self.uri(p), "type": *c as u8 })).collect();
             self.tell("workspace/didChangeWatchedFiles", json!({ "changes": all }))
@@ -307,13 +323,32 @@ impl Client {
     }
 
     // ---- Questions ------------------------------------------------------------------------------------------------------
+    /// Waits for the errors in a file from a tool that sends them, until they are about the text it has now.
+    fn wait_for(&self, path: &str, stop: &AtomicBool) -> Result<Value, String> {
+        let version = self.open.lock().unwrap().get(path).map_or(0, |o| o.version);
+        let (file, started) = (self.root.join(path), Instant::now());
+        let mut s = self.shared.state.lock().unwrap();
+        loop {
+            if let Some((v, all)) = s.sent.get(&file).filter(|s| s.0 >= version) {
+                return Ok(if *v == version { all.clone() } else { Value::Null });
+            }
+            if s.gone || stop.load(Relaxed) || started.elapsed() > PATIENCE {
+                return Err("it doesn't answer".into());
+            }
+            s = self.shared.came.wait_timeout(s, Duration::from_millis(50)).unwrap().0
+        }
+    }
     /// Everything that is wrong in a file, from the top.
     pub fn problems(&self, path: &str, text: &str, stop: &AtomicBool) -> Result<Vec<Problem>, String> {
         // What it can't see would look wrong.
         if let Some(why) = self.trouble() {
             return Err(why);
         }
-        let r = self.ask("textDocument/diagnostic", json!({ "textDocument": { "uri": self.uri(path) } }), PATIENCE, stop)?;
+        let r = if self.tool == Tool::Cpp {
+            json!({ "items": self.wait_for(path, stop)? })
+        } else {
+            self.ask("textDocument/diagnostic", json!({ "textDocument": { "uri": self.uri(path) } }), PATIENCE, stop)?
+        };
         let lines: Vec<&str> = text.split('\n').collect();
         let mut out: Vec<Problem> = vec![];
         for d in r["items"].as_array().into_iter().flatten() {
@@ -397,7 +432,7 @@ impl Client {
             let range = [&s["targetSelectionRange"], &s["range"]].into_iter().find(|r| !r.is_null()).unwrap_or(&Value::Null);
             let path = inside(&file, &self.root);
             let text = texts.entry(file.clone()).or_insert_with(|| {
-                let known = path.as_ref().and_then(|p| open.get(p)).map(|o| o.1.clone());
+                let known = path.as_ref().and_then(|p| open.get(p)).map(|o| o.text.clone());
                 known.unwrap_or_else(|| std::fs::read_to_string(&file).unwrap_or_default())
             });
             let row = range["start"]["line"].as_u64().unwrap_or(0) as usize;
@@ -485,6 +520,13 @@ fn listen(mut from: impl BufRead, shared: &Shared, back: &Sender<Value>) {
                 let mut s = shared.state.lock().unwrap();
                 if let Some(a) = id.as_i64().and_then(|i| s.answers.get_mut(&i)) {
                     *a = Some(m);
+                    shared.came.notify_all()
+                }
+            }
+            (Some("textDocument/publishDiagnostics"), None) => {
+                let p = &m["params"];
+                if let (Some(f), Some(v)) = (p["uri"].as_str().and_then(file_of), p["version"].as_i64()) {
+                    shared.state.lock().unwrap().sent.insert(f, (v, p["diagnostics"].clone()));
                     shared.came.notify_all()
                 }
             }

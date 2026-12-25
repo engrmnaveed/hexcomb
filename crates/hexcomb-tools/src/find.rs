@@ -67,6 +67,8 @@ pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathB
             own.then(|| on_the_computer("cargo"))??;
             rust::analyzer().and_then(|p| version_of(p, &["--version"], "rust-analyzer ")).map(|p| (p, Whose::Computer))
         }
+        // How a project is compiled comes from the project, and could ask for more than reading.
+        Tool::Cpp => own.then(clangd)?.map(|p| (p, Whose::Computer)),
     };
     let ours = || ours.filter(|o| o.0.is_file()).map(|o| (o, Whose::Hexcomb));
     let ((program, version), whose) = there.or_else(ours)?;
@@ -104,7 +106,7 @@ fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
             let all: Vec<PathBuf> = [root, main].into_iter().flat_map(folders).flat_map(|d| environments(&d)).collect();
             all.first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
         }
-        Tool::Python | Tool::Php | Tool::Swift | Tool::Rust => vec![],
+        Tool::Python | Tool::Php | Tool::Swift | Tool::Rust | Tool::Cpp => vec![],
     }
 }
 
@@ -192,14 +194,22 @@ fn gopls() -> Option<PathBuf> {
     let places = [bin("GOBIN"), bin("GOPATH").map(|p| p.join("bin")), bin(home).map(|p| p.join("go/bin"))];
     on_the_computer("gopls").or_else(|| places.into_iter().flatten().map(|p| p.join(&name)).find(|p| p.is_file()))
 }
+/// The user's own clangd. Systems put their own name before its version: `Apple clangd version 21.0.0`.
+fn clangd() -> Option<(PathBuf, String)> {
+    let program = if cfg!(target_os = "macos") { from_apple("clangd")? } else { on_the_computer("clangd")? };
+    let said = said(&program, &["--version"])?;
+    let version = said.split_once("clangd version ")?.1.split(|c: char| c.is_whitespace() || c == '-').next()?.to_string();
+    Some((program, version))
+}
+/// A program of Apple's developer tools. Without these, a program of that name is there too, but only asks to install them.
+fn from_apple(name: &str) -> Option<PathBuf> {
+    said(Path::new("/usr/bin/xcode-select"), &["-p"])?;
+    Some(PathBuf::from(said(Path::new("/usr/bin/xcrun"), &["-f", name])?.trim())).filter(|p| p.is_file())
+}
 /// Swift's tool, which comes with Swift, and the version of Swift.
 fn swift() -> Option<(PathBuf, String)> {
     let (program, said) = if cfg!(target_os = "macos") {
-        // Without Apple's developer tools, `swift` is there too, but only asks to install them. This doesn't.
-        said(Path::new("/usr/bin/xcode-select"), &["-p"])?;
-        let xcrun = Path::new("/usr/bin/xcrun");
-        let program = PathBuf::from(said(xcrun, &["-f", "sourcekit-lsp"])?.trim());
-        (program, said(xcrun, &["swift", "--version"])?)
+        (from_apple("sourcekit-lsp")?, said(Path::new("/usr/bin/xcrun"), &["swift", "--version"])?)
     } else {
         (on_the_computer("sourcekit-lsp")?, said(&on_the_computer("swift")?, &["--version"])?)
     };
@@ -247,7 +257,7 @@ pub fn without_packages(tool: Tool, root: &Path, main: &Path, path: &str) -> boo
             needs && !own.join("vendor/composer").is_dir()
         }
         // Go says so itself, and Swift gets them.
-        Tool::Go | Tool::Swift | Tool::Rust => false,
+        Tool::Go | Tool::Swift | Tool::Rust | Tool::Cpp => false,
         Tool::Python => {
             let set = |k: &str| env::var_os(k).is_some_and(|v| !v.is_empty());
             !set("VIRTUAL_ENV") && !set("CONDA_PREFIX") && [root, main].into_iter().flat_map(folders).all(|d| environments(&d).is_empty())
