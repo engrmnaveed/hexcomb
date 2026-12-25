@@ -91,12 +91,32 @@ pub struct Terminal {
     pub mac: bool,
     /// Hexcomb runs inside zellij, which keeps some Ctrl keys for itself.
     pub zellij: bool,
+    pub windows_terminal: bool,
 }
 
 impl Terminal {
     /// Whether a key can be expected to arrive as itself. Only such keys are shown on screen.
     pub fn passes(&self, p: Press) -> bool {
         if self.zellij && p.ctrl && !p.alt && !p.shift && matches!(p.key, Key::Char('b' | 'g' | 'h' | 'n' | 'o' | 'p' | 'q' | 's' | 't')) {
+            return false;
+        }
+        // Windows Terminal keeps these for its own tabs, panes and clipboard.
+        if self.windows_terminal
+            && match p.key {
+                Key::Enter | Key::Char(' ') => p.alt,
+                Key::Up | Key::Down | Key::Left | Key::Right => p.alt || p.ctrl && p.shift,
+                Key::PageUp | Key::PageDown | Key::Home | Key::End => p.ctrl && p.shift,
+                Key::Tab => p.ctrl,
+                Key::Insert => p.ctrl || p.shift,
+                Key::F(n) => n == 11 || n == 4 && p.alt,
+                Key::Char(c) if p.ctrl && p.shift => {
+                    matches!(c, 'a' | 'c' | 'd' | 'f' | 'k' | 'm' | 'n' | 'p' | 't' | 'v' | 'w' | '1'..='9')
+                }
+                Key::Char(c) if p.ctrl && p.alt => c.is_ascii_digit(),
+                Key::Char(c) => p.ctrl && matches!(c, ',' | '0' | '+' | '-'),
+                _ => false,
+            }
+        {
             return false;
         }
         // On a Mac, Option types special characters unless the user has changed that.
@@ -292,6 +312,9 @@ mod tests {
         assert_eq!((k.shown(Cmd::Nav, &old), k.shown(Cmd::Nav, &Terminal { zellij: true, ..new.clone() })), (Some("Ctrl+N"), Some("F6")));
         assert_eq!((k.shown(Cmd::GoToFile, &old), k.shown(Cmd::Redo, &old)), (Some("Ctrl+P"), Some("Ctrl+R")));
         assert_eq!(k.shown(Cmd::Context, &Terminal { mac: true, ..old }), Some("Shift+F10"));
+        let windows = Terminal { windows_terminal: true, ..new.clone() };
+        assert_eq!((k.shown(Cmd::Context, &windows), k.shown(Cmd::GoToFile, &windows)), (Some("Shift+F10"), Some("Ctrl+P")));
+        assert_eq!((k.shown(Cmd::Menu, &windows), k.shown(Cmd::NextTab, &windows)), (Some("Ctrl+M"), Some("Ctrl+Page Down")));
     }
     #[test]
     fn users_can_choose_their_own_keys() {

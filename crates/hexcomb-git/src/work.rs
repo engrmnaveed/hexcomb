@@ -203,7 +203,7 @@ impl Repo {
             let path = PathBuf::from(path);
             let head =
                 Head { branch: get("branch ").map(|b| b.trim_start_matches("refs/heads/").to_string()), commit: get("HEAD ").and_then(id) };
-            out.push(Worktree { path: path.canonicalize().unwrap_or(path), head, main: i == 0 });
+            out.push(Worktree { path: crate::real(&path).unwrap_or(path), head, main: i == 0 });
         }
         Ok(out)
     }

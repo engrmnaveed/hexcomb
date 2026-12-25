@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.0
+
+- **Windows:** Hexcomb runs in Windows Terminal, PowerShell and Command Prompt, with an installer of its own
+- **Short name:** `hxc` starts Hexcomb too, unless something else on your computer uses that name
+- **Fixed:** a double click could open the row next to the one you clicked, when the windows changed their sizes
+
 ## 0.1.0
 
 The first version.

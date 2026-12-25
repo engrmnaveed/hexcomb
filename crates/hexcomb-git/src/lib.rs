@@ -90,12 +90,35 @@ pub struct Repo {
 /// Reads stored history on one thread, keeping recently used objects at hand.
 pub struct Reader(gix::Repository);
 
+/// The full path of something that exists, without links.
+///
+/// Windows answers with a special form such as `\\?\C:\work`. Git doesn't take it, and `/` means nothing in it, so the
+/// ordinary form is used wherever there is one.
+pub fn real(p: &Path) -> std::io::Result<PathBuf> {
+    let full = p.canonicalize()?;
+    if !cfg!(windows) {
+        return Ok(full);
+    }
+    Ok(full.to_str().and_then(ordinary).map_or(full.clone(), PathBuf::from))
+}
+fn ordinary(p: &str) -> Option<String> {
+    let rest = p.strip_prefix(r"\\?\")?;
+    // Longer paths work only in the special form.
+    if rest.len() > 240 {
+        return None;
+    }
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => (rest.as_bytes().get(1) == Some(&b':')).then(|| rest.to_string()),
+    }
+}
+
 impl Repo {
     /// Finds the repository that contains a folder. Opening it runs nothing from it.
     pub fn open(folder: &Path) -> Result<Self> {
         let repo = gix::discover(folder).map_err(oops)?;
         let root = repo.workdir().ok_or_else(|| Error("This repository has no working files to show".into()))?;
-        let full = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let full = |p: &Path| real(p).unwrap_or_else(|_| p.to_path_buf());
         Ok(Repo {
             root: full(root),
             git_dir: full(repo.git_dir()),

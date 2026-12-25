@@ -37,7 +37,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (w, h) = a[0].split_once('x').map(|(w, h)| (w.parse().unwrap(), h.parse().unwrap())).unwrap();
     let repo = Repo::open(a[3].as_ref()).unwrap();
-    let term = Terminal { every_key: a[1].contains("newterm"), mac: true, zellij: false };
+    let term = Terminal { every_key: a[1].contains("newterm"), mac: true, ..Terminal::default() };
     let mut app =
         App::new(repo.root().into(), Some(repo.clone()), Some(std::env::var("HEXCOMB_STATE_DIR").unwrap().into()), term, Keymap::default());
     let mut bench = Bench::new(repo.root().into(), Some(repo));

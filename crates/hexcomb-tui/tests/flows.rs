@@ -51,10 +51,10 @@ impl Desk {
         let top = std::env::temp_dir().join(format!("hexcomb-flow-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let home = top.join("project");
         fs::create_dir_all(&home).unwrap();
-        let home = home.canonicalize().unwrap();
+        let home = hexcomb_app::git::real(&home).unwrap();
         let top = home.parent().unwrap().to_path_buf();
         git(&home, &["init", "-q", "-b", "main"]);
-        for (k, v) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+        for (k, v) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
             git(&home, &["config", k, v]);
         }
         put(&home, "src/tree.rs", TREE);
@@ -268,6 +268,23 @@ fn a_double_click_cannot_answer_the_question_it_opened() {
     std::thread::sleep(Duration::from_millis(550));
     d.app.mouse(Mouse::Press, r.x, r.y, false);
     assert!(d.app.tabs.is_empty(), "a separate click does answer");
+}
+
+#[test]
+fn a_double_click_stays_with_what_it_first_hit() {
+    let mut d = Desk::new();
+    d.app.size = (120, 30);
+    // Going to the log makes it taller, which moves its rows away from under the pointer.
+    d.app.go(Pane::Review);
+    let first = d.find(Target::Row(Pane::Log, 0));
+    let r = d.find(Target::Row(Pane::Log, 1));
+    assert!(d.text_at(r).contains("Plant more") || d.text_at(r).contains("Start"), "{}", d.text_at(r));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    d.app.mouse(Mouse::Release, r.x, r.y, false);
+    assert_eq!((d.app.focus, d.app.list_of(Pane::Log).sel), (Pane::Log, 1));
+    assert_ne!(d.find(Target::Row(Pane::Log, 0)), first, "the log has grown");
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    assert_eq!((d.app.focus, d.app.list_of(Pane::Log).sel), (Pane::Files, 1), "opens the commit that was clicked first");
 }
 
 #[test]
@@ -627,7 +644,7 @@ fn every_action_can_be_found_by_name() {
 fn everything_works_with_only_the_keys_an_old_mac_terminal_can_send() {
     // From review to merge, without one key that such a terminal would swallow.
     let mut d = Desk::new();
-    d.app.term = Terminal { every_key: false, mac: true, zellij: false };
+    d.app.term = Terminal { mac: true, ..Terminal::default() };
     let t = d.app.term.clone();
     let go = |d: &mut Desk, keys: &str| {
         for k in keys.split(' ') {
@@ -837,11 +854,38 @@ fn your_own_commit_comes_first_when_an_agent_commits_in_the_same_second() {
     assert_eq!(d.app.commit_at(1).unwrap().subject, "Plant more");
 }
 
-#[cfg(unix)]
+/// With this setting, which is usual on Windows, files on disk have other line endings than in Git.
+#[test]
+fn windows_line_endings_are_not_changes() {
+    let mut d = Desk::new();
+    git(&d.home, &["config", "core.autocrlf", "true"]);
+    let on_disk = |t: &str| t.replace('\n', "\r\n");
+    put(&d.home, "src/tree.rs", &on_disk(&TREE.replace("plant(1)", "plant(7)").replace("plant(3)", "plant(9)")));
+    d.look();
+    d.keys("Ctrl+K Down Enter");
+    let v = d.app.tab().unwrap().diff().unwrap();
+    assert_eq!((v.file.path.as_str(), v.data.changes.len()), ("src/tree.rs", 2), "only the two lines that differ");
+    d.keys("Space");
+    d.app.go(Pane::Message);
+    d.write("Plant seven");
+    d.keys("Ctrl+Enter");
+    assert_eq!(d.note(), "Committed", "{}", d.asked());
+    assert_eq!(git(&d.home, &["show", "HEAD:src/tree.rs"]), TREE.replace("plant(1)", "plant(7)"), "Git keeps its own line endings");
+    let left = fs::read_to_string(d.home.join("src/tree.rs")).unwrap();
+    assert_eq!(left, on_disk(&TREE.replace("plant(1)", "plant(7)").replace("plant(3)", "plant(9)")), "the file on disk is untouched");
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    d.keys("Ctrl+Home");
+    d.write("X");
+    d.keys("Ctrl+S");
+    assert_eq!(fs::read_to_string(d.home.join("src/tree.rs")).unwrap(), format!("X{left}"), "an edit keeps the file's line endings");
+}
+
 #[test]
 fn a_failing_hook_keeps_the_message() {
     let mut d = Desk::new();
     put(&d.home, ".git/hooks/pre-commit", "#!/bin/sh\necho 'Tests failed' >&2\nexit 1\n");
+    #[cfg(unix)]
     fs::set_permissions(d.home.join(".git/hooks/pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     put(&d.home, "x.txt", "x");
     d.look();

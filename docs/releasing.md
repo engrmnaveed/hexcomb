@@ -4,26 +4,33 @@ For maintainers: how a version reaches people, and what we have put off.
 
 ## How people get it
 
-One short command, with curl or wget, on macOS and every Linux. The parts behind it:
+One short command: with curl or wget on macOS and every Linux, and with PowerShell on Windows. The parts behind it:
 
 | Part | Where it is |
 |---|---|
 | Short address, `16xlabs.com/hexcomb` | A redirect on the 16xLabs server, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.sh` |
-| Installer | [`scripts/install.sh`](../scripts/install.sh), published with every release |
-| Programs | Four per release: macOS and Linux, each for Intel or AMD and for ARM |
+| Short address for Windows, `16xlabs.com/hexcomb.ps1` | The same kind of redirect, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.ps1` |
+| Installers | [`scripts/install.sh`](../scripts/install.sh) and [`scripts/install.ps1`](../scripts/install.ps1), published with every release |
+| Programs | Six per release: macOS, Linux and Windows, each for Intel or AMD and for ARM |
 | Rust packages | All eight crates on [crates.io](https://crates.io), once a token is set up |
 
-The redirect always leads to the latest release, so it never needs changing. **Check it before you share the command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
+The redirects always lead to the latest release, so they never need changing. **Check them before you share a command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
 
 ```bash
 curl -fsSL https://16xlabs.com/hexcomb | head -1
+```
+
+And this must show `# Installs Hexcomb on Windows`:
+
+```bash
+curl -fsSL https://16xlabs.com/hexcomb.ps1 | head -1
 ```
 
 ## Making a release
 
 1. Set the new version in `Cargo.toml`: once at the top, and in every `hexcomb-…` dependency.
 2. Describe it in `CHANGELOG.md`, under a heading such as `## 0.2.0`.
-3. Merge that to `main` and wait until all checks are green. They already build the packages and install them on seven Linux systems and macOS.
+3. Open a pull request for that. `main` is protected, so it can be merged only when all checks are green. They already build the packages and install them on seven Linux systems, macOS and Windows.
 4. Push a tag with the same version, such as `v0.2.0`.
 
 The tag builds and tests everything again, then publishes on GitHub and on crates.io. A version on crates.io can never be replaced or deleted, only marked as not to be used.
@@ -42,4 +49,3 @@ Afterwards, change the Cargo command in [installing.md](installing.md) and in th
 
 - **Homebrew.** For a command-line program it would add a second way that does the same as the first. Installing from our own tap also takes three commands (tap, trust, install), and every release would have to update the formula. It makes sense later, for people who keep everything up to date with `brew upgrade`.
 - **Debian and Ubuntu packages (`apt`).** The install command already works there. A `.deb` file on its own doesn't update itself, and a real `apt` repository means keeping signing keys and a server. The next step would be `.deb` and `.rpm` files in each release, when people ask for them.
-- **An installer for Windows.** Hexcomb itself has to work there first, which is the next stage. It will be a PowerShell command with a short address of its own.
