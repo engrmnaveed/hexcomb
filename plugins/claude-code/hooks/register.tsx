@@ -30,6 +30,17 @@ const firstLine = (text: string) => text.split('\n', 1)[0] ?? text
 const words = (ran: { text?: string; result?: unknown; deny?: string } | undefined) =>
   ran?.text ?? JSON.stringify(ran?.result ?? '').replaceAll('\\"', '"')
 
+// Hexcomb believes a session for this long, so one that crashed doesn't seem to work for ever. Until then it says it again.
+const MINUTES = 10
+const WHY = {
+  'permission prompt': 'it asks for permission',
+  'sandbox request': 'it asks for permission',
+  'worker request': 'it asks for permission',
+  'input needed': 'it has a question',
+  'dialog open': '',
+  'goal proposal': 'it proposes a goal',
+} as const
+
 let program: string | undefined
 let watch: { cancel: () => void } | undefined
 /** What the changes were when the user or Claude last knew them. */
@@ -65,6 +76,22 @@ async function look($: EngineInterface): Promise<Status | null> {
   const now = (name && (await ask($, name))) || null
   await update($, status, () => now)
   return now
+}
+
+// ---- Saying what Claude does ---------------------------------------------------------------------------------------------
+let beat: { cancel: () => void } | undefined
+let said: Promise<void> = Promise.resolve()
+/** Tells Hexcomb what this session does, for its Review window. One after the other, so the last word is the newest. */
+function tell($: EngineInterface, session: string, state: 'working' | 'waiting' | 'done' | 'gone', why = ''): Promise<void> {
+  said = said.then(async () => {
+    const name = await find($)
+    if (!name) return
+    const long = state === 'working' || state === 'waiting' ? ['--for', String(MINUTES)] : []
+    const more = why ? ['--why', why] : []
+    const argv = [name, '--agent', state, '--from', 'Claude', '--session', session, ...long, ...more, await $.session.root()]
+    await $.process.run(argv, { timeoutMs: 10_000 }).catch(() => undefined)
+  })
+  return said
 }
 
 // ---- Opening it ----------------------------------------------------------------------------------------------------------
@@ -186,6 +213,22 @@ export const register: Register = on => {
         if (now?.to_review === 0) await update($, isOffered, () => false)
       })()
     }
+    return next(e)
+  })
+
+  on('session.state', async ($, e, next) => {
+    const session = await $.session.id()
+    const state = e.status === 'busy' ? 'working' : e.status === 'waiting' ? 'waiting' : 'done'
+    const why = e.waitingFor ? WHY[e.waitingFor] : ''
+    beat?.cancel()
+    void tell($, session, state, why)
+    if (state !== 'done') beat = $.clock.every(MINUTES * 24_000, () => void tell($, session, state, why))
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    beat?.cancel()
+    await tell($, e.sessionId, 'gone')
     return next(e)
   })
 

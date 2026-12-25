@@ -54,6 +54,9 @@ function world(on: On, surface: 'desktop' | 'terminal', isInstalled = true) {
   mock.env(on, { HOME: '/home/me' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work/orchard' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.surfaces', () => ({ value: [surface] }))
   on('command.register', () => ({ value: { command: 'hexcomb' } }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
@@ -201,6 +204,34 @@ test('in a terminal, Hexcomb takes the screen, and the comments wait in the prom
   await $.prompt.submit({ text: `First this:\n${COMMENTS.text}`, wait: false, origin: { kind: 'composer' } })
   await w.clock.settle()
   expect(w.ran).toContain('--sent 4,7 /work/orchard')
+})
+
+test('Hexcomb hears what Claude does, for as long as it is true', async ($, on) => {
+  const w = world(on, 'desktop')
+  await $.session.start({ cwd: '/work/orchard', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  const heard = () => w.ran.filter(one => one.startsWith('--agent'))
+  expect(heard()).toEqual([])
+  await $.session.state({ status: 'busy' })
+  await w.clock.settle()
+  const working = '--agent working --from Claude --session s1 --for 10 /work/orchard'
+  expect(heard()).toEqual([working])
+  // It says so again before Hexcomb stops believing it.
+  await w.clock.advance(9 * 60_000)
+  expect(heard()).toEqual([working, working, working])
+
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.session.state({ status: 'idle' })
+  await w.clock.settle()
+  expect(heard().slice(3)).toEqual([
+    '--agent waiting --from Claude --session s1 --for 10 --why it asks for permission /work/orchard',
+    '--agent done --from Claude --session s1 /work/orchard',
+  ])
+  // Finished once is enough.
+  await w.clock.advance(60 * 60_000)
+  expect(heard()).toHaveLength(5)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } })
+  expect(heard().at(-1)).toBe('--agent gone --from Claude --session s1 /work/orchard')
 })
 
 test('without Hexcomb, nothing is offered, and /hexcomb says how to get it', async ($, on) => {

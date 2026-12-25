@@ -204,7 +204,7 @@ Stages 1 and 2 are built, but not proven. Before stage 3:
 2. **Prove it on Linux,** including a real old computer.
 3. **Let others try it,** and fix what gets in their way.
 
-Conflict resolution, the first part of stage 3, is built. Rebase, live agent status and the Eclipse keymap come after the three steps above.
+Conflict resolution and live agent status, the first parts of stage 3, are built. Rebase and the Eclipse keymap come after the three steps above.
 
 ## Known gaps
 

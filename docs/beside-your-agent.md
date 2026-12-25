@@ -29,9 +29,22 @@ claude plugin install hexcomb --marketplace engrmnaveed/hexcomb
 
 Claude Code can't hand its terminal over on Windows. There, run `hexcomb --review` in another tab. Your comments still show up above the prompt.
 
+### See who works and who waits
+
+With the plugin, the Review window shows what each Claude is doing, in every worktree of the project and in both the desktop app and the terminal:
+
+![The Review window with three agents: one waits for the user, one is working and one has finished](images/agents.png)
+
+| Sign | Meaning |
+|---|---|
+| **▶** | Claude is working, so more changes may come |
+| **!** and **waits for you** | Claude can't go on without you. The line at the bottom says what it needs, wherever you are in Hexcomb |
+| **◆** | A worktree where no Claude is working. If one has finished there, the line at the bottom says how long ago |
+
 ### What it does on your computer
 
 - It asks Hexcomb what waits for review when a session starts and after each turn of Claude. That only reads.
+- It tells Hexcomb when Claude starts, waits or finishes. Hexcomb keeps that in a small file in its own folder, and nowhere else.
 - It opens Hexcomb and sends comments only when you say so.
 - It sends nothing anywhere else. Claude sees your comments and nothing else from Hexcomb.
 
@@ -52,6 +65,7 @@ A plugin or a script can do the same without the clipboard:
 | `hexcomb --review [folder]` | Opens Hexcomb on the first change to review in that folder |
 | `hexcomb --status [folder]` | Prints what waits there, as JSON. It only reads |
 | `hexcomb --sent <numbers> [folder]` | Notes that the agent has these comments now |
+| `hexcomb --agent <state> [folder]` | Shows in the Review window what an agent does there: `working`, `waiting`, `done`, or `gone` when its session is over |
 
 `--status` prints one line with these fields:
 
@@ -66,4 +80,13 @@ A plugin or a script can do the same without the clipboard:
 | `comments` | The numbers of the comments that the agent hasn't seen |
 | `text` | Those comments as one text for the agent, or nothing |
 
-The plugin for Claude Code is built on these three commands and is a good example: [plugins/claude-code](../plugins/claude-code/hooks/register.tsx).
+`--agent` takes a few more words:
+
+| Option | Meaning |
+|---|---|
+| `--from <name>` | The agent's name, for the user |
+| `--session <id>` | Which session it is, if several can work in one folder |
+| `--why <text>` | With `waiting`: what the agent needs, such as `it asks for permission` |
+| `--for <minutes>` | How long this is true if nothing else is said. Say it again before that. Without it, `working` is believed for 30 minutes and the others for 12 hours, so an agent that crashed doesn't seem to work for ever |
+
+The plugin for Claude Code is built on these commands and is a good example: [plugins/claude-code](../plugins/claude-code/hooks/register.tsx).

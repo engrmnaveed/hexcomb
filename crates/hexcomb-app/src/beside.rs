@@ -1,12 +1,14 @@
 //! Hexcomb beside a coding agent: opening it on what the agent changed, and telling the agent's program what the user wants.
 //!
-//! Nothing here knows any agent. A plugin for one asks with `hexcomb --status` and passes the comments on. docs/agents.md has the rest.
+//! Nothing here knows any agent. A plugin for one asks with `hexcomb --status` and passes the comments on. docs/beside-your-agent.md has the rest.
 use crate::{
     App, Left, Pane,
     jobs::{Bench, Work},
     keys::{Keymap, Terminal},
 };
 use hexcomb_git::Repo;
+use hexcomb_review::agents::{self, Agent, State};
+use hexcomb_text::clean;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -63,14 +65,97 @@ pub fn sent(folder: &Path, state: Option<PathBuf>, ids: &[u64]) -> Result<(), St
     app.notes.sent(ids).map_err(|e| format!("That could not be saved: {e}"))
 }
 
+/// Notes what an agent's session in a folder does now. Without a state, the session is over. `minutes` is how long that is believed.
+pub fn tell(
+    folder: &Path,
+    place: Option<PathBuf>,
+    (who, session): (&str, &str),
+    state: Option<State>,
+    why: &str,
+    minutes: Option<i64>,
+) -> Result<(), String> {
+    let place = place.ok_or("There is no folder for Hexcomb's own files")?;
+    let repo = Repo::open(folder).map_err(|e| format!("This is not a Git project: {e}"))?;
+    let now = chrono::Utc::now().timestamp();
+    let agent = state.map(|state| {
+        let until = now + minutes.unwrap_or(state.minutes()).clamp(1, 7 * 24 * 60) * 60;
+        Agent { folder: repo.root().into(), who: who.into(), state, why: why.into(), since: now, until }
+    });
+    agents::tell(&place, repo.root(), session, now, agent).map_err(|e| format!("That could not be saved: {e}"))
+}
+
+/// How long something has lasted, once there is something to say.
+fn lasted(seconds: i64) -> String {
+    match seconds / 60 {
+        ..=0 => String::new(),
+        m @ 1..=59 => format!(" for {}", crate::count(m as usize, "minute")),
+        m => format!(" for {}", crate::count(m as usize / 60, "hour")),
+    }
+}
+
 impl App {
+    /// The agent in a worktree. If there are several, the one that needs the user most.
+    pub fn agent_of(&self, w: &Work) -> Option<&Agent> {
+        let folder = w.folder.as_ref()?;
+        self.agents.iter().filter(|a| a.folder == *folder).max_by_key(|a| (a.state, a.since))
+    }
+    /// The agent whose work the user is looking at.
+    pub fn agent_here(&self) -> Option<&Agent> {
+        self.agent_of(self.review.works.get(self.current_work()?)?)
+    }
+    /// Whether any agent of this project can't go on without the user.
+    pub fn is_awaited(&self) -> bool {
+        self.review.works.iter().filter_map(|w| self.agent_of(w)).any(|a| a.state == State::Waiting)
+    }
+    /// What an agent does, in a sentence.
+    pub fn says(&self, a: &Agent) -> String {
+        let (who, long) = (clean(&a.who), lasted(self.now() - a.since));
+        match a.state {
+            State::Working if long.is_empty() => format!("{who} is working"),
+            State::Working => format!("{who} has been working{long}"),
+            State::Waiting if a.why.is_empty() => format!("{who} waits for you"),
+            State::Waiting => format!("{who} waits for you: {}", clean(&a.why)),
+            State::Done if long.is_empty() => format!("{who} has just finished"),
+            State::Done => format!("{who} finished{} ago", long.replacen(" for", "", 1)),
+        }
+    }
+    pub(crate) fn look_at_agents(&mut self) {
+        let Some(place) = &self.state else { return };
+        let now = agents::all(place, self.now());
+        if now == self.agents {
+            return;
+        }
+        let was = std::mem::replace(&mut self.agents, now);
+        let asked = |all: &[Agent], a: &Agent| all.iter().any(|b| b.folder == a.folder && b.state == State::Waiting);
+        // Only the moment it starts to wait is news, and only for work in this project.
+        let news = self.review.works.iter().find_map(|w| {
+            let a = self.agent_of(w).filter(|a| a.state == State::Waiting && !asked(&was, a))?;
+            Some((a.folder.clone(), clean(&format!("{}: {}", w.branch, self.says(a)))))
+        });
+        // Once the user has answered, the old news would only mislead.
+        if let Some((folder, said)) = &self.awaited
+            && !self.agents.iter().any(|a| a.folder == *folder && a.state == State::Waiting)
+        {
+            if self.note.as_ref() == Some(said) {
+                self.note = None
+            }
+            self.awaited = None
+        }
+        if let Some(n) = news
+            && self.note.is_none()
+        {
+            self.note = Some(n.1.clone());
+            self.awaited = Some(n)
+        }
+    }
+
     /// Starts with what changed in this folder instead of the project. `who` is the program that the user came from.
     pub fn start_with_review(&mut self, who: Option<&str>) {
         self.beside = true;
         (self.left, self.last_left) = (Some(Left::Review), Left::Review);
         (self.focus, self.show_git) = (Pane::Review, false);
         if let Some(who) = who {
-            let who = hexcomb_text::clean(who);
+            let who = clean(who);
             self.say(format!("C writes a comment for {who}. You can send your comments from the chat"))
         }
     }

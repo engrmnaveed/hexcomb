@@ -69,6 +69,8 @@ Every action is in the menu with its shortcut beside it, so the menu also teache
 3. **C** adds a comment to the line. It stays with that line as the file changes. If the line disappears, the comment moves to the top.
 4. **Shift+F10** in the Review window offers the rest: mark a whole file, copy all comments for an agent, or merge the work.
 
+The sign before a name says whose turn it is: **▶** means that an agent is working there, and **!** that it waits for you. This needs [a plugin for your agent](beside-your-agent.md).
+
 Merging first checks for conflicts, and warns about changes that are not reviewed or not committed.
 
 ## Resolving conflicts

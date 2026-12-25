@@ -6,6 +6,8 @@ use hexcomb_diff::Change;
 use hexcomb_text::Text;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+pub mod agents;
+
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,

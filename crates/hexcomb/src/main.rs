@@ -1,5 +1,5 @@
 //! The `hexcomb` command.
-use hexcomb_tui::{Start, beside};
+use hexcomb_tui::{Start, State, beside};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = "Hexcomb: review, history and quick edits for people who work with coding agents
@@ -18,7 +18,11 @@ For other programs, such as a plugin for a coding agent:
 
   --status [folder]           What waits for review in the folder, and new comments for the agent, as JSON
   --sent <numbers> [folder]   The agent has these comments now. The numbers are those from --status, with commas
-  --from <name>               With --review: the program that opens Hexcomb";
+  --agent <state> [folder]    What an agent does there now: working, waiting for the user, done, or gone
+  --from <name>               With --review or --agent: the name of the agent, for the user
+  --session <id>              With --agent: which session, if there are several in one folder
+  --why <text>                With --agent waiting: what for
+  --for <minutes>             With --agent: for how long that is true if nothing else is said";
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +46,8 @@ fn main() {
         return println!("hexcomb {}", env!("CARGO_PKG_VERSION"));
     }
     let (from, sent) = (value(&mut args, "--from"), value(&mut args, "--sent"));
+    let (agent, session) = (value(&mut args, "--agent"), value(&mut args, "--session"));
+    let (why, minutes) = (value(&mut args, "--why"), value(&mut args, "--for"));
     let (review, status) = (take(&mut args, &["-r", "--review"]), take(&mut args, &["--status"]));
     if let Some(a) = args.iter().find(|a| a.starts_with('-') && !Path::new(a).exists()) {
         fail(&format!("There is no option {a}. Try hexcomb --help"))
@@ -57,6 +63,16 @@ fn main() {
             Ok(s) => return println!("{s}"),
             Err(e) => fail(&e),
         }
+    }
+    if let Some(state) = agent {
+        let known = State::parse(&state);
+        if known.is_none() && state != "gone" {
+            fail("--agent needs one of working, waiting, done or gone")
+        }
+        let Ok(minutes) = minutes.map(|m| m.parse()).transpose() else { fail("--for needs a number of minutes") };
+        let who = (from.as_deref().unwrap_or("An agent"), session.as_deref().unwrap_or(""));
+        let said = beside::tell(&folder, hexcomb_tui::state_folder(), who, known, why.as_deref().unwrap_or(""), minutes);
+        return said.unwrap_or_else(|e| fail(&e));
     }
     if let Some(ids) = sent {
         let Ok(ids) = ids.split(',').map(|n| n.trim().parse()).collect::<Result<Vec<u64>, _>>() else { fail("--sent needs numbers") };

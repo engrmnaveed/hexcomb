@@ -9,7 +9,10 @@ use crate::{
 };
 use hexcomb_code::Grammars;
 use hexcomb_git::{Commit, FileChange, Filter, Graph, Head, History, Id, Kind, Reader, Ref, RefKind, Repo, Track};
-use hexcomb_review::Notes;
+use hexcomb_review::{
+    Notes,
+    agents::{self, Agent},
+};
 use hexcomb_search::{Names, Ranker};
 use hexcomb_text::{Buffer, Language, Move, Pack, clean};
 use std::{
@@ -163,6 +166,11 @@ pub struct App {
     /// The user knows that a merge is waiting.
     pub(crate) told: bool,
     pub(crate) next_look: Instant,
+    /// What the agents on this computer say they are doing.
+    pub agents: Vec<Agent>,
+    /// The worktree whose agent began to wait last, and what was said about it at the edge of the screen.
+    pub(crate) awaited: Option<(PathBuf, String)>,
+    pub(crate) next_listen: Instant,
     pub(crate) looking: bool,
     pub(crate) first_review: bool,
     /// Open the first change to review in this folder as soon as it is known.
@@ -173,6 +181,8 @@ type RefKind2 = u8;
 
 /// How often Hexcomb looks for changes made by others, at most. It slows down if looking takes long.
 const LOOK: Duration = Duration::from_secs(3);
+/// How often it reads what the agents say. That is a few tiny files, so it never has to slow down.
+const LISTEN: Duration = Duration::from_secs(2);
 
 impl App {
     /// Opens a project. `state` is where Hexcomb keeps its own notes, and `None` means they can't be kept.
@@ -187,6 +197,7 @@ impl App {
         }
         let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
         let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
+        let agents = state.as_ref().map(|s| agents::all(s, chrono::Utc::now().timestamp())).unwrap_or_default();
         let mut a = App {
             reader: repo.as_ref().map(Repo::reader),
             commit: CommitWindow {
@@ -266,6 +277,9 @@ impl App {
             go_on: None,
             told: false,
             next_look: Instant::now(),
+            agents,
+            awaited: None,
+            next_listen: Instant::now(),
             looking: false,
             first_review: true,
             beside: false,
@@ -1661,15 +1675,20 @@ impl App {
     // ---- Keeping up with changes made elsewhere -----------------------------------------------------------------
     pub(crate) fn look_soon(&mut self) {
         self.next_look = Instant::now();
+        self.next_listen = self.next_look;
         self.looking = false
     }
     /// When `tick` next has something to do.
     pub fn next_tick(&self) -> Instant {
         let look = if self.looking { Instant::now() + LOOK } else { self.next_look };
-        [self.next_reveal(), self.offer_ends()].into_iter().flatten().fold(look, Instant::min)
+        [self.next_reveal(), self.offer_ends(), Some(self.next_listen)].into_iter().flatten().fold(look, Instant::min)
     }
     /// Looks for changes made by agents or other programs. The interface calls this when `next_tick` comes round.
     pub fn tick(&mut self) {
+        if Instant::now() >= self.next_listen {
+            self.look_at_agents();
+            self.next_listen = Instant::now() + LISTEN
+        }
         if self.looking || Instant::now() < self.next_look {
             return;
         }

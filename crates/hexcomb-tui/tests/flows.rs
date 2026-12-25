@@ -8,7 +8,7 @@ use hexcomb_app::{
     keys::{Cmd, Key, Keymap, Press, Terminal},
     menu,
 };
-use hexcomb_tui::draw;
+use hexcomb_tui::{State, draw};
 use ratatui::{Terminal as Screen, backend::TestBackend};
 use std::{
     collections::HashSet,
@@ -790,6 +790,79 @@ fn a_program_beside_hexcomb_learns_what_waits_and_takes_the_comments_once() {
     let now = status(&d);
     assert_ne!(now.print, s.print, "another change is news");
     assert!(beside::status(&d.top, None).is_err(), "no Git project, no answer");
+}
+
+#[test]
+fn the_review_window_shows_what_each_agent_is_doing() {
+    let mut d = Desk::new();
+    let place = Some(d.top.join("notes"));
+    // As when the clock comes round.
+    let look = |d: &mut Desk| {
+        d.app.run(Cmd::Reload);
+        d.app.note = None;
+        d.app.tick();
+        d.settle()
+    };
+    let tell = |d: &mut Desk, name: &str, session: &str, state: Option<State>, why: &str| {
+        beside::tell(&d.agent(name), place.clone(), ("Claude", session), state, why, None).unwrap();
+        look(d)
+    };
+    d.choose_work("agent/a");
+    let row = |d: &mut Desk, branch: &str| d.screen().lines().find(|l| l.contains(branch)).unwrap().to_string();
+    assert!(row(&mut d, "agent/a").contains("◆ agent/a"));
+    tell(&mut d, "a", "1", Some(State::Working), "");
+    assert!(row(&mut d, "agent/a").contains("▶ agent/a") && row(&mut d, "agent/a").contains("3 to review"));
+    assert!(row(&mut d, "agent/b").contains("◆ agent/b"), "the other one says nothing");
+    assert!(d.screen().contains("Claude is working") && !d.app.is_awaited(), "{}", d.screen());
+    // One that waits is news wherever the user is, but only once.
+    d.app.go(Pane::Project);
+    tell(&mut d, "b", "2", Some(State::Waiting), "it asks for permission");
+    assert_eq!(d.note(), "agent/b: Claude waits for you: it asks for permission");
+    assert!(d.app.is_awaited() && d.screen().contains("2 ◎!"), "{}", d.screen());
+    d.app.go(Pane::Review);
+    assert!(row(&mut d, "agent/b").contains("! agent/b") && row(&mut d, "agent/b").contains("waits for you"), "{}", d.screen());
+    look(&mut d);
+    assert!(d.app.note.is_none());
+    // The news goes when the user has answered, and nothing else does.
+    tell(&mut d, "b", "2", Some(State::Waiting), "");
+    assert!(d.app.note.is_none(), "it is the same wait");
+    tell(&mut d, "b", "2", Some(State::Working), "");
+    tell(&mut d, "b", "2", Some(State::Waiting), "it has a question");
+    let news = d.app.note.clone();
+    assert!(news.as_ref().is_some_and(|n| n.contains("it has a question")));
+    beside::tell(&d.agent("b"), Some(d.top.join("notes")), ("Claude", "2"), Some(State::Working), "", None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    d.app.tick();
+    d.settle();
+    assert!(d.app.note.is_none(), "{:?}", d.app.note);
+    tell(&mut d, "b", "2", Some(State::Waiting), "");
+    // In a narrow window, the name stays whole and the words get shorter.
+    d.app.size = (110, 40);
+    d.app.go(Pane::Review);
+    assert!(
+        row(&mut d, "agent/b").contains("! agent/b") && d.screen().contains(" waits ") && d.screen().contains("agent/a"),
+        "{}",
+        d.screen()
+    );
+    d.app.size = (200, 56);
+    // A second session in the same folder doesn't hide the one that waits.
+    tell(&mut d, "b", "3", Some(State::Working), "");
+    assert!(d.app.is_awaited());
+    tell(&mut d, "b", "2", None, "");
+    assert!(!d.app.is_awaited() && row(&mut d, "agent/b").contains("▶ agent/b"));
+    // While its changes are open, it is good to know that more may come.
+    d.choose_work("agent/b");
+    d.keys("Right Down Enter");
+    assert!(d.app.focus == Pane::Editor && d.screen().contains("README.md   Claude is working"), "{}", d.screen());
+    tell(&mut d, "b", "3", Some(State::Done), "");
+    assert!(!d.screen().contains("Claude is working"));
+    d.app.go(Pane::Review);
+    assert!(d.screen().contains("Claude has just finished"));
+    // An agent in another project is none of our business.
+    beside::tell(&d.agent("a"), place.clone(), ("Codex\u{1b}[31m", "9"), Some(State::Waiting), "", None).unwrap();
+    look(&mut d);
+    assert!(d.screen().contains("waits for you") && !d.app.note.clone().unwrap().contains('\u{1b}'));
+    assert!(beside::tell(&d.top, place, ("Claude", "1"), None, "", None).is_err());
 }
 
 #[test]

@@ -4,7 +4,10 @@ mod draw;
 
 pub use draw::draw;
 pub use hexcomb_app::git::real;
-pub use hexcomb_app::{beside, notes::state_folder};
+pub use hexcomb_app::{
+    beside,
+    notes::{agents::State, state_folder},
+};
 
 use hexcomb_app::{
     App, Effect, Mouse,

@@ -9,6 +9,7 @@ use hexcomb_app::{
     keys::{Cmd, Scope},
     langs::{Tool, Weight},
     menu::{self, Item},
+    notes::agents::State,
     reader::Is,
     tables::whole,
     text::{Class, clean, width},
@@ -321,7 +322,7 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
 fn strip(b: &mut Buffer, a: &App, r: R) {
     let here = a.here();
     let git = a.repo.is_some();
-    let mut item = |y: u16, p: Pane, key: &str, icon: &str, on: bool, focus: bool, alert: bool| {
+    let mut item = |y: u16, p: Pane, key: &str, icon: &str, on: bool, focus: bool, alert: &str| {
         let st = if focus {
             s(WHITE).bg(SELECT)
         } else if on {
@@ -331,24 +332,19 @@ fn strip(b: &mut Buffer, a: &App, r: R) {
         };
         if y > 0 && y + 1 < r.height {
             a.pointer.hot(hexcomb_app::Rect { x: 0, y, w: 4, h: 1 }, Target::Icon(p));
-            put(
-                b,
-                0,
-                y,
-                4,
-                Line::from(vec![Span::styled(format!("{key} {icon}"), st), Span::styled(if alert { "•" } else { " " }, st.fg(HONEY))]),
-            )
+            put(b, 0, y, 4, Line::from(vec![Span::styled(format!("{key} {icon}"), st), Span::styled(alert.to_string(), st.fg(HONEY))]))
         }
     };
     use hexcomb_app::Left;
     let l = |x: Left| (a.left == Some(x) || here.left() == Some(x), here.left() == Some(x));
     let (p, v, m) = (l(Left::Project), l(Left::Review), l(Left::Commit));
     let todo = a.review.works.iter().any(|w| a.work_todo(w).1 > 0);
-    item(2, Pane::Project, "1", "▤", p.0, p.1, false);
+    let dot = |yes: bool| if yes { "•" } else { " " };
+    item(2, Pane::Project, "1", "▤", p.0, p.1, " ");
     if git {
-        item(4, Pane::Review, "2", "◎", v.0, v.1, todo);
-        item(6, Pane::Commit, "0", "✓", m.0, m.1, !a.commit.status.is_empty());
-        item(r.height.saturating_sub(3), Pane::Log, "9", "⎇", a.show_git, here.area() == Area::Git, false)
+        item(4, Pane::Review, "2", "◎", v.0, v.1, if a.is_awaited() { "!" } else { dot(todo) });
+        item(6, Pane::Commit, "0", "✓", m.0, m.1, dot(!a.commit.status.is_empty()));
+        item(r.height.saturating_sub(3), Pane::Log, "9", "⎇", a.show_git, here.area() == Area::Git, " ")
     }
 }
 
@@ -411,9 +407,21 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
             });
             Line::styled(format!(" {sign} {}", clean(&what)), s(colour))
         }
+        _ if a.focus == Pane::Review && a.agent_here().is_some() => {
+            let x = a.agent_here().map_or((DIM, String::new()), |x| (if x.state == State::Waiting { HONEY } else { DIM }, a.says(x)));
+            Line::styled(format!(" {}", x.1), s(x.0))
+        }
         _ => {
             let path = a.tab().map_or(String::new(), |t| format!(" › {}", clean(&t.path).trim_start_matches('/').replace('/', " › ")));
-            Line::styled(format!(" {}{path}", a.name), s(DIM))
+            // Whoever reviews should know that more may come.
+            let reviews =
+                a.focus == Pane::Editor && a.tab().and_then(|t| t.diff()).is_some_and(|d| matches!(d.source, Source::Review { .. }));
+            let agent = a.agent_here().filter(|x| reviews && x.state != State::Done);
+            let mut l = Line::styled(format!(" {}{path}", a.name), s(DIM));
+            if let Some(x) = agent {
+                l.push_span(Span::styled(format!("   {}", a.says(x)), s(if x.state == State::Waiting { HONEY } else { GREEN })))
+            }
+            l
         }
     };
     put(b, 0, y, r.width, l);
@@ -746,15 +754,21 @@ fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, fo
             if notes > 0 {
                 end.push(Span::styled(format!("✎{notes} "), s(HONEY)))
             }
-            end.push(if v.problem.is_some() {
-                Span::styled("can't be read ", s(RED))
+            let agent = a.agent_of(v).map(|x| x.state);
+            // The name tells agents apart, so if there is no room for everything, the words after it get shorter.
+            let (long, short, look) = if v.problem.is_some() {
+                ("can't be read ".into(), "✗ ".into(), s(RED))
+            } else if agent == Some(State::Waiting) {
+                ("waits for you ".into(), "waits ".into(), bold(HONEY))
             } else if all == 0 {
-                Span::styled("no changes ", s(DIM))
+                ("no changes ".into(), String::new(), s(DIM))
             } else if left == 0 {
-                Span::styled("✓ reviewed ", s(GREEN))
+                ("✓ reviewed ".into(), "✓ ".into(), s(GREEN))
             } else {
-                Span::styled(format!("{left} to review "), s(HONEY))
-            });
+                (format!("{left} to review "), format!("{left} "), s(HONEY))
+            };
+            let taken = width(&clean(&v.branch)) + 5 + end.iter().map(Span::width).sum::<usize>();
+            end.push(Span::styled(if taken + width(&long) <= w { long } else { short }, look));
             let wrong: usize = v.broken.values().sum();
             if wrong > 0 {
                 end.insert(0, Span::styled(format!("✗{wrong} "), s(RED)))
@@ -770,7 +784,12 @@ fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, fo
             };
             let mut l = vec![
                 Span::styled(mark, s(DIM)),
-                Span::styled(if v.folder.is_some() { "◆ " } else { "⎇ " }, s(if v.folder.is_some() { BLUE } else { DIM })),
+                match agent {
+                    Some(State::Waiting) => Span::styled("! ", bold(HONEY)),
+                    Some(State::Working) => Span::styled("▶ ", s(GREEN)),
+                    _ if v.folder.is_some() => Span::styled("◆ ", s(BLUE)),
+                    _ => Span::styled("⎇ ", s(DIM)),
+                },
             ];
             l.extend(marked(&cut(&clean(&v.branch), room), find, bold(TEXT)));
             row(b, r, y, on, focus, l);

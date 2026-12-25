@@ -4,8 +4,9 @@
 
 - **Edit while you compare:** your own side of a comparison is a text you can change. Click into it, or press **E** or **Enter**, and type. The comparison follows along, **Ctrl+S** saves and **Esc** ends editing. It works for your own changes and in an agent's folder
 - **Roll back a single change:** each change has an arrow, **»**, that puts the committed lines back and leaves the other changes alone. **R** or **Ctrl+Alt+Z** does the same for the change you are on, and **Ctrl+Z** brings it back. If the change was ticked for the next commit, it is unticked as well
-- **Beside Claude Code:** a plugin offers a review after Claude has changed something. In the desktop app, one click opens Hexcomb in the Terminal panel next to the chat. In a terminal, `/hexcomb` opens it and brings you back when you quit. Comments you write go to Claude together, once, and then say **✓ sent**. [How to get it](docs/agents.md)
-- **For other agents and scripts:** `hexcomb --review` starts with what changed in a folder, and `hexcomb --status` prints what waits there, with your new comments, as JSON
+- **Beside Claude Code:** a plugin offers a review after Claude has changed something. In the desktop app, one click opens Hexcomb in the Terminal panel next to the chat. In a terminal, `/hexcomb` opens it and brings you back when you quit. Comments you write go to Claude together, once, and then say **✓ sent**. [How to get it](docs/beside-your-agent.md)
+- **See who works and who waits:** with that plugin, the Review window shows which Claude is working, which one waits for you and what for, and how long ago one finished
+- **For other agents and scripts:** `hexcomb --review` starts with what changed in a folder, `hexcomb --status` prints what waits there, with your new comments, as JSON, and `hexcomb --agent` shows what an agent is doing
 
 ## 0.8.0
 

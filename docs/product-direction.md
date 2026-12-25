@@ -57,7 +57,7 @@ Until language intelligence arrives, we won't call Hexcomb a full IDE in public.
 |---|---|---|
 | **1. Review and history** | The first version above, on macOS and Linux | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
 | **2. Windows** | Hexcomb in PowerShell, Command Prompt and Windows Terminal, with an installer of its own | All tests pass on Windows, and the whole path from review to merge has been used there by hand |
-| **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb. Conflict resolution is built, because people who run several agents need it first |
+| **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb. Conflict resolution and live agent status are built, because people who run several agents need them first |
 | **4. Code intelligence** | Two levels: definitions, usages, outlines and syntax errors for every project at once, and a language's own tool for those who want exact answers. [The plan](code-intelligence.md) | Memory limits still hold with language support on. The first level is built, because it helps with reviewing |
 | **5. More kinds of files** | Looking into SQLite databases and Excel files, above all to see what an agent changed in them | It is built. We don't plan to show other kinds of files, such as PDFs or Word documents |
 
