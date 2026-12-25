@@ -6,7 +6,7 @@ mod colours;
 mod document;
 
 pub use buffer::{Buffer, Move, Pos};
-pub use colours::{Class, Colours, Language, colour};
+pub use colours::{Class, Colours, Language, Pack, colour};
 pub use document::Text;
 
 use unicode_segmentation::UnicodeSegmentation;

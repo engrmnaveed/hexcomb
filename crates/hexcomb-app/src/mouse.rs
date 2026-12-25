@@ -284,6 +284,7 @@ impl App {
                 return match target {
                     // The first click chooses, and one on the cross stops.
                     Some(Target::Choice(i)) => *sel = i,
+                    Some(Target::Button(i)) if self.tasks.get(i).is_some_and(|t| t.failed.is_some()) => self.try_again(i),
                     Some(Target::Button(i)) => self.stop_task(i),
                     Some(Target::Popup) => {}
                     _ => self.mode = Mode::Work,

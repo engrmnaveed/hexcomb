@@ -1,0 +1,61 @@
+name: Grammars
+
+# Builds the grammars that Hexcomb downloads when a project needs them, and tries each one on its own system.
+# A release uses exactly these files.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
+      - run: scripts/grammars.sh ${{ matrix.target }}
+      - name: Download and use them as Hexcomb does
+        run: HEXCOMB_PACKS=../../dist/grammars cargo test --locked -p hexcomb-tui --test grammars -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grammars-${{ matrix.target }}
+          path: dist/grammars/*-*-*.*
+          if-no-files-found: error
+
+  # Free Macs are rare on GitHub. Checks build these beside the other tests for macOS, so only a release needs this job.
+  mac:
+    name: macOS
+    if: startsWith(github.ref, 'refs/tags/grammars-')
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: scripts/grammars.sh x86_64-apple-darwin
+      - run: scripts/grammars.sh aarch64-apple-darwin
+      - run: HEXCOMB_PACKS=../../dist/grammars cargo test --locked -p hexcomb-tui --test grammars -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grammars-macos
+          path: dist/grammars/*-*-*.*
+          if-no-files-found: error

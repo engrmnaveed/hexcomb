@@ -118,6 +118,8 @@ Your version is on the left and theirs on the right. The result grows in the mid
 
 It works in Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts. Markdown files have an outline too.
 
+**Kotlin, Scala, C#, Ruby, Dart and SQL** work the same way, but their grammars aren't part of Hexcomb. When a project has such files, Hexcomb gets the grammar in the background, 1 to 2 MB each, and only once for all projects. The files open at once and stay plain until then. **View › Download Grammars On or Off** stops that.
+
 ### Syntax errors
 
 ![An agent's work with a syntax error](images/errors.png)
@@ -129,7 +131,7 @@ Hexcomb marks what breaks the rules of a language while you type, and in everyth
 
 ## What is loading
 
-Anything slow happens in the background, and you can go on working. If it takes longer than a moment, the bottom line says what it is, also when it is several things. Click it, or press **Ctrl+N, then T**, for a list with a way to stop what can be stopped.
+Anything slow happens in the background, and you can go on working. If it takes longer than a moment, the bottom line says what it is, also when it is several things. Click it, or press **Ctrl+N, then T**, for a list. There you can stop what can be stopped, and try a download again that didn't work.
 
 ## Committing
 

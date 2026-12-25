@@ -30,7 +30,7 @@ flowchart TD
 3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
 4. The interface draws only what is visible.
 
-There are seven background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
+There are eight background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
 
 To notice what agents change, Hexcomb looks at the project every three seconds. If a look takes long, it waits longer before the next one, so this never takes more than about 5% of the time.
 
@@ -65,6 +65,14 @@ Hexcomb finds definitions and usages by reading the files that contain a name, a
 **Which of several places is meant** is a matter of points: the import, the type a method belongs to, the same file, and which members are used together. If `snap.phase`, `snap.stats` and `snap.score` stand in one file, only one type has all three.
 
 **Syntax errors** come from the same grammars. No grammar knows its language completely, so each one was tried on files that are known to work, and only the reliable ones may mark something. What the last commit already contained is never reported as new. [The plan](code-intelligence.md) has the numbers.
+
+### Grammars: the common ones inside, the rest on demand
+
+Grammars are most of Hexcomb's size, so only the common ones are part of it. When a project has files in another language Hexcomb knows, it downloads that grammar once and keeps it for all projects.
+
+**Each of them is a small program of its own.** Hexcomb asks it through pipes, with the same questions it would ask its own grammars. Loading them as libraries isn't possible, because our Linux program is a single file that runs on every distribution. The helper program never opens a file and never uses the network. If it crashes, only the answer is lost.
+
+**The download is as safe as Hexcomb itself.** The address and the checksum of every file are part of Hexcomb, so nothing in a project can change them. The system's own curl or wget does the work, as in the installer.
 
 ### Review marks follow the content
 
@@ -146,7 +154,7 @@ When they arrive, they will start only when needed, show their memory use, stop 
 - **Hard-to-undo actions ask first,** and a quick Enter cancels them. Rolled-back files are copied to the state folder before they change.
 - **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to the state folder before a result replaces it.
 - **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
-- **No usage tracking,** and no network access unless the user starts it.
+- **No usage tracking,** and no network access unless the user starts it, with one exception: the grammar for a language that Hexcomb doesn't have. It says so when that happens, and the user can turn it off.
 
 ## How agents build it
 

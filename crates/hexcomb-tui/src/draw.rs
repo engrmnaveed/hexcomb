@@ -391,8 +391,8 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
     let loading = a.loading();
     let load = match loading.as_slice() {
         [] => String::new(),
-        [t] => format!("⟳ {}   ", t.name),
-        [t, more @ ..] => format!("⟳ {}, and {} more   ", t.name, more.len()),
+        [t] => format!("⟳ {}   ", t.says()),
+        [t, more @ ..] => format!("⟳ {}, and {} more   ", t.says(), more.len()),
     };
     let wrong = match a.mistakes() {
         0 => String::new(),
@@ -1709,7 +1709,7 @@ fn leads(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
 /// Everything that goes on in the background, with a cross on what can be stopped.
 fn tasks(b: &mut Buffer, a: &App, full: R, sel: usize) {
     let n = a.tasks.len();
-    let i = popup(b, a, centred(full, 70, (n as u16).max(1) + 4), " Background Tasks ");
+    let i = popup(b, a, centred(full, 84, (n as u16).max(1) + 4), " Background Tasks ");
     if n == 0 {
         put(b, i.x + 1, i.y, i.width, Span::styled("Nothing is loading, and nothing else is going on", s(DIM)))
     }
@@ -1717,22 +1717,27 @@ fn tasks(b: &mut Buffer, a: &App, full: R, sel: usize) {
     for (y, t) in a.tasks.iter().enumerate().take(list.height as usize) {
         let yy = list.y + y as u16;
         a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(y));
-        row(
-            b,
-            list,
-            y,
-            y == sel,
-            true,
-            vec![Span::styled(" ⟳ ", s(HONEY)), Span::styled(cut(&clean(&t.name), i.width as usize - 16), s(TEXT))],
-        );
-        let time = Span::styled(format!("{} s ", t.since.elapsed().as_secs()), s(DIM));
-        let stop = Span::styled(if t.can_stop() { " × " } else { "   " }, s(RED));
-        right(b, list, yy, Line::from(vec![time, stop]));
-        if t.can_stop() {
+        // What went wrong can be tried again with the button that otherwise stops it.
+        let (sign, colour, words, end, button) = match &t.failed {
+            Some(why) => (" ✗ ", RED, format!("{}: {why}", t.name), String::new(), " ↻ "),
+            None => (" ⟳ ", HONEY, t.says(), format!("{} s ", t.since.elapsed().as_secs()), if t.can_stop() { " × " } else { "   " }),
+        };
+        let end = Line::from(vec![Span::styled(end, s(DIM)), Span::styled(button, s(if t.failed.is_some() { HONEY } else { RED }))]);
+        let room = (list.width as usize).saturating_sub(end.width() + 4);
+        row(b, list, y, y == sel, true, vec![Span::styled(sign, s(colour)), Span::styled(cut(&clean(&words), room), s(TEXT))]);
+        right(b, list, yy, end);
+        if t.can_stop() || t.failed.is_some() {
             a.pointer.hot(area(R::new(list.right() - 3, yy, 3, 1)), Target::Button(y))
         }
     }
-    let hint = if a.tasks.iter().any(|t| t.can_stop()) { " X stops the selected one   Esc back" } else { " Esc back" };
+    let mut hint = String::new();
+    if a.tasks.iter().any(|t| t.can_stop()) {
+        hint += " X stops the selected one  "
+    }
+    if a.tasks.iter().any(|t| t.failed.is_some()) {
+        hint += " R tries it again  "
+    }
+    hint += " Esc back";
     put(b, i.x, i.bottom().saturating_sub(1), i.width, Span::styled(hint, s(DIM)))
 }
 
@@ -1894,6 +1899,7 @@ pub fn plainer(symbol: &str) -> Option<&'static str> {
         "⎇" => "├",
         "✓" => "√",
         "✗" => "x",
+        "↻" => "»",
         "✎" => "¶",
         "⌕" => "»",
         "⟳" => "~",

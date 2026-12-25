@@ -84,7 +84,7 @@ impl Desk {
             Keymap::default(),
         );
         app.size = (200, 56);
-        let mut d = Desk { bench: Bench::new(home.clone(), Some(repo)), top, home, app };
+        let mut d = Desk { bench: Bench::new(home.clone(), Some(repo), app.grammars.clone()), top, home, app };
         if trust && d.app.dialog.is_some() {
             d.keys("Enter")
         }
@@ -1588,7 +1588,7 @@ fn long_lines() -> Desk {
     let term = Terminal { every_key: true, ..Terminal::default() };
     d.app = App::new(far.clone(), Some(repo.clone()), Some(d.top.join("far-notes")), term, Keymap::default());
     d.app.size = (160, 40);
-    d.bench = Bench::new(far, Some(repo));
+    d.bench = Bench::new(far, Some(repo), d.app.grammars.clone());
     if d.app.dialog.is_some() {
         d.keys("Enter")
     }
@@ -1952,7 +1952,7 @@ fn threads_deliver_everything_and_stop_when_asked() {
     let mut app = App::new(d.home.clone(), Some(repo.clone()), Some(d.top.join("notes")), Terminal::default(), Keymap::default());
     app.size = (200, 56);
     let (tx, rx) = channel();
-    let runner = Runner::new(d.home.clone(), Some(repo), move |e| drop(tx.send(e)));
+    let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), move |e| drop(tx.send(e)));
     let started = Instant::now();
     let mut n = 0;
     let done = |a: &App| {

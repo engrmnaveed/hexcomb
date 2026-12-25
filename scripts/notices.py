@@ -1,6 +1,7 @@
 """Collects the licences of everything built into the program for one system, as they ask us to.
 
     python3 scripts/notices.py aarch64-apple-darwin > THIRD-PARTY-NOTICES.txt
+    python3 scripts/notices.py aarch64-apple-darwin kotlin > kotlin.txt    for a grammar that is downloaded
 """
 import json
 import pathlib
@@ -13,9 +14,11 @@ def cargo(*args):
 
 
 target = sys.argv[1]
-tree = cargo("tree", "-p", "hexcomb", "--target", target, "--edges", "normal", "--prefix", "none", "--format", "{p}")
+pack = sys.argv[2] if len(sys.argv) > 2 else None
+what = ["-p", "hexcomb-grammar", "--features", pack] if pack else ["-p", "hexcomb"]
+tree = cargo("tree", *what, "--target", target, "--edges", "normal", "--prefix", "none", "--format", "{p}")
 used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
-packages = json.loads(cargo("metadata", "--format-version", "1", "--filter-platform", target))["packages"]
+packages = json.loads(cargo("metadata", "--format-version", "1", "--all-features", "--filter-platform", target))["packages"]
 packages = [p for p in packages if (p["name"], "v" + p["version"]) in used and p["source"]]
 
 texts = {}
@@ -27,9 +30,10 @@ for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
         text = f"This package comes without a licence text. It is by {', '.join(p['authors']) or 'its contributors'}."
     texts.setdefault(text, []).append(f"{p['name']} {p['version']}, {p['license']}, {p['repository'] or 'https://crates.io/crates/' + p['name']}")
 
-if len(packages) < 50:
+if len(packages) < (15 if pack else 50):
     sys.exit("Too few packages were found, so something is wrong.")
 sys.stdout.reconfigure(encoding="utf-8")  # Windows would use an older one.
-print(f"Hexcomb includes {len(packages)} packages by other people. Their source code is at the addresses below and on https://crates.io.")
+name = f"This grammar for Hexcomb ({pack})" if pack else "Hexcomb"
+print(f"{name} includes {len(packages)} packages by other people. Their source code is at the addresses below and on https://crates.io.")
 for text, names in texts.items():
     print("\n" + "=" * 100 + "\n" + "\n".join(names) + "\n" + "-" * 100 + "\n" + text)

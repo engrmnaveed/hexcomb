@@ -40,7 +40,11 @@ fn main() {
     let term = Terminal { every_key: a[1].contains("newterm"), mac: true, ..Terminal::default() };
     let mut app =
         App::new(repo.root().into(), Some(repo.clone()), Some(std::env::var("HEXCOMB_STATE_DIR").unwrap().into()), term, Keymap::default());
-    let mut bench = Bench::new(repo.root().into(), Some(repo));
+    // Another list of grammars, to try them before they are published.
+    if let Ok(f) = std::env::var("HEXCOMB_SHOP") {
+        app.shop = std::sync::Arc::new(serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap())
+    }
+    let mut bench = Bench::new(repo.root().into(), Some(repo), app.grammars.clone());
     app.size = (w, h);
     if !a[1].contains("asktrust") {
         app.press(Press::parse("Enter").unwrap())

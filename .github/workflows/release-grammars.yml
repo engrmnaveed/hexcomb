@@ -1,0 +1,58 @@
+name: Release grammars
+
+# Pushing a tag such as grammars-1 publishes the grammars that Hexcomb downloads. docs/releasing.md has the steps.
+on:
+  push:
+    tags: ['grammars-[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-grammars
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/grammars.yml
+
+  publish:
+    name: Publish on GitHub
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          version=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);$/\1/p' crates/hexcomb-code/src/grammars.rs)
+          test "$GITHUB_REF_NAME" = "grammars-$version" || { echo "The tag is $GITHUB_REF_NAME, but the code says $version."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: grammars-*
+          path: dist/grammars
+          merge-multiple: true
+      # Six grammars for six systems. This also compares every file with its checksum.
+      - run: |
+          from=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/
+          python3 scripts/pack-grammar.py --list dist/grammars "$from" >grammars.json
+          test "$(jq '.files | length' grammars.json)" = 36
+          test "$(find dist/grammars -name '*.gz' | wc -l)" = 36
+      # Lets anyone check that a download was built here, from this repository.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/grammars/*.gz
+      # It must never become the latest release, because the install command takes whatever that is.
+      - run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Grammars ${GITHUB_REF_NAME#grammars-}" \
+            --notes "Grammars that Hexcomb downloads by itself when a project needs them. There is nothing to install here." \
+            dist/grammars/*.gz grammars.json

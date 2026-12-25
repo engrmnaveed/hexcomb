@@ -70,6 +70,13 @@ pub enum DiffLine {
     Note { id: u64, text: String, last: bool },
 }
 
+impl FileView {
+    /// Makes sure that the file is read again, even if nothing in it has changed.
+    pub(crate) fn forget_colours(&mut self) {
+        (self.painting, self.painted) = (None, u64::MAX)
+    }
+}
+
 impl DiffView {
     /// The change under the cursor.
     pub fn change(&self) -> Option<usize> {
@@ -230,6 +237,9 @@ impl App {
     /// Asks for fresh colours if the text has changed since the last ones. Only one request per file is under way at a time.
     pub(crate) fn paint(&mut self, i: usize) {
         let Some(path) = self.tabs.get(i).map(|t| t.path.clone()) else { return };
+        if let Some(p) = Language::of(&path).and_then(Language::pack) {
+            self.need(p)
+        }
         let (_, path, tip) = self.home_of(&path);
         let Some(Tab { id, body: Body::File(f), .. }) = self.tabs.get_mut(i) else { return };
         if let (Some(language), None, true) = (f.language, f.painting, f.painted != f.buffer.version) {
@@ -435,6 +445,9 @@ impl App {
                 self.tab = 0
             }
             self.add_tab(&file.path, title, Body::Diff(Box::new(v)));
+        }
+        if let Some(p) = Language::of(&file.path).and_then(Language::pack) {
+            self.need(p)
         }
         if let Some(d) = self.diff_mut() {
             d.wants_new = line;

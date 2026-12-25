@@ -6,6 +6,7 @@ mod app;
 mod commit;
 mod conflicts;
 pub mod disk;
+pub mod fetch;
 pub mod jobs;
 pub mod keys;
 mod layout;

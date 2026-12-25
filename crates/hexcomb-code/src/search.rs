@@ -9,11 +9,12 @@ use crate::{
 };
 use hexcomb_search::Names;
 use hexcomb_text::Language;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, ops::Range, path::Path, sync::atomic::AtomicBool};
 use tree_sitter::Node;
 
 /// A place where a name stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub path: String,
     pub line: usize,
@@ -40,6 +41,7 @@ pub fn related(a: Language, b: Language) -> bool {
     let group = |l| match l {
         JavaScript | TypeScript | Tsx => 1,
         C | Cpp => 2,
+        Java | Kotlin | Scala => 3,
         _ => 0,
     };
     a == b || group(a) > 0 && group(a) == group(b)
@@ -113,7 +115,14 @@ pub(crate) fn may_define(language: Language, before: &[u8]) -> bool {
     }
     match last {
         // In C++, a function can be written out behind the name of its type. Python defines `self.age`.
-        b'.' => b.ends_with(b"self.") || script && b.ends_with(b"..."),
+        b'.' => {
+            // Kotlin adds functions to other types: `fun String.shout()`. In SQL, a table can stand behind its schema.
+            let line = b.rsplit(|c| *c == b'\n').next().unwrap_or(b);
+            b.ends_with(b"self.")
+                || script && b.ends_with(b"...")
+                || language == Kotlin && line.windows(4).any(|w| w == b"fun ")
+                || language == Sql && line.to_ascii_lowercase().windows(6).any(|w| w == b"create")
+        }
         b':' if b.ends_with(b"::") => language == Cpp,
         b':' => c_like || script || language == Python,
         b'>' => !b.ends_with(b"->"),
@@ -121,6 +130,8 @@ pub(crate) fn may_define(language: Language, before: &[u8]) -> bool {
         b'*' | b'&' => c_like || script || matches!(language, Go | Php),
         b'[' => script,
         b'/' | b'!' => b.ends_with(b"*/") || b.ends_with(b"macro_rules!"),
+        // `case class Tree(age: Int)`.
+        b'(' if language == Scala => true,
         b'=' | b'(' | b'+' | b'-' | b'%' | b'<' | b'|' | b'^' | b'~' | b'?' => language == Cpp && *last == b'~',
         c if c.is_ascii_alphabetic() => {
             let word = b.rsplit(|c| !c.is_ascii_alphanumeric() && *c != b'_').next().unwrap_or(b);
@@ -157,16 +168,14 @@ pub(crate) fn may_define(language: Language, before: &[u8]) -> bool {
     }
 }
 
-/// Finds a name in every file of a project that can use it. Results arrive file by file, in no particular order.
-/// Looking only for definitions is quicker, because files that merely use the name can be skipped.
-pub fn look(
+/// Goes through every file of a project that can use a name and contains it. Several threads hand over what they find.
+pub(crate) fn look(
     root: &Path,
     name: &str,
     language: Language,
     definitions: bool,
-    beside: &[String],
     stop: &[&AtomicBool],
-    found: impl Fn(Vec<Place>) + Sync,
+    found: impl Fn(String, String, Language) + Sync,
 ) {
     if name.is_empty() || !is_code(language) {
         return;
@@ -182,13 +191,7 @@ pub fn look(
         counts,
         |path, text| {
             if let Some(l) = of(&path) {
-                let mut places = look_in(&path, &text, l, name, beside);
-                if definitions {
-                    places.retain(|p| p.defines.is_some())
-                }
-                if !places.is_empty() {
-                    found(places)
-                }
+                found(path, text, l)
             }
         },
     )
@@ -249,6 +252,12 @@ fn fits(i: &Import, from: &str, to: &str, language: Language) -> usize {
     if whole > 0 { whole * 3 + 1 } else { within(&want) }
 }
 
+/// Whether code can use the members of its own type without saying so, as in `grow()` instead of `this.grow()`.
+pub fn bare_members(l: Language) -> bool {
+    use Language::*;
+    matches!(l, Java | Cpp | Swift | Kotlin | Scala | CSharp | Ruby | Dart)
+}
+
 /// Names are written in different ways in code and in folders.
 fn plain(p: &str) -> String {
     p.replace('-', "_").to_lowercase()
@@ -278,7 +287,7 @@ pub fn wanted(u: &Use) -> &str {
 fn file(i: &Import, from: &str, language: Language, files: &Names) -> Option<Place> {
     let all = files.iter().filter(|f| *f != from && Language::of(f).is_some_and(|l| related(l, language)));
     // In some languages, a name can be a file of its own: `use crate::tree`.
-    let whole = matches!(language, Language::Rust | Language::Python | Language::Java).then(|| {
+    let whole = matches!(language, Language::Rust | Language::Python | Language::Java | Language::Kotlin).then(|| {
         let path = i.path.iter().chain([&i.name]).filter(|p| !p.is_empty()).cloned().collect();
         Import { path, name: String::new(), ..i.clone() }
     });
@@ -320,7 +329,7 @@ pub fn best(u: &Use, from: &str, language: Language, places: &[Place], files: &N
             let owner = p.owner.as_deref();
             let (mut n, mut sure) = (0, false);
             // Some languages let code use the members of its own type without saying so.
-            let bare = matches!(language, Language::Java | Language::Cpp | Language::Swift);
+            let bare = bare_members(language);
             let mine = owner.is_some() && owner == u.inside.as_deref();
             match u.form {
                 Form::Macro => n += if kind == Kind::Macro { 60 } else { -60 },

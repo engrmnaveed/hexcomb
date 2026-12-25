@@ -111,6 +111,11 @@ uninstall() {
         Darwin) notes="$HOME/Library/Application Support/Hexcomb" ;;
         *) notes="${XDG_STATE_HOME:-$HOME/.local/state}/hexcomb" ;;
     esac
+    # Hexcomb had downloaded these by itself, so it also takes them away again.
+    if [ -d "$notes/grammars" ]; then
+        rm -rf "$notes/grammars"
+        say "Removed the grammars in $notes"
+    fi
     if [ -d "$notes" ]; then say "Your review marks and comments are still in $notes"; fi
 }
 

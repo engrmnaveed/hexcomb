@@ -220,6 +220,7 @@ commands! {
     PrevDiff "Previous Difference" Work ["Shift+F7"]
     Mouse "Mouse On or Off" Work []
     Tasks "Background Tasks" Work []
+    Downloads "Download Grammars On or Off" Work []
     Unified "One or Two Columns" Diff ["U"]
     EditSource "Edit This File" Diff ["F4" "E"]
     Mark "Mark Reviewed, or Tick for Commit" Diff ["Space"]

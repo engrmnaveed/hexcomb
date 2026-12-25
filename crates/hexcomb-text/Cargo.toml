@@ -10,25 +10,65 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["inside"]
+# The grammars that are part of Hexcomb itself.
+inside = [
+    "dep:tree-sitter-bash",
+    "dep:tree-sitter-c",
+    "dep:tree-sitter-cpp",
+    "dep:tree-sitter-css",
+    "dep:tree-sitter-go",
+    "dep:tree-sitter-html",
+    "dep:tree-sitter-java",
+    "dep:tree-sitter-javascript",
+    "dep:tree-sitter-json",
+    "dep:tree-sitter-md",
+    "dep:tree-sitter-php",
+    "dep:tree-sitter-python",
+    "dep:tree-sitter-rust",
+    "dep:tree-sitter-swift",
+    "dep:tree-sitter-toml-ng",
+    "dep:tree-sitter-typescript",
+    "dep:tree-sitter-yaml",
+]
+# Each of these becomes a small program of its own, which Hexcomb downloads when a project needs it.
+csharp = ["dep:tree-sitter-c-sharp"]
+dart = ["dep:tree-sitter-dart"]
+kotlin = ["dep:tree-sitter-kotlin-sg"]
+queries = ["dep:tree-sitter-cypher", "dep:tree-sitter-graphql", "dep:tree-sitter-prisma-io", "dep:tree-sitter-sequel"]
+ruby = ["dep:tree-sitter-ruby"]
+scala = ["dep:tree-sitter-scala"]
+
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
 tree-sitter = "0.27.3"
-tree-sitter-bash = "0.25.1"
-tree-sitter-c = "0.24.2"
-tree-sitter-cpp = "0.23.4"
-tree-sitter-css = "0.25.0"
-tree-sitter-go = "0.25.0"
+tree-sitter-bash = { version = "0.25.1", optional = true }
+tree-sitter-c = { version = "0.24.2", optional = true }
+tree-sitter-c-sharp = { version = "0.25.1", optional = true }
+tree-sitter-cpp = { version = "0.23.4", optional = true }
+tree-sitter-css = { version = "0.25.0", optional = true }
+tree-sitter-cypher = { version = "0.2.6", optional = true }
+tree-sitter-dart = { version = "0.3.0", optional = true }
+tree-sitter-go = { version = "0.25.0", optional = true }
+tree-sitter-graphql = { version = "0.3.0", optional = true }
 tree-sitter-highlight = "0.27.3"
-tree-sitter-html = "0.23.2"
-tree-sitter-java = "0.23.5"
-tree-sitter-javascript = "0.25.0"
-tree-sitter-json = "0.24.8"
-tree-sitter-md = "0.5.4"
-tree-sitter-php = "0.26.0"
-tree-sitter-python = "0.25.0"
-tree-sitter-rust = "0.24.2"
-tree-sitter-swift = "0.7.4"
-tree-sitter-toml-ng = "0.7.0"
-tree-sitter-typescript = "0.23.2"
-tree-sitter-yaml = "0.7.2"
+tree-sitter-html = { version = "0.23.2", optional = true }
+tree-sitter-java = { version = "0.23.5", optional = true }
+tree-sitter-javascript = { version = "0.25.0", optional = true }
+tree-sitter-json = { version = "0.24.8", optional = true }
+tree-sitter-kotlin-sg = { version = "0.4.1", optional = true }
+tree-sitter-md = { version = "0.5.4", optional = true }
+tree-sitter-php = { version = "0.26.0", optional = true }
+tree-sitter-prisma-io = { version = "1.6.0", optional = true }
+tree-sitter-python = { version = "0.25.0", optional = true }
+tree-sitter-ruby = { version = "0.23.1", optional = true }
+tree-sitter-rust = { version = "0.24.2", optional = true }
+tree-sitter-scala = { version = "0.26.15", optional = true }
+tree-sitter-sequel = { version = "0.3.13", optional = true }
+tree-sitter-swift = { version = "0.7.4", optional = true }
+tree-sitter-toml-ng = { version = "0.7.0", optional = true }
+tree-sitter-typescript = { version = "0.23.2", optional = true }
+tree-sitter-yaml = { version = "0.7.2", optional = true }
 unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"

@@ -233,7 +233,7 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     }
     let (tx, rx) = channel();
     let sink = tx.clone();
-    let runner = Runner::new(root, repo, move |e| drop(sink.send(Msg::Done(e))));
+    let runner = Runner::new(root, repo, app.grammars.clone(), move |e| drop(sink.send(Msg::Done(e))));
     thread::spawn(move || {
         let mut next = None;
         loop {
@@ -369,7 +369,7 @@ mod tests {
     }
     #[test]
     fn every_symbol_that_consolas_lacks_has_a_stand_in() {
-        for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "✗", "⟳"] {
+        for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "✗", "⟳", "↻"] {
             let p = draw::plainer(s).unwrap_or_else(|| panic!("{s} has no stand-in"));
             assert_eq!((p.chars().count(), draw::plainer(p)), (1, None));
         }

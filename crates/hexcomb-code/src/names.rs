@@ -1,11 +1,12 @@
 //! What a name in a file refers to, as far as that file can tell.
 use crate::{Item, parse, read, role, walk};
 use hexcomb_text::Language;
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use tree_sitter::Node;
 
 /// A name on a line, in bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spot {
     pub name: String,
     pub line: usize,
@@ -13,7 +14,7 @@ pub struct Spot {
 }
 
 /// How a name is used, which says something about what it can be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Form {
     Call,
     /// Reached through something else, as in `tree.grow`.
@@ -31,7 +32,7 @@ impl Form {
 }
 
 /// Where a name was brought in from, as in `use std::fs` or `import { a } from "./b"`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     /// The path as it was written, for showing.
     pub says: String,
@@ -43,7 +44,7 @@ pub struct Import {
 }
 
 /// Something that only a part of the file can see: a parameter, or a variable in a function.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Local {
     pub spot: Spot,
     /// The part of the file that can see it, in bytes.
@@ -53,7 +54,7 @@ pub struct Local {
 }
 
 /// A name under the cursor, with everything its own file says about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Use {
     pub spot: Spot,
     pub form: Form,
@@ -88,8 +89,10 @@ pub(crate) fn is_name(n: Node, language: Language) -> bool {
         | "simple_identifier"
         | "package_identifier"
         | "namespace_identifier"
-        | "statement_identifier" => true,
-        "name" => language == Language::Php,
+        | "statement_identifier"
+        | "implicit_parameter" => true,
+        "constant" | "instance_variable" | "class_variable" | "global_variable" => language == Language::Ruby,
+        "name" => matches!(language, Language::Php | Language::GraphQl),
         "variable_name" => language == Language::Shell,
         "word" => language == Language::Shell && n.parent().is_some_and(|p| matches!(p.kind(), "command_name" | "function_definition")),
         _ => false,
@@ -249,6 +252,9 @@ pub(crate) fn brings_in(k: &str) -> bool {
             | "use_declaration"
             | "import_declaration"
             | "import_spec"
+            | "import_header"
+            | "library_import"
+            | "using_directive"
             | "namespace_use_declaration"
     )
 }
@@ -326,6 +332,7 @@ fn passes(k: &str, role: &str) -> bool {
         "field_pattern" | "pair_pattern" => matches!(role, "pattern" | "value") || role == "name",
         "assignment_pattern" | "object_assignment_pattern" => role == "left",
         "init_declarator" | "array_declarator" | "function_declarator" => role == "declarator",
+        "typed_pattern" | "case_class_pattern" => role == "pattern",
         "tuple_pattern"
         | "ref_pattern"
         | "mut_pattern"
@@ -345,13 +352,52 @@ fn passes(k: &str, role: &str) -> bool {
         | "pointer_declarator"
         | "reference_declarator"
         | "parenthesized_declarator"
-        | "structured_binding_declarator" => true,
+        | "structured_binding_declarator"
+        | "left_assignment_list"
+        | "destructured_parameter"
+        | "identifiers" => true,
         _ => false,
     }
 }
 
 /// Whether something in this role of this node becomes a new name there.
-fn declares(k: &str, role: &str) -> bool {
+fn declares(k: &str, role: &str, language: Language) -> bool {
+    if language == Language::Kotlin {
+        // This grammar has no names for roles. The first simple name in one of these is the new one.
+        return matches!(
+            k,
+            "variable_declaration" | "parameter" | "catch_block" | "type_parameter" | "class_parameter" | "function_declaration"
+        );
+    }
+    let more = match language {
+        Language::Scala => match k {
+            "val_definition" | "var_definition" | "case_clause" => role == "pattern",
+            "binding" => role == "name",
+            "enumerator" => role.is_empty(),
+            _ => false,
+        },
+        Language::CSharp => match k {
+            "foreach_statement" => role == "left",
+            "catch_declaration" | "declaration_pattern" | "declaration_expression" | "local_function_statement" => role == "name",
+            _ => false,
+        },
+        Language::Ruby => match k {
+            "method_parameters" | "block_parameters" | "exception_variable" | "lambda_parameters" => role.is_empty(),
+            "optional_parameter" | "keyword_parameter" | "splat_parameter" | "hash_splat_parameter" | "block_parameter" => role == "name",
+            "for" => role == "pattern",
+            _ => false,
+        },
+        Language::Dart => match k {
+            "initialized_variable_declaration" | "for_statement" | "initialized_identifier" | "static_final_declaration" => role == "name",
+            "formal_parameter" => role.is_empty(),
+            "catch_clause" => role == "exception",
+            _ => false,
+        },
+        _ => false,
+    };
+    if more {
+        return true;
+    }
     match k {
         "let_declaration" | "parameter" | "for_expression" | "let_condition" | "required_parameter" | "optional_parameter" => {
             role == "pattern" || k == "parameter" && role == "name"
@@ -410,6 +456,13 @@ fn declares(k: &str, role: &str) -> bool {
 
 /// Whether names declared somewhere inside this node stay inside it.
 fn encloses(k: &str, language: Language, whole: bool) -> bool {
+    // In Dart, a signature is only the start of a function.
+    if language == Language::Dart && matches!(k, "function_signature" | "method_signature") {
+        return false;
+    }
+    if language == Language::CSharp && k == "declaration_list" {
+        return true;
+    }
     if language == Language::Python {
         return matches!(
             k,
@@ -469,6 +522,13 @@ fn encloses(k: &str, language: Language, whole: bool) -> bool {
                     | "try_with_resources_statement"
                     | "for_range_loop"
                     | "switch_block_statement_group"
+                    | "control_structure_body"
+                    | "case_clause"
+                    | "template_body"
+                    | "foreach_statement"
+                    | "try_statement"
+                    | "when_expression"
+                    | "when_entry"
                     | "class_body"
                     | "enum_class_body"
                     | "field_declaration_list"
@@ -484,7 +544,7 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
     let by = loop {
         let p = at.parent()?;
         let r = role(at, p);
-        if declares(p.kind(), r) {
+        if declares(p.kind(), r, language) {
             break p;
         }
         // `Tree grow(int n);` announces a function, which is no variable.
@@ -495,7 +555,26 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
         at = p
     };
     let k = by.kind();
+    if language == Language::Kotlin {
+        let mut c = by.walk();
+        let parts: Vec<Node> = by.named_children(&mut c).collect();
+        let name = parts.iter().find(|x| matches!(x.kind(), "simple_identifier" | "type_identifier"));
+        // `class Tree(val age: Int)` makes a member, which others can use too.
+        let member = k == "class_parameter" && parts.iter().any(|x| x.kind() == "binding_pattern_kind");
+        if name.is_none_or(|x| x.id() != at.id()) || member {
+            return None;
+        }
+    }
     let first = text[n.byte_range()].chars().next()?;
+    // `for { t <- kids }` makes a name of the first one only. `@age = 1` and `MAX = 1` in Ruby aren't local.
+    if k == "enumerator" && by.named_child(0).is_none_or(|x| x.id() != at.id())
+        || language == Language::Ruby && !first.is_lowercase() && first != '_'
+    {
+        return None;
+    }
+    if language == Language::Scala && first.is_uppercase() && k == "case_clause" {
+        return None;
+    }
     // In a pattern, `None` and `LIMIT` are looked up, not declared.
     if language == Language::Rust
         && first.is_uppercase()
@@ -508,18 +587,29 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
         return None;
     }
     // A function's own name can be seen around it, not only in it. The same goes for what `guard let` finds.
-    let own = role(at, by) == "name"
+    let own = (role(at, by) == "name" || language == Language::Kotlin)
         && (crate::read::runs(k) || matches!(k, "class_declaration" | "class_definition" | "struct_item" | "enum_item"));
-    let mut s = if own || k == "guard_statement" { by.parent()? } else { by };
-    let whole = by.parent().is_some_and(|p| p.kind() == "variable_declaration" && language != Language::Java);
+    // In Dart, what `catch` finds is used in the block after it.
+    let after = k == "guard_statement" || k == "catch_clause" && language == Language::Dart;
+    let mut s = if own || after { by.parent()? } else { by };
+    let script = matches!(language, Language::JavaScript | Language::TypeScript | Language::Tsx);
+    let whole = script && by.parent().is_some_and(|p| p.kind() == "variable_declaration");
     while !encloses(s.kind(), language, whole) || k == "guard_statement" && s.id() == by.id() {
         // The parameters of a function that is only announced mean nothing outside its brackets.
-        if s.kind() == "function_declarator" && !defines_function(s) {
+        let announced = s.kind() == "function_declarator" && !defines_function(s);
+        let constructor = language == Language::Dart && s.kind() == "declaration" && k == "formal_parameter";
+        if announced || constructor {
             break;
         }
         s = s.parent()?
     }
     Some((by, s))
+}
+
+/// Whether this holds the members of a type. They can be used without further ado inside it, and through it elsewhere.
+fn is_body(k: &str, language: Language) -> bool {
+    matches!(k, "class_body" | "enum_class_body" | "field_declaration_list" | "template_body")
+        || k == "declaration_list" && language == Language::CSharp
 }
 
 /// The part of the file that can see what is declared here, if this isn't the whole file or a type.
@@ -529,7 +619,7 @@ pub(crate) fn declared_scope(n: Node, text: &str, language: Language) -> Option<
         return (variable && language == Language::Php).then(|| n.byte_range());
     }
     let (_, s) = declared_by(n, text, language)?;
-    (!matches!(s.kind(), "class_body" | "enum_class_body" | "field_declaration_list")).then(|| s.byte_range())
+    (!is_body(s.kind(), language)).then(|| s.byte_range())
 }
 
 /// Whether a function's body follows its name and parameters, in C.
@@ -566,7 +656,7 @@ fn local(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
         true
     });
     let (_, x, scope) = best?;
-    let member = matches!(scope.kind(), "class_body" | "enum_class_body" | "field_declaration_list");
+    let member = is_body(scope.kind(), language);
     Some(Local { spot: spot(x, text), scope: scope.byte_range(), member })
 }
 
@@ -634,7 +724,8 @@ fn declared(root: Node, n: Node, name: &str, text: &str, language: Language) -> 
     });
     let by = best?.1;
     // The type often stands one level up.
-    let more = matches!(by.kind(), "pattern" | "as_pattern_target") || by.kind() == "variable_declarator" && language == Language::Java;
+    let more = matches!(by.kind(), "pattern" | "as_pattern_target" | "variable_declaration")
+        || by.kind() == "variable_declarator" && language == Language::Java;
     let by = if more { by.parent()? } else { by };
     Some(text[by.byte_range()].lines().next().unwrap_or("").chars().take(200).collect())
 }
@@ -755,6 +846,57 @@ fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> 
                     let name = path.pop().unwrap_or_default();
                     let whole = Import { says, path, up: 0, name: name.clone() };
                     out.push((name, whole))
+                }
+                false
+            }
+            "import_declaration" if language == Language::Scala => {
+                let mut c = n.walk();
+                let path: Vec<String> = n.children_by_field_name("path", &mut c).filter(|x| x.is_named()).map(t).collect();
+                let mut c = n.walk();
+                let last = n.named_children(&mut c).last();
+                match last.map(|x| x.kind()) {
+                    Some("namespace_selectors") => walk(last.unwrap(), &mut |x| {
+                        let (name, here) = match x.kind() {
+                            "identifier" => (t(x), t(x)),
+                            "arrow_renamed_identifier" | "as_renamed_identifier" => {
+                                (field(x, "name").unwrap_or_default(), field(x, "alias").unwrap_or_default())
+                            }
+                            _ => return true,
+                        };
+                        out.push((here, Import { says: format!("{}.{name}", path.join(".")), path: path.clone(), up: 0, name }));
+                        false
+                    }),
+                    Some("identifier") => {
+                        let mut path = path;
+                        let says = path.join(".");
+                        let name = path.pop().unwrap_or_default();
+                        out.push((name.clone(), Import { says, path, up: 0, name }))
+                    }
+                    _ => {}
+                }
+                false
+            }
+            "import_specification" => {
+                if let (Some(says), Some(here)) = (field(n, "uri"), field(n, "alias")) {
+                    let says = says.trim_matches(['\'', '"']).to_string();
+                    let inside = says.split_once(':').is_none();
+                    let path = says.rsplit(':').next().unwrap_or("").trim_end_matches(".dart").split('/').map(String::from);
+                    let up = usize::from(inside) + says.matches("../").count();
+                    let path = path.filter(|p| !matches!(p.as_str(), "." | "..")).collect();
+                    out.push((here, Import { says, path, up, name: String::new() }))
+                }
+                false
+            }
+            "import_header" => {
+                let mut c = n.walk();
+                let parts: Vec<Node> = n.named_children(&mut c).collect();
+                let whole = parts.iter().find(|x| x.kind() == "identifier");
+                if let Some(whole) = whole.filter(|_| !parts.iter().any(|x| x.kind() == "wildcard_import")) {
+                    let says = t(*whole);
+                    let mut path: Vec<String> = says.split('.').map(|p| p.trim().to_string()).collect();
+                    let name = path.pop().unwrap_or_default();
+                    let alias = parts.iter().find(|x| x.kind() == "import_alias").and_then(|x| x.named_child(0));
+                    out.push((alias.map_or(name.clone(), t), Import { says, path, up: 0, name }))
                 }
                 false
             }

@@ -58,7 +58,12 @@ for shell in zsh bash fish sh; do
         found=$(env -i HOME="$home" PATH=/usr/bin:/bin TERM=dumb "$(command -v "$shell")" "$start" 'command -v hexcomb' 2>/dev/null || :)
         [ "$found" = "$home/.local/bin/hexcomb" ] || bad "$shell: a new terminal finds it, but got '$found'"
     fi
+    case "$(uname -s)" in Darwin) notes="$home/Library/Application Support/Hexcomb" ;; *) notes=$home/.local/state/hexcomb ;; esac
+    mkdir -p "$notes/grammars/1"
+    echo x >"$notes/grammars/1/kotlin"
+    echo x >"$notes/marks.json"
     out=$(run "/bin/$shell" --uninstall) || bad "$shell: uninstall"
+    [ ! -e "$notes/grammars" ] && [ -f "$notes/marks.json" ] || bad "$shell: grammars go, and review marks stay"
     [ ! -e "$home/.local/bin/hexcomb" ] && [ ! -L "$home/.local/bin/hxc" ] || bad "$shell: the program is gone"
     case "$shell" in
         zsh | bash) [ "$(cat "$home/.${shell}rc")" = 'alias keep=me' ] || bad "$shell: the user's own lines stay" ;;
