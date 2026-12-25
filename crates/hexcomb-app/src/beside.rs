@@ -9,7 +9,8 @@ use crate::{
 use hexcomb_git::Repo;
 use hexcomb_review::agents::{self, Agent, State};
 use hexcomb_text::clean;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// What waits for the user and for the agent in one folder. Other programs read this, so nothing in it may change its meaning.
@@ -65,21 +66,103 @@ pub fn sent(folder: &Path, state: Option<PathBuf>, ids: &[u64]) -> Result<(), St
     app.notes.sent(ids).map_err(|e| format!("That could not be saved: {e}"))
 }
 
+/// What an agent's program tells its hooks, in the words that Codex and Claude Code share.
+#[derive(Deserialize)]
+struct Heard {
+    hook_event_name: String,
+    #[serde(default)]
+    session_id: String,
+    cwd: Option<PathBuf>,
+    #[serde(default)]
+    prompt: String,
+}
+/// How the user asks for the comments in a prompt. It is the name of the skill that comes with the plugin.
+const ASK: &str = "$hexcomb";
+
+/// Whether a prompt asks for the comments. Picked from a list, the name may be part of a link or have the plugin's name in it.
+fn asks(prompt: &str) -> bool {
+    prompt.match_indices(ASK).any(|(i, _)| !prompt[i + ASK.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// Acts on one event of an agent's program, and returns the answer for it, as JSON.
+pub fn hear(place: Option<PathBuf>, who: &str, event: &str) -> Result<Option<String>, String> {
+    let e: Heard = serde_json::from_str(event).map_err(|e| format!("This is no event that Hexcomb knows: {e}"))?;
+    let folder = e.cwd.unwrap_or_else(|| ".".into());
+    let say = |state, why: &str| note(&folder, place.clone(), (who, &e.session_id), state, why, None, None);
+    match e.hook_event_name.as_str() {
+        "UserPromptSubmit" => {
+            say(Some(State::Working), "")?;
+            let asked = asks(&e.prompt);
+            let first = place.as_ref().is_some_and(|p| agents::last(p, &root(&folder), &e.session_id).is_none_or(|a| a.print.is_none()));
+            if !asked && !first {
+                return Ok(None);
+            }
+            let s = status(&folder, place.clone())?;
+            if first {
+                note(&folder, place.clone(), (who, &e.session_id), Some(State::Working), "", None, Some(s.print))?
+            }
+            if !asked {
+                return Ok(None);
+            }
+            let text = if s.text.is_empty() { "There are no new review comments in Hexcomb.".into() } else { s.text };
+            sent(&folder, place, &s.comments)?;
+            Ok(Some(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}).to_string()))
+        }
+        "PermissionRequest" => say(Some(State::Waiting), "it asks for permission").map(|()| None),
+        "PreToolUse" | "PostToolUse" => say(Some(State::Working), "").map(|()| None),
+        "Interrupt" => say(Some(State::Done), "").map(|()| None),
+        "SessionEnd" => say(None, "").map(|()| None),
+        "Stop" => {
+            let was = place.as_ref().and_then(|p| agents::last(p, &root(&folder), &e.session_id)).and_then(|a| a.print);
+            let s = status(&folder, place.clone())?;
+            note(&folder, place, (who, &e.session_id), Some(State::Done), "", None, Some(s.print.clone()))?;
+            let mut news = vec![];
+            if s.to_review > 0 && was.is_some_and(|w| w != s.print) {
+                news.push(format!(
+                    "{} to review in {}: hexcomb --review",
+                    crate::count(s.to_review, "change"),
+                    crate::count(s.files, "file")
+                ))
+            }
+            if !s.comments.is_empty() {
+                news.push(format!("{} from your review: type {ASK} to send them", crate::count(s.comments.len(), "comment")))
+            }
+            // An answer has to be there, even if there is nothing to say.
+            Ok(Some(if news.is_empty() { json!({}) } else { json!({"systemMessage": news.join(". ")}) }.to_string()))
+        }
+        _ => Ok(None),
+    }
+}
+fn root(folder: &Path) -> PathBuf {
+    Repo::open(folder).map_or_else(|_| folder.to_path_buf(), |r| r.root().into())
+}
+
 /// Notes what an agent's session in a folder does now. Without a state, the session is over. `minutes` is how long that is believed.
 pub fn tell(
+    folder: &Path,
+    place: Option<PathBuf>,
+    who: (&str, &str),
+    state: Option<State>,
+    why: &str,
+    minutes: Option<i64>,
+) -> Result<(), String> {
+    note(folder, place, who, state, why, minutes, None)
+}
+fn note(
     folder: &Path,
     place: Option<PathBuf>,
     (who, session): (&str, &str),
     state: Option<State>,
     why: &str,
     minutes: Option<i64>,
+    print: Option<String>,
 ) -> Result<(), String> {
     let place = place.ok_or("There is no folder for Hexcomb's own files")?;
     let repo = Repo::open(folder).map_err(|e| format!("This is not a Git project: {e}"))?;
     let now = chrono::Utc::now().timestamp();
     let agent = state.map(|state| {
         let until = now + minutes.unwrap_or(state.minutes()).clamp(1, 7 * 24 * 60) * 60;
-        Agent { folder: repo.root().into(), who: who.into(), state, why: why.into(), since: now, until }
+        Agent { folder: repo.root().into(), who: who.into(), state, why: why.into(), since: now, until, print }
     });
     agents::tell(&place, repo.root(), session, now, agent).map_err(|e| format!("That could not be saved: {e}"))
 }

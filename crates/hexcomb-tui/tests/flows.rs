@@ -866,6 +866,64 @@ fn the_review_window_shows_what_each_agent_is_doing() {
 }
 
 #[test]
+fn an_agents_own_hooks_bring_comments_only_when_asked() {
+    let mut d = Desk::new();
+    let (top, folder) = (d.top.clone(), d.agent("a"));
+    let hear = |name: &str, prompt: &str| {
+        let e = serde_json::json!({"session_id": "s", "cwd": folder, "hook_event_name": name, "prompt": prompt, "model": "x"});
+        beside::hear(Some(top.join("notes")), "Codex", &e.to_string()).unwrap()
+    };
+    let state = || hexcomb_app::notes::agents::all(&top.join("notes"), 0).first().map(|a| a.state);
+    assert_eq!((hear("SessionStart", ""), state()), (None, None), "a session that has done nothing is no news");
+    assert_eq!((hear("UserPromptSubmit", "Plant more"), state()), (None, Some(State::Working)));
+    assert_eq!((hear("PermissionRequest", ""), state()), (None, Some(State::Waiting)));
+    assert_eq!((hear("PostToolUse", ""), state()), (None, Some(State::Working)));
+    assert_eq!((hear("Stop", ""), state()), (Some("{}".into()), Some(State::Done)), "it only talked");
+    hear("UserPromptSubmit", "Go on");
+    put(&folder, "src/more.rs", "fn more() {}\n");
+    assert!(hear("Stop", "").unwrap().contains("4 changes to review in 3 files"));
+    assert_eq!(hear("Stop", ""), Some("{}".into()), "it is said once");
+    d.look();
+    d.choose_work("agent/a");
+    d.keys("Right Down Down Enter c");
+    d.write("Why ten?");
+    d.keys("Enter");
+    assert!(hear("Stop", "").unwrap().contains("1 comment from your review: type $hexcomb"));
+    assert_eq!(hear("UserPromptSubmit", "What is hexcomb, or $hexcombs?"), None, "nobody asked for them");
+    assert!(hear("UserPromptSubmit", "Please do $hexcomb.").is_some_and(|a| a.contains("Why ten?") && a.contains("additionalContext")));
+    for asked in ["$hexcomb", "[$hexcomb](/skills/hexcomb/SKILL.md) please", "$hexcomb:hexcomb"] {
+        assert!(hear("UserPromptSubmit", asked).unwrap().contains("no new review comments"), "{asked}");
+    }
+    assert_eq!((hear("Interrupt", ""), state()), (None, Some(State::Done)));
+    assert_eq!((hear("SessionEnd", ""), state()), (None, None));
+    assert!(beside::hear(None, "Codex", "{").is_err());
+}
+
+#[test]
+fn work_that_the_server_has_already_is_no_news() {
+    let mut d = Desk::new();
+    // The user's own main stays where it is, while the server's went on. The agent starts from there.
+    let c = d.top.join("c");
+    git(&d.home, &["worktree", "add", "-q", "-b", "agent/c", c.to_str().unwrap(), "main"]);
+    put(&c, "merged.txt", "long finished\n");
+    save(&c, "Merged on the server");
+    git(&d.home, &["update-ref", "refs/remotes/origin/main", "agent/c"]);
+    put(&c, "README.md", "# New trees\n");
+    save(&c, "The agent's own work");
+    d.look();
+    let files = |d: &Desk| {
+        let w = d.app.review.works.iter().find(|w| w.branch == "agent/c").unwrap();
+        (w.files.iter().map(|f| f.0.path.clone()).collect::<Vec<_>>(), w.commits)
+    };
+    assert_eq!(files(&d), (vec!["README.md".to_string()], 1));
+    assert_eq!(d.left("agent/a"), 3, "work from an older start is as before");
+    // Commits that only the user's own main has count as finished too.
+    git(&d.home, &["merge", "-q", "agent/c"]);
+    d.look();
+    assert_eq!(files(&d), (vec![], 0));
+}
+
+#[test]
 fn opening_beside_an_agent_starts_with_its_first_change() {
     let d = Desk::new();
     let mut a = Desk::beside(&d, "a", Some("Claude"));

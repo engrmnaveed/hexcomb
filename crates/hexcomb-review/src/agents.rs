@@ -44,6 +44,9 @@ pub struct Agent {
     /// When it came into this state, and until when that is believed, in seconds since 1970.
     pub since: i64,
     pub until: i64,
+    /// What the changes were when it last stopped, to tell whether it changed anything since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print: Option<String>,
 }
 
 fn read(file: &Path) -> Option<Agent> {
@@ -54,10 +57,18 @@ fn files(state: &Path) -> impl Iterator<Item = PathBuf> {
     all.filter(|f| f.extension().is_some_and(|e| e == "json"))
 }
 
+fn file_of(state: &Path, folder: &Path, session: &str) -> PathBuf {
+    let name = Print::of(&folder.to_string_lossy(), &[session.as_bytes()]).hex();
+    state.join("agents").join(format!("{name}.json"))
+}
+/// What one session said last, even if nobody believes it any more.
+pub fn last(state: &Path, folder: &Path, session: &str) -> Option<Agent> {
+    read(&file_of(state, folder, session))
+}
 /// Notes what one session does now, or that it is over. `state` is the folder for Hexcomb's own files.
 pub fn tell(state: &Path, folder: &Path, session: &str, now: i64, agent: Option<Agent>) -> io::Result<()> {
-    let name = Print::of(&folder.to_string_lossy(), &[session.as_bytes()]).hex();
-    let file = state.join("agents").join(format!("{name}.json"));
+    let file = file_of(state, folder, session);
+    let was = read(&file);
     // What nobody believes any more goes, whoever left it.
     for old in files(state).filter(|f| read(f).is_some_and(|a| a.until < now)) {
         let _ = std::fs::remove_file(old);
@@ -69,8 +80,11 @@ pub fn tell(state: &Path, folder: &Path, session: &str, now: i64, agent: Option<
         };
     };
     // Saying the same again only makes it last longer.
-    if let Some(was) = read(&file).filter(|was| was.state == a.state) {
-        a.since = was.since
+    if let Some(was) = was {
+        if was.state == a.state && was.until >= now {
+            a.since = was.since
+        }
+        a.print = a.print.or(was.print)
     }
     std::fs::create_dir_all(state.join("agents"))?;
     save(&file, serde_json::to_string(&a)?.as_bytes())
@@ -92,7 +106,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&top);
         let (a, b) = (Path::new("/work/a"), Path::new("/work/b"));
         let say = |folder: &Path, session: &str, state: State, now: i64, minutes: i64| {
-            let x = Agent { folder: folder.into(), who: "Claude".into(), state, why: String::new(), since: now, until: now + minutes * 60 };
+            let x = Agent {
+                folder: folder.into(),
+                who: "Claude".into(),
+                state,
+                why: String::new(),
+                since: now,
+                until: now + minutes * 60,
+                print: None,
+            };
             tell(&top, folder, session, now, Some(x)).unwrap()
         };
         assert!(all(&top, 0).is_empty(), "nothing there yet");

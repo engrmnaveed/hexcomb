@@ -603,7 +603,7 @@ fn worktrees_and_remotes() {
         [(d.0.clone(), Some("main"), true), (side.0.clone(), Some("agent/x"), false)]
     );
     assert_eq!(Repo::open(&side.0).unwrap().common(), r.common());
-    assert_eq!(r.common_ancestor(w[0].head.commit.unwrap(), one), Some(one));
+    assert_eq!(r.common_ancestor(w[0].head.commit.unwrap(), &[one]), Some(one));
 }
 
 impl Reader {

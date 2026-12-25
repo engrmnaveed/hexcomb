@@ -18,11 +18,15 @@ For other programs, such as a plugin for a coding agent:
 
   --status [folder]           What waits for review in the folder, and new comments for the agent, as JSON
   --sent <numbers> [folder]   The agent has these comments now. The numbers are those from --status, with commas
+  --hook                      Acts on an event that Codex or Claude Code hands to its hooks, from the standard input
   --agent <state> [folder]    What an agent does there now: working, waiting for the user, done, or gone
-  --from <name>               With --review or --agent: the name of the agent, for the user
+  --from <name>               With --review, --agent or --hook: the name of the agent, for the user
   --session <id>              With --agent: which session, if there are several in one folder
   --why <text>                With --agent waiting: what for
   --for <minutes>             With --agent: for how long that is true if nothing else is said";
+
+/// An event can hold a whole file that an agent has written.
+const MOST_EVENT: u64 = 64 << 20;
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -49,11 +53,23 @@ fn main() {
     let (agent, session) = (value(&mut args, "--agent"), value(&mut args, "--session"));
     let (why, minutes) = (value(&mut args, "--why"), value(&mut args, "--for"));
     let (review, status) = (take(&mut args, &["-r", "--review"]), take(&mut args, &["--status"]));
+    let hook = take(&mut args, &["--hook"]);
     if let Some(a) = args.iter().find(|a| a.starts_with('-') && !Path::new(a).exists()) {
         fail(&format!("There is no option {a}. Try hexcomb --help"))
     }
     if args.len() > 1 {
         fail("Hexcomb opens one project at a time. Try hexcomb --help")
+    }
+    if hook {
+        // Whatever goes wrong here must not get in the agent's way, so it is said, but it isn't a failure.
+        let mut event = String::new();
+        let read = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), MOST_EVENT), &mut event);
+        let who = from.as_deref().unwrap_or("An agent");
+        return match read.map_err(|e| e.to_string()).and_then(|_| beside::hear(hexcomb_tui::state_folder(), who, &event)) {
+            Ok(Some(answer)) => println!("{answer}"),
+            Ok(None) => {}
+            Err(e) => eprintln!("{e}"),
+        };
     }
     let (path, line) = target(args.first().map_or(".", String::as_str));
     let Ok(path) = hexcomb_tui::real(&path) else { fail(&format!("There is nothing at {}", path.display())) };

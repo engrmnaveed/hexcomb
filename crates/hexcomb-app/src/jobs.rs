@@ -484,7 +484,7 @@ impl Bench {
         let here = trees.iter().find(|t| t.path == repo.root()).ok_or("This folder isn't a worktree")?;
         let into = repo.default_branch();
         let refs = words(repo.reader().refs())?;
-        let target = into.as_ref().and_then(|b| refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b)).map(|r| r.target);
+        let target = &targets(&refs, &into);
         let never = AtomicBool::new(false);
         Ok(self.work(repo, Some(here), here.head.branch.clone(), here.head.commit, target, &into, &mut HashMap::new(), &never))
     }
@@ -494,7 +494,7 @@ impl Bench {
         let trees = words(repo.worktrees())?;
         let refs = words(repo.reader().refs())?;
         let into = repo.default_branch();
-        let target = into.as_ref().and_then(|b| refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b)).map(|r| r.target);
+        let target = &targets(&refs, &into);
         let mut out = vec![];
         let mut used = HashMap::new();
         for t in &trees {
@@ -528,7 +528,7 @@ impl Bench {
         tree: Option<&Worktree>,
         branch: Option<String>,
         tip: Option<Id>,
-        target: Option<Id>,
+        target: &[Id],
         into: &Option<String>,
         used: &mut Known,
         stop: &AtomicBool,
@@ -536,7 +536,7 @@ impl Bench {
         let folder = tree.map(|t| t.path.clone());
         let home = branch.is_some() && branch == *into;
         let base = match (tip, target) {
-            (Some(a), Some(b)) if !home => repo.common_ancestor(a, b).or(Some(a)),
+            (Some(a), [_, ..]) if !home => repo.common_ancestor(a, target).or(Some(a)),
             _ => tip,
         };
         let mut w = Work {
@@ -630,6 +630,15 @@ fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Res
         send(pack(h))
     }
     Ok(())
+}
+
+/// Where the finished work is: on the branch it goes into, here and on the server. People often leave their own copy of that branch
+/// behind for weeks, and what the server has already is no news.
+fn targets(refs: &[Ref], into: &Option<String>) -> Vec<Id> {
+    let Some(b) = into else { return vec![] };
+    let here = refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b);
+    let there = refs.iter().find(|r| r.kind == RefKind::Remote && r.name.strip_prefix("origin/") == Some(b));
+    here.into_iter().chain(there).map(|r| r.target).collect()
 }
 
 /// The syntax errors in the new version that the old one didn't have.

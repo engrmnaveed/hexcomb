@@ -1,0 +1,78 @@
+{
+  "description": "Tells Hexcomb what Codex is doing, and brings your review comments when you ask for them",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 30,
+            "additionalContextLimit": 50000
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$HOME/.local/bin:$PATH\" hexcomb --hook --from Codex 2>/dev/null || true",
+            "commandWindows": "hexcomb --hook --from Codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

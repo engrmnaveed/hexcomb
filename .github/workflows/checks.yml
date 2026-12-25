@@ -59,6 +59,19 @@ jobs:
       - run: claude plugin validate .
       - run: claude plugin test plugins/claude-code
 
+  codex:
+    name: Plugin for Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked -p hexcomb
+      # The newest one is what people have. A small server stands in for the model, so there is no account and no cost.
+      - run: npm install --global @openai/codex
+      - run: python3 plugins/codex/tests/whole.py target/debug/hexcomb
+
   limits:
     name: Memory limits
     runs-on: ubuntu-latest
