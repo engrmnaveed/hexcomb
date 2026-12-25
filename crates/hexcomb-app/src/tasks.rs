@@ -1,8 +1,10 @@
 //! What goes on in the background, so the user can see what is loading and stop it where that is possible.
 use crate::{
-    App, Mode,
+    App, Body, Mode,
+    jobs::Job,
     keys::{Key, Press},
 };
+use hexcomb_text::{Language, Pack};
 use std::{
     sync::{
         Arc,
@@ -21,6 +23,8 @@ pub enum Doing {
     Files,
     History,
     Review,
+    /// Getting a grammar.
+    Grammar(Pack),
 }
 
 #[derive(Debug)]
@@ -28,11 +32,25 @@ pub struct Task {
     pub what: Doing,
     pub name: String,
     pub since: Instant,
+    /// How much is done, out of how much, in bytes.
+    pub done: Option<(u64, u64)>,
+    /// Why it didn't work. It can be tried again then.
+    pub failed: Option<String>,
     stop: Option<Arc<AtomicBool>>,
 }
 impl Task {
     pub fn can_stop(&self) -> bool {
-        self.stop.is_some()
+        self.stop.is_some() && self.failed.is_none()
+    }
+    /// Its name, and how far it is.
+    pub fn says(&self) -> String {
+        match self.done {
+            Some((n, all)) => {
+                let size = format!("{:.1} MB", all as f64 / 1e6);
+                if n == 0 { format!("{}, {size}", self.name) } else { format!("{}, {}% of {size}", self.name, n * 100 / all.max(1)) }
+            }
+            None => self.name.clone(),
+        }
     }
 }
 
@@ -42,7 +60,7 @@ const QUICK: Duration = Duration::from_millis(300);
 impl App {
     pub(crate) fn begin(&mut self, what: Doing, name: impl Into<String>, stop: Option<Arc<AtomicBool>>) {
         self.end(what);
-        self.tasks.push(Task { what, name: name.into(), since: Instant::now(), stop })
+        self.tasks.push(Task { what, name: name.into(), since: Instant::now(), done: None, failed: None, stop })
     }
     pub(crate) fn end(&mut self, what: Doing) {
         self.tasks.retain(|t| t.what != what)
@@ -52,7 +70,7 @@ impl App {
     }
     /// What takes long enough to be worth showing. Changes to the repository always are.
     pub fn loading(&self) -> Vec<&Task> {
-        self.tasks.iter().filter(|t| t.what == Doing::Act || t.since.elapsed() >= QUICK).collect()
+        self.tasks.iter().filter(|t| t.failed.is_none() && (t.what == Doing::Act || t.since.elapsed() >= QUICK)).collect()
     }
     /// When a task becomes worth showing, if one is about to.
     pub(crate) fn next_reveal(&self) -> Option<Instant> {
@@ -64,6 +82,10 @@ impl App {
             Key::Esc => return,
             Key::Down => (sel + 1).min(last),
             Key::Up => sel.saturating_sub(1),
+            Key::Enter | Key::Char('r' | 'R') => {
+                self.try_again(sel);
+                sel
+            }
             Key::Delete | Key::Backspace | Key::Char('x' | 'X') => {
                 self.stop_task(sel);
                 sel
@@ -72,9 +94,20 @@ impl App {
         };
         self.mode = Mode::Tasks { sel: sel.min(self.tasks.len().saturating_sub(1)) }
     }
+    pub(crate) fn try_again(&mut self, i: usize) {
+        if let Some(Task { what: Doing::Grammar(p), failed: Some(_), .. }) = self.tasks.get(i) {
+            let p = *p;
+            self.end(Doing::Grammar(p));
+            self.gave_up.remove(&p);
+            self.need(p)
+        }
+    }
     pub(crate) fn stop_task(&mut self, i: usize) {
         let Some(t) = self.tasks.get(i) else { return };
         let what = t.what;
+        if t.failed.is_some() {
+            return self.end(what);
+        }
         match &t.stop {
             Some(s) => {
                 s.store(true, Relaxed);
@@ -83,8 +116,65 @@ impl App {
                     self.leads.busy = false;
                     self.leads.run += 1
                 }
+                if let Doing::Grammar(p) = what {
+                    self.gave_up.insert(p);
+                }
             }
             None => self.say("This can't be stopped halfway"),
+        }
+    }
+}
+
+// ---- Grammars that aren't part of Hexcomb ---------------------------------------------------------------------------------
+impl App {
+    /// Gets a grammar in the background if it isn't here yet. Files stay plain until it is.
+    pub(crate) fn need(&mut self, p: Pack) {
+        let Some(size) = self.shop.size(p) else { return };
+        let under_way = self.doing(Doing::Grammar(p)).is_some();
+        if !self.downloads || under_way || self.gave_up.contains(&p) || self.grammars.folder().is_none() || self.grammars.has(p) {
+            return;
+        }
+        let stop: Arc<AtomicBool> = Arc::default();
+        self.begin(Doing::Grammar(p), format!("Getting {}", p.name()), Some(stop.clone()));
+        self.fetching(p, 0, size);
+        self.jobs.push(Job::Fetch { pack: p, shop: self.shop.clone(), stop })
+    }
+    pub(crate) fn fetching(&mut self, p: Pack, n: u64, all: u64) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Grammar(p)) {
+            t.done = Some((n, all))
+        }
+    }
+    pub(crate) fn fetched(&mut self, p: Pack, r: Result<(), String>) {
+        match r {
+            Ok(()) => {
+                self.end(Doing::Grammar(p));
+                self.say(format!("{} is ready, and stays on this computer for all projects", p.name()));
+                self.colour_again(p)
+            }
+            Err(why) => {
+                // If the user stopped it, there is nothing left to say.
+                let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Grammar(p)) else { return };
+                (t.failed, t.done) = (Some(why.clone()), None);
+                self.gave_up.insert(p);
+                self.say(format!("{} files stay plain for now, because {why}", p.name()))
+            }
+        }
+    }
+    /// Reads every open file again that was waiting for a grammar.
+    fn colour_again(&mut self, p: Pack) {
+        let waits = |path: &str| Language::of(path).and_then(Language::pack) == Some(p);
+        for i in 0..self.tabs.len() {
+            if !waits(&self.tabs[i].path) {
+                continue;
+            }
+            match &mut self.tabs[i].body {
+                Body::File(f) => {
+                    f.forget_colours();
+                    self.paint(i)
+                }
+                Body::Diff(d) => self.jobs.push(Job::Compare { source: d.source.clone(), file: d.file.clone() }),
+                Body::Merge(_) => {}
+            }
         }
     }
 }

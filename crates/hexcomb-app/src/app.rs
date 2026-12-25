@@ -2,14 +2,16 @@
 use crate::{
     Area, Body, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root,
     Spot, Tab, Task, Then, TreeRow, count, edit,
+    fetch::Shop,
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
     menu::{self, Item},
 };
+use hexcomb_code::Grammars;
 use hexcomb_git::{Commit, FileChange, Filter, Graph, Head, History, Id, Kind, Reader, Ref, RefKind, Repo, Track};
 use hexcomb_review::Notes;
 use hexcomb_search::{Names, Ranker};
-use hexcomb_text::{Buffer, Language, Move, clean};
+use hexcomb_text::{Buffer, Language, Move, Pack, clean};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -91,6 +93,13 @@ pub struct App {
     pub note: Option<String>,
     /// What goes on in the background.
     pub tasks: Vec<Task>,
+    pub grammars: Arc<Grammars>,
+    /// Where grammars that aren't part of Hexcomb come from.
+    pub shop: Arc<Shop>,
+    /// Whether Hexcomb may get them by itself.
+    pub downloads: bool,
+    /// Those that didn't come, or that the user stopped. They are left alone until the next start.
+    pub(crate) gave_up: HashSet<Pack>,
     pub jobs: Vec<Job>,
     pub effects: Vec<Effect>,
     pub(crate) clipboard: String,
@@ -165,6 +174,7 @@ impl App {
         if let Some(r) = &repo {
             r.trust(notes.trusted())
         }
+        let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
         let mut a = App {
             reader: repo.as_ref().map(Repo::reader),
             commit: CommitWindow {
@@ -190,6 +200,10 @@ impl App {
             quit: false,
             note: None,
             tasks: vec![],
+            grammars: Arc::new(Grammars::new(helpers)),
+            shop: Arc::new(Shop::ours()),
+            downloads: true,
+            gave_up: HashSet::new(),
             jobs: vec![],
             effects: vec![],
             clipboard: String::new(),
@@ -315,6 +329,7 @@ impl App {
         let v: serde_json::Value = std::fs::read(f).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
         let n = |k: &str| v["sizes"][k].as_i64().unwrap_or(0).clamp(-1000, 1000) as i16;
         self.mouse = v["mouse"].as_bool().unwrap_or(true);
+        self.downloads = v["downloads"].as_bool().unwrap_or(true);
         self.moved = Moved {
             left: n("left"),
             git: n("git"),
@@ -330,7 +345,7 @@ impl App {
         let sizes = serde_json::json!({
             "left": m.left, "git": m.git, "branches": m.branches, "files": m.files, "message": m.message, "details": m.details
         });
-        let text = serde_json::json!({ "mouse": self.mouse, "sizes": sizes }).to_string();
+        let text = serde_json::json!({ "mouse": self.mouse, "downloads": self.downloads, "sizes": sizes }).to_string();
         let done = std::fs::create_dir_all(d).and_then(|()| crate::disk::write(&d.join("settings.json"), text.as_bytes()));
         if let Err(e) = done {
             self.say(format!("Your settings could not be saved: {e}"))
@@ -973,6 +988,19 @@ impl App {
             Cmd::NextError => self.next_error(true),
             Cmd::PrevError => self.next_error(false),
             Cmd::Tasks => self.mode = Mode::Tasks { sel: 0 },
+            Cmd::Downloads => {
+                self.downloads = !self.downloads;
+                self.keep_settings();
+                if self.downloads {
+                    self.gave_up.clear();
+                    self.read_names()
+                }
+                self.say(if self.downloads {
+                    "Hexcomb gets the grammars that a project needs, in the background"
+                } else {
+                    "Hexcomb downloads nothing any more. Files in languages it doesn't have stay plain"
+                })
+            }
             Cmd::NextDiff => self.next_diff(true),
             Cmd::PrevDiff => self.next_diff(false),
             Cmd::EditSource => self.edit_source(),
@@ -1373,7 +1401,14 @@ impl App {
                     }
                 }
             }
-            Event::Files(n) => {
+            Event::Fetching(p, n) => {
+                if let Some(size) = self.shop.size(p) {
+                    self.fetching(p, n, size)
+                }
+            }
+            Event::Fetched(p, r) => self.fetched(p, r),
+            Event::Files(n, packs) => {
+                packs.into_iter().for_each(|p| self.need(p));
                 self.end(Doing::Files);
                 self.names = Arc::new(n);
                 self.names_ready = true;

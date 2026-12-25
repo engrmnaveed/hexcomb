@@ -35,6 +35,21 @@ curl -fsSL https://16xlabs.com/hexcomb.ps1 | head -1
 
 The tag builds and tests everything again, then publishes on GitHub and on crates.io. A version on crates.io can never be replaced or deleted, only marked as not to be used.
 
+## Publishing grammars
+
+The grammars that Hexcomb downloads by itself have releases of their own, such as `grammars-1`. They need a new one only when a grammar changes, or when the way Hexcomb talks to them does.
+
+1. Raise `VERSION` in `crates/hexcomb-code/src/grammars.rs`, and the number in the address in `crates/hexcomb-app/grammars.json`. The first release is number 1.
+2. Push a tag such as `grammars-1`. It builds 36 files, six grammars for six systems, tries them and publishes them. It never becomes the latest release, because the install command takes whatever that is.
+3. Put the `grammars.json` from that release into `crates/hexcomb-app/`. It has the size and checksum of every file. Until it is there, Hexcomb downloads nothing.
+4. Release Hexcomb.
+
+`scripts/grammars.sh` builds them for one system. This tries them the way Hexcomb uses them:
+
+```bash
+HEXCOMB_PACKS=../../dist/grammars cargo test -p hexcomb-tui --test grammars -- --ignored
+```
+
 ## Setting up crates.io, once
 
 1. Sign in to [crates.io](https://crates.io) with GitHub and confirm your email address.

@@ -3,7 +3,8 @@
 ## Next
 
 - **Code:** go to the definition of a name, find its usages, and go back again, also while reviewing an agent's work. It goes by names, so it works at once in every project and needs nothing installed
-- **File structure:** a list of what a file contains, for 11 programming languages and Markdown
+- **More languages:** Kotlin, Scala, C#, Ruby, Dart, SQL, GraphQL, Prisma and Cypher. Hexcomb downloads their grammars by itself when a project needs them, tells you when it does, and keeps them for all projects. You can turn that off
+- **File structure:** a list of what a file contains, for all programming languages Hexcomb knows and Markdown
 - **Syntax errors** are marked while you type and in everything you review. The Review window shows which agent left a file broken
 - **Background tasks:** the bottom line says what is loading, also when it is several things, and a list lets you stop some of them
 - **History:** long lines in the graph are cut, with an arrow at each end, so many branches side by side stay narrow. Click an arrow to jump to its other end. With the keyboard, Right and Left follow the lines, Shift+Right goes to a merged branch, and Backspace takes you back

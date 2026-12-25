@@ -3,13 +3,15 @@
 //!
 //! It goes by names and structure alone and never runs anything, so it works in every project and on every branch. The price is
 //! that it can't always tell two things with the same name apart. This crate must never write anything.
+mod grammars;
 mod names;
 mod read;
 mod search;
 
+pub use grammars::{Grammars, VERSION, serve};
 pub use names::{Form, Import, Local, Spot, Use, under, uses_inside};
 pub use read::{Item, Kind, Mistake, Read, mistakes, read};
-pub use search::{Answer, Place, best, look, look_in, related, wanted};
+pub use search::{Answer, Place, bare_members, best, look_in, related, wanted};
 
 use hexcomb_text::Language;
 use tree_sitter::{Node, Parser, Tree};
@@ -22,7 +24,7 @@ fn parse(text: &str, language: Language) -> Option<Tree> {
         return None;
     }
     let mut p = Parser::new();
-    p.set_language(&language.grammar()).ok()?;
+    p.set_language(&language.grammar()?).ok()?;
     p.parse(text, None)
 }
 
@@ -60,7 +62,7 @@ fn role<'a>(n: Node<'a>, parent: Node<'a>) -> &'a str {
 /// Whether this is code, where names lead somewhere. Data and prose have only an outline or errors.
 pub fn is_code(l: Language) -> bool {
     use Language::*;
-    !matches!(l, Css | Html | Json | Toml | Yaml | Markdown)
+    !matches!(l, Css | Html | Json | Toml | Yaml | Markdown | Cypher)
 }
 
 #[cfg(test)]

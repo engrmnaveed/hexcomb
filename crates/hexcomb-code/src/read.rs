@@ -1,10 +1,11 @@
 //! What a file contains, and where it breaks the rules of its language.
 use crate::{parse, walk};
 use hexcomb_text::Language;
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use tree_sitter::Node;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     Function,
     Method,
@@ -21,6 +22,10 @@ pub enum Kind {
     /// More of a type that is defined elsewhere, such as an `impl` block. Shown in outlines, but not a definition.
     Part,
     Heading,
+    Table,
+    View,
+    Index,
+    Trigger,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -39,6 +44,10 @@ impl Kind {
             Kind::Macro => "macro",
             Kind::Part => "part",
             Kind::Heading => "heading",
+            Kind::Table => "table",
+            Kind::View => "view",
+            Kind::Index => "index",
+            Kind::Trigger => "trigger",
         }
     }
     /// Something that belongs to a type, and is used through it.
@@ -46,12 +55,12 @@ impl Kind {
         matches!(self, Kind::Method | Kind::Field | Kind::Variant)
     }
     fn holds(self) -> bool {
-        matches!(self, Kind::Class | Kind::Interface | Kind::Enum | Kind::Type | Kind::Part)
+        matches!(self, Kind::Class | Kind::Interface | Kind::Enum | Kind::Type | Kind::Part | Kind::Table)
     }
 }
 
 /// Something with a name in a file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub name: String,
     pub kind: Kind,
@@ -71,14 +80,14 @@ pub struct Item {
 }
 
 /// A place that breaks the rules of the language.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mistake {
     pub line: usize,
     pub at: Range<usize>,
     pub what: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Read {
     pub items: Vec<Item>,
     pub mistakes: Vec<Mistake>,
@@ -170,6 +179,14 @@ pub(crate) fn runs(k: &str) -> bool {
             | "lambda_literal"
             | "computed_property"
             | "static_initializer"
+            | "secondary_constructor"
+            | "anonymous_initializer"
+            | "getter"
+            | "setter"
+            | "local_function_statement"
+            | "method"
+            | "singleton_method"
+            | "do_block"
     )
 }
 
@@ -247,6 +264,11 @@ pub(crate) fn items(root: Node, text: &str, language: Language) -> Vec<Item> {
         let parent = || n.parent().map_or("", |p| p.kind());
         let mut found: Vec<(Kind, Node)> = vec![];
         let (mut of, mut promise) = (None, false);
+        // Some grammars have no name for the place where a name stands.
+        let first = |kind: &str| {
+            let mut c = n.walk();
+            n.named_children(&mut c).find(|x| x.kind() == kind)
+        };
         macro_rules! name {
             ($kind:expr) => {{
                 let kind = $kind;
@@ -498,6 +520,178 @@ pub(crate) fn items(root: Node, text: &str, language: Language) -> Vec<Item> {
                 }
                 _ => {}
             },
+            Language::Kotlin => {
+                let has = |kind: &str| {
+                    let mut c = n.walk();
+                    n.children(&mut c).any(|x| x.kind() == kind)
+                };
+                match k {
+                    "class_declaration" => {
+                        let kind = if has("interface") {
+                            Interface
+                        } else if has("enum_class_body") || has("enum") {
+                            Enum
+                        } else {
+                            Class
+                        };
+                        found.extend(first("type_identifier").map(|x| (kind, x)))
+                    }
+                    "object_declaration" => found.extend(first("type_identifier").map(|x| (Class, x))),
+                    "companion_object" => found.extend(first("type_identifier").map(|x| (Class, x))),
+                    "type_alias" => found.extend(first("type_identifier").map(|x| (Type, x))),
+                    "enum_entry" => found.extend(first("simple_identifier").map(|x| (Variant, x))),
+                    "function_declaration" => {
+                        promise = first("function_body").is_none();
+                        found.extend(first("simple_identifier").map(|x| (if owner.is_some() { Method } else { Function }, x)))
+                    }
+                    "secondary_constructor" => found.extend(n.child(0).filter(|x| x.kind() == "constructor").map(|x| (Method, x))),
+                    "class_parameter" if first("binding_pattern_kind").is_some() => {
+                        found.extend(first("simple_identifier").map(|x| (Field, x)))
+                    }
+                    "property_declaration" if !inner => {
+                        let mut c = n.walk();
+                        let fixed = first("binding_pattern_kind").is_some_and(|b| text_of(b, text) == "val");
+                        let kind = match (&owner, fixed) {
+                            (Some(_), _) => Field,
+                            (None, true) => Constant,
+                            _ => Variable,
+                        };
+                        for v in n.named_children(&mut c).filter(|x| x.kind() == "variable_declaration") {
+                            found.extend(v.named_child(0).filter(|x| x.kind() == "simple_identifier").map(|x| (kind, x)))
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Language::Scala => match k {
+                "class_definition" | "object_definition" => name!(Class),
+                "trait_definition" => name!(Interface),
+                "enum_definition" => name!(Enum),
+                "simple_enum_case" | "full_enum_case" => name!(Variant),
+                "function_definition" | "function_declaration" => {
+                    promise = k == "function_declaration";
+                    name!(if owner.is_some() { Method } else { Function })
+                }
+                "class_parameter" => name!(Field),
+                "type_definition" => name!(Type),
+                "given_definition" if !inner => name!(Constant),
+                "val_definition" | "var_definition" | "val_declaration" | "var_declaration" if !inner => {
+                    let mut all = vec![];
+                    field("pattern").or(field("name")).into_iter().for_each(|x| pattern(x, &mut all));
+                    let kind = match owner {
+                        Some(_) => Field,
+                        None if k.starts_with("val") => Constant,
+                        None => Variable,
+                    };
+                    found.extend(all.into_iter().map(|x| (kind, x)))
+                }
+                _ => {}
+            },
+            Language::CSharp => match k {
+                "class_declaration" | "struct_declaration" | "record_declaration" => name!(Class),
+                "interface_declaration" => name!(Interface),
+                "enum_declaration" => name!(Enum),
+                "enum_member_declaration" => name!(Variant),
+                "method_declaration" | "constructor_declaration" => {
+                    promise = field("body").is_none();
+                    name!(Method)
+                }
+                "local_function_statement" => name!(Function),
+                "property_declaration" => name!(Field),
+                "delegate_declaration" => name!(Type),
+                "variable_declarator" if !inner => name!(Field),
+                "parameter" if n.parent().and_then(|p| p.parent()).is_some_and(|p| p.kind() == "record_declaration") => name!(Field),
+                _ => {}
+            },
+            Language::Ruby => match k {
+                "class" => name!(Class),
+                "module" => name!(Module),
+                "method" | "singleton_method" => name!(if owner.is_some() { Method } else { Function }),
+                "assignment" => {
+                    if let Some(l) = field("left") {
+                        // Only the first `@age = …` of a class counts, usually the one in `initialize`.
+                        let to = around.iter().rev().find_map(|a| a.1.clone());
+                        let known = |to: &str| out.iter().any(|i| i.owner.as_deref() == Some(to) && i.name == text_of(l, text));
+                        if l.kind() == "constant" {
+                            found.push((Constant, l))
+                        } else if l.kind() == "instance_variable" && to.as_ref().is_some_and(|t| !known(t)) {
+                            of = to;
+                            found.push((Field, l))
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Language::Dart => match k {
+                "class_declaration" | "mixin_declaration" => name!(Class),
+                "extension_declaration" => name!(Part),
+                "enum_declaration" => name!(Enum),
+                "enum_entry" => name!(Variant),
+                "type_alias" => found.extend(first("type_identifier").map(|x| (Type, x))),
+                "method_declaration" | "function_declaration" | "declaration" if !inner => {
+                    // The name stands in a signature, one or two levels down.
+                    let mut s = field("signature").or_else(|| n.named_children(&mut n.walk()).find(|x| x.kind().ends_with("_signature")));
+                    while let Some(x) = s.filter(|x| x.child_by_field_name("name").is_none()) {
+                        s = x.named_child(0)
+                    }
+                    promise = k == "declaration" && s.is_some_and(|s| s.kind() != "constructor_signature");
+                    let kind = if owner.is_some() { Method } else { Function };
+                    found.extend(s.and_then(|s| s.child_by_field_name("name")).map(|x| (kind, x)))
+                }
+                "initialized_identifier" | "static_final_declaration" if !inner => name!(if owner.is_some() { Field } else { Variable }),
+                _ => {}
+            },
+            Language::Sql => {
+                let whole = || first("object_reference").and_then(|o| o.child_by_field_name("name"));
+                match k {
+                    "create_table" => found.extend(whole().map(|x| (Table, x))),
+                    "create_view" | "create_materialized_view" => found.extend(whole().map(|x| (View, x))),
+                    "create_index" => found.extend(field("column").map(|x| (Index, x))),
+                    "create_function" | "create_procedure" => found.extend(whole().map(|x| (Function, x))),
+                    "create_type" => found.extend(whole().map(|x| (Type, x))),
+                    "create_trigger" => found.extend(whole().map(|x| (Trigger, x))),
+                    "column_definition" => {
+                        // A column that is added later still belongs to its table.
+                        of = std::iter::successors(n.parent(), |p| p.parent())
+                            .find(|p| p.kind() == "alter_table")
+                            .and_then(|a| {
+                                let mut c = a.walk();
+                                a.named_children(&mut c).find(|x| x.kind() == "object_reference")?.child_by_field_name("name")
+                            })
+                            .map(|x| text_of(x, text).to_string());
+                        name!(Field)
+                    }
+                    _ => {}
+                }
+            }
+            Language::GraphQl => {
+                let kind = match k {
+                    "object_type_definition" | "input_object_type_definition" => Some(Class),
+                    "object_type_extension" | "input_object_type_extension" | "interface_type_extension" => Some(Part),
+                    "interface_type_definition" => Some(Interface),
+                    "enum_type_definition" => Some(Enum),
+                    "union_type_definition" | "scalar_type_definition" => Some(Type),
+                    "field_definition" => Some(Field),
+                    "input_value_definition" if parent() == "input_fields_definition" => Some(Field),
+                    "enum_value" => Some(Variant),
+                    "operation_definition" | "directive_definition" => Some(Function),
+                    "fragment_name" if parent() == "fragment_definition" => Some(Function),
+                    _ => None,
+                };
+                found.extend(kind.and_then(|k| Some((k, first("name")?))))
+            }
+            Language::Prisma => {
+                let kind = match k {
+                    "model_declaration" => Some(Table),
+                    "view_declaration" => Some(View),
+                    "type_declaration" => Some(Class),
+                    "enum_declaration" => Some(Enum),
+                    "enumeral" => Some(Variant),
+                    "column_declaration" => Some(Field),
+                    _ => None,
+                };
+                found.extend(kind.and_then(|k| Some((k, first("identifier")?))))
+            }
             _ => {}
         }
         if runs(k) && !inner {
@@ -614,8 +808,9 @@ enum Trust {
 fn trust(l: Language) -> Trust {
     use Language::*;
     match l {
-        C | Cpp | Html | Markdown => Trust::Nothing,
-        Css | Swift => Trust::Brackets,
+        // One grammar for all dialects of SQL can't know what is right in any of them.
+        C | Cpp | Html | Markdown | Sql | Cypher => Trust::Nothing,
+        Css | Swift | Kotlin | Scala | CSharp | Ruby | Dart | GraphQl | Prisma => Trust::Brackets,
         _ => Trust::Full,
     }
 }

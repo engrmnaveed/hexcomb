@@ -4,7 +4,7 @@ use crate::{
     jobs::{Event, Job, MOST_HITS, Source},
     keys::{Cmd, Key, Press},
 };
-use hexcomb_code::{Answer, Form, Kind, Mistake, Place, best, is_code, look, look_in, under, uses_inside, wanted};
+use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, is_code, wanted};
 use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_search::Names;
 use hexcomb_text::{Class, Language, clean, width};
@@ -41,10 +41,10 @@ const MOST: usize = 2000;
 
 /// The mistakes that an older version of the same text didn't have. Code that was committed works, so what looks wrong in it is
 /// most likely something the grammar doesn't know.
-pub(crate) fn fresh(old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Vec<Mistake> {
+pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Vec<Mistake> {
     let Some(old) = old.filter(|_| !mistakes.is_empty()) else { return mistakes };
     let line = |t: &str, n: usize| t.lines().nth(n).unwrap_or("").trim().to_string();
-    let mut known: Vec<(String, String)> = hexcomb_code::mistakes(old, language).into_iter().map(|m| (line(old, m.line), m.what)).collect();
+    let mut known: Vec<(String, String)> = g.mistakes(old, language).into_iter().map(|m| (line(old, m.line), m.what)).collect();
     let is_known = |m: &Mistake| {
         let this = (line(new, m.line), m.what.clone());
         known.iter().position(|k| *k == this).map(|i| known.swap_remove(i)).is_some()
@@ -54,8 +54,8 @@ pub(crate) fn fresh(old: Option<&str>, new: &str, language: Language, mistakes: 
 }
 
 /// Works out where a name leads. This reads files, so it runs in the background.
-pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, send: &(dyn Fn(Event) + Sync)) {
-    let Some(u) = under(&a.text, a.language, a.line, a.at) else {
+pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, send: &(dyn Fn(Event) + Sync)) {
+    let Some(u) = g.under(&a.text, a.language, a.line, a.at) else {
         return send(Event::Answered(a.run, String::new(), Answer::Nowhere("There is no name here that leads anywhere".into())));
     };
     let name = u.spot.name.clone();
@@ -79,12 +79,12 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, send: &(dyn Fn(Event) + Sync)
     let search = |name: &str, definitions: bool, most: usize, found: &(dyn Fn(Vec<Place>) + Sync)| {
         let (stop, seen) = (&a.stop, AtomicUsize::new(0));
         for (path, text) in &instead {
-            let mut v = look_in(path, text, of(path).unwrap_or(a.language), name, &u.beside);
+            let mut v = g.look_in(path, text, of(path).unwrap_or(a.language), name, &u.beside);
             v.retain(|p| !definitions || p.defines.is_some());
             found(v)
         }
         let enough = AtomicBool::new(false);
-        look(&a.root, name, a.language, definitions, &u.beside, &[stop, &enough], |v| {
+        g.look(&a.root, name, a.language, definitions, &u.beside, &[stop, &enough], |v| {
             if v.first().is_some_and(|p| old(&p.path)) || enough.load(Relaxed) {
                 return;
             }
@@ -128,13 +128,13 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, send: &(dyn Fn(Event) + Sync)
     let name = if defined_here || own.is_some() { name } else { wanted(&u).to_string() };
     send(Event::Uses(a.run, name.clone(), vec![]));
     if let Some(l) = own {
-        let mut v: Vec<Place> = uses_inside(&a.text, a.language, l).into_iter().map(|s| here(s.line, s.at)).collect();
+        let mut v: Vec<Place> = g.uses_inside(&a.text, a.language, l).into_iter().map(|s| here(s.line, s.at)).collect();
         v.iter_mut().filter(|p| p.line == l.spot.line && p.at == l.spot.at).for_each(|p| p.defines = Some(Kind::Variable));
         send(Event::Uses(a.run, name, v));
         return send(Event::Used(a.run, false));
     }
     // A member is always used through something, except in languages where its own type may leave that out.
-    let bare = matches!(a.language, Language::Java | Language::Cpp | Language::Swift);
+    let bare = bare_members(a.language);
     let member = u.defines.as_ref().map_or(u.form.member() && u.import.is_none(), |d| d.kind.member()) && !bare;
     let fits = |p: &Place| p.defines.is_some() || p.import || p.member || !member;
     let macros = u.form == Form::Macro || u.defines.as_ref().is_some_and(|d| d.kind == Kind::Macro);
@@ -262,6 +262,9 @@ impl App {
         let Some(language) = Language::of(&path).filter(|l| is_code(*l)) else {
             return self.say("Names in this kind of file don't lead anywhere");
         };
+        if !self.grammars.knows(language) {
+            return self.say(format!("The grammar for {} isn't here yet", language.name()));
+        }
         let (root, path, _) = self.home_of(&path);
         self.leads.stop.store(true, Relaxed);
         let run = self.leads.run + 1;

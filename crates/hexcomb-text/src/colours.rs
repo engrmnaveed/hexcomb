@@ -1,8 +1,9 @@
-use std::sync::{LazyLock, atomic::AtomicUsize};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::AtomicUsize;
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
 /// What a piece of code is. The interface decides which colour that gets.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Class {
     #[default]
@@ -60,58 +61,185 @@ const NAMES: &[(&str, Class)] = &[
 ];
 
 macro_rules! languages {
-    ($($name:ident, $say:literal, [$($ext:literal),*], $comment:expr, $lang:expr, $colours:expr, $inside:expr;)*) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Language { $($name),* }
+    ($($feature:literal, $pack:expr => { $($name:ident, $say:literal, [$($ext:literal),*], $comment:expr, $lang:expr, $colours:expr, $inside:expr;)* })*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum Language { $($($name),*),* }
         impl Language {
             /// Picks a language from a file name.
             pub fn of(path: &str) -> Option<Self> {
                 let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
                 let ext = name.rsplit_once('.').map_or(name.as_str(), |e| e.1);
-                $(if [$($ext),*].contains(&ext) { return Some(Language::$name) })*
+                $($(if [$($ext),*].contains(&ext) { return Some(Language::$name) })*)*
                 None
             }
-            pub fn name(self) -> &'static str { match self { $(Language::$name => $say),* } }
-            /// The rules for reading this language.
-            pub fn grammar(self) -> tree_sitter::Language { match self { $(Language::$name => $lang.into()),* } }
-            /// How a one-line comment starts.
-            pub fn comment(self) -> Option<&'static str> { match self { $(Language::$name => $comment),* } }
-            fn setup(self) -> Option<&'static HighlightConfiguration> {
-                match self { $(Language::$name => {
-                    static SETUP: LazyLock<Option<HighlightConfiguration>> = LazyLock::new(|| {
-                        let mut c = HighlightConfiguration::new($lang.into(), $say, &$colours, $inside, "").ok()?;
-                        c.configure(&NAMES.iter().map(|n| n.0).collect::<Vec<_>>());
-                        Some(c)
-                    });
-                    SETUP.as_ref()
-                }),* }
+            pub fn name(self) -> &'static str { match self { $($(Language::$name => $say),*),* } }
+            /// The program that knows this language, if Hexcomb itself doesn't.
+            pub fn pack(self) -> Option<Pack> { match self { $($(Language::$name => $pack),*),* } }
+            /// The rules for reading this language, if this program has them.
+            pub fn grammar(self) -> Option<tree_sitter::Language> {
+                match self { $($(Language::$name => {
+                    #[cfg(feature = $feature)]
+                    { Some($lang.into()) }
+                    #[cfg(not(feature = $feature))]
+                    { None }
+                }),*),* }
             }
-            #[cfg(test)]
-            const ALL: &'static [Language] = &[$(Language::$name),*];
+            /// How a one-line comment starts.
+            pub fn comment(self) -> Option<&'static str> { match self { $($(Language::$name => $comment),*),* } }
+            fn setup(self) -> Option<&'static HighlightConfiguration> {
+                match self { $($(Language::$name => {
+                    #[cfg(feature = $feature)]
+                    {
+                        static SETUP: std::sync::LazyLock<Option<HighlightConfiguration>> = std::sync::LazyLock::new(|| {
+                            // Some rules also say where a spelling checker should look, which would hide the colour.
+                            let rules = $colours.replace("@spell", "");
+                            let mut c = HighlightConfiguration::new($lang.into(), $say, &rules, $inside, "").ok()?;
+                            c.configure(&NAMES.iter().map(|n| n.0).collect::<Vec<_>>());
+                            Some(c)
+                        });
+                        SETUP.as_ref()
+                    }
+                    #[cfg(not(feature = $feature))]
+                    { None }
+                }),*),* }
+            }
+            pub const ALL: &'static [Language] = &[$($(Language::$name),*),*];
         }
     };
 }
 
-languages! {
-    Rust, "Rust", ["rs"], Some("//"), tree_sitter_rust::LANGUAGE, tree_sitter_rust::HIGHLIGHTS_QUERY, "";
-    JavaScript, "JavaScript", ["js", "mjs", "cjs", "jsx"], Some("//"), tree_sitter_javascript::LANGUAGE, format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY), "";
-    TypeScript, "TypeScript", ["ts", "mts", "cts"], Some("//"), tree_sitter_typescript::LANGUAGE_TYPESCRIPT, format!("{}\n{}", tree_sitter_typescript::HIGHLIGHTS_QUERY, tree_sitter_javascript::HIGHLIGHT_QUERY), "";
-    Tsx, "TSX", ["tsx"], Some("//"), tree_sitter_typescript::LANGUAGE_TSX, format!("{}\n{}\n{}", tree_sitter_typescript::HIGHLIGHTS_QUERY, tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY), "";
-    Python, "Python", ["py", "pyi"], Some("#"), tree_sitter_python::LANGUAGE, tree_sitter_python::HIGHLIGHTS_QUERY, "";
-    Go, "Go", ["go"], Some("//"), tree_sitter_go::LANGUAGE, tree_sitter_go::HIGHLIGHTS_QUERY, "";
-    Java, "Java", ["java"], Some("//"), tree_sitter_java::LANGUAGE, tree_sitter_java::HIGHLIGHTS_QUERY, "";
-    C, "C", ["c", "h"], Some("//"), tree_sitter_c::LANGUAGE, tree_sitter_c::HIGHLIGHT_QUERY, "";
-    Cpp, "C++", ["cpp", "cc", "cxx", "hpp", "hh", "hxx"], Some("//"), tree_sitter_cpp::LANGUAGE, format!("{}\n{}", tree_sitter_cpp::HIGHLIGHT_QUERY, tree_sitter_c::HIGHLIGHT_QUERY), "";
-    Swift, "Swift", ["swift"], Some("//"), tree_sitter_swift::LANGUAGE, tree_sitter_swift::HIGHLIGHTS_QUERY, "";
-    Php, "PHP", ["php"], Some("//"), tree_sitter_php::LANGUAGE_PHP, tree_sitter_php::HIGHLIGHTS_QUERY, "";
-    Shell, "Shell", ["sh", "bash", "zsh"], Some("#"), tree_sitter_bash::LANGUAGE, tree_sitter_bash::HIGHLIGHT_QUERY, "";
-    Css, "CSS", ["css"], None, tree_sitter_css::LANGUAGE, tree_sitter_css::HIGHLIGHTS_QUERY, "";
-    Html, "HTML", ["html", "htm"], None, tree_sitter_html::LANGUAGE, tree_sitter_html::HIGHLIGHTS_QUERY, tree_sitter_html::INJECTIONS_QUERY;
-    Json, "JSON", ["json", "jsonc"], None, tree_sitter_json::LANGUAGE, tree_sitter_json::HIGHLIGHTS_QUERY, "";
-    Toml, "TOML", ["toml", "lock"], Some("#"), tree_sitter_toml_ng::LANGUAGE, tree_sitter_toml_ng::HIGHLIGHTS_QUERY, "";
-    Yaml, "YAML", ["yml", "yaml"], Some("#"), tree_sitter_yaml::LANGUAGE, tree_sitter_yaml::HIGHLIGHTS_QUERY, "";
-    Markdown, "Markdown", ["md", "markdown"], None, tree_sitter_md::LANGUAGE, tree_sitter_md::HIGHLIGHT_QUERY_BLOCK, tree_sitter_md::INJECTION_QUERY_BLOCK;
+/// Grammars that aren't part of Hexcomb. Each is a small program that is downloaded when a project needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Pack {
+    Kotlin,
+    Scala,
+    CSharp,
+    Ruby,
+    Dart,
+    /// SQL and other languages for asking databases.
+    Queries,
 }
+impl Pack {
+    pub const ALL: [Pack; 6] = [Pack::Kotlin, Pack::Scala, Pack::CSharp, Pack::Ruby, Pack::Dart, Pack::Queries];
+    /// Its name in files and addresses.
+    pub fn id(self) -> &'static str {
+        match self {
+            Pack::Kotlin => "kotlin",
+            Pack::Scala => "scala",
+            Pack::CSharp => "csharp",
+            Pack::Ruby => "ruby",
+            Pack::Dart => "dart",
+            Pack::Queries => "queries",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Pack::Kotlin => "Kotlin",
+            Pack::Scala => "Scala",
+            Pack::CSharp => "C#",
+            Pack::Ruby => "Ruby",
+            Pack::Dart => "Dart",
+            Pack::Queries => "SQL and other queries",
+        }
+    }
+}
+
+languages! {
+    "inside", None => {
+        Rust, "Rust", ["rs"], Some("//"), tree_sitter_rust::LANGUAGE, tree_sitter_rust::HIGHLIGHTS_QUERY, "";
+        JavaScript, "JavaScript", ["js", "mjs", "cjs", "jsx"], Some("//"), tree_sitter_javascript::LANGUAGE, format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY), "";
+        TypeScript, "TypeScript", ["ts", "mts", "cts"], Some("//"), tree_sitter_typescript::LANGUAGE_TYPESCRIPT, format!("{}\n{}", tree_sitter_typescript::HIGHLIGHTS_QUERY, tree_sitter_javascript::HIGHLIGHT_QUERY), "";
+        Tsx, "TSX", ["tsx"], Some("//"), tree_sitter_typescript::LANGUAGE_TSX, format!("{}\n{}\n{}", tree_sitter_typescript::HIGHLIGHTS_QUERY, tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY), "";
+        Python, "Python", ["py", "pyi"], Some("#"), tree_sitter_python::LANGUAGE, tree_sitter_python::HIGHLIGHTS_QUERY, "";
+        Go, "Go", ["go"], Some("//"), tree_sitter_go::LANGUAGE, tree_sitter_go::HIGHLIGHTS_QUERY, "";
+        Java, "Java", ["java"], Some("//"), tree_sitter_java::LANGUAGE, tree_sitter_java::HIGHLIGHTS_QUERY, "";
+        C, "C", ["c", "h"], Some("//"), tree_sitter_c::LANGUAGE, tree_sitter_c::HIGHLIGHT_QUERY, "";
+        Cpp, "C++", ["cpp", "cc", "cxx", "hpp", "hh", "hxx"], Some("//"), tree_sitter_cpp::LANGUAGE, format!("{}\n{}", tree_sitter_cpp::HIGHLIGHT_QUERY, tree_sitter_c::HIGHLIGHT_QUERY), "";
+        Swift, "Swift", ["swift"], Some("//"), tree_sitter_swift::LANGUAGE, tree_sitter_swift::HIGHLIGHTS_QUERY, "";
+        Php, "PHP", ["php"], Some("//"), tree_sitter_php::LANGUAGE_PHP, tree_sitter_php::HIGHLIGHTS_QUERY, "";
+        Shell, "Shell", ["sh", "bash", "zsh"], Some("#"), tree_sitter_bash::LANGUAGE, tree_sitter_bash::HIGHLIGHT_QUERY, "";
+        Css, "CSS", ["css"], None, tree_sitter_css::LANGUAGE, tree_sitter_css::HIGHLIGHTS_QUERY, "";
+        Html, "HTML", ["html", "htm"], None, tree_sitter_html::LANGUAGE, tree_sitter_html::HIGHLIGHTS_QUERY, tree_sitter_html::INJECTIONS_QUERY;
+        Json, "JSON", ["json", "jsonc"], None, tree_sitter_json::LANGUAGE, tree_sitter_json::HIGHLIGHTS_QUERY, "";
+        Toml, "TOML", ["toml", "lock"], Some("#"), tree_sitter_toml_ng::LANGUAGE, tree_sitter_toml_ng::HIGHLIGHTS_QUERY, "";
+        Yaml, "YAML", ["yml", "yaml"], Some("#"), tree_sitter_yaml::LANGUAGE, tree_sitter_yaml::HIGHLIGHTS_QUERY, "";
+        Markdown, "Markdown", ["md", "markdown"], None, tree_sitter_md::LANGUAGE, tree_sitter_md::HIGHLIGHT_QUERY_BLOCK, tree_sitter_md::INJECTION_QUERY_BLOCK;
+    }
+    "kotlin", Some(Pack::Kotlin) => {
+        Kotlin, "Kotlin", ["kt", "kts"], Some("//"), tree_sitter_kotlin_sg::LANGUAGE, format!("{}\n\"package\" @keyword", tree_sitter_kotlin_sg::HIGHLIGHTS_QUERY), "";
+    }
+    "scala", Some(Pack::Scala) => {
+        Scala, "Scala", ["scala", "sc", "sbt"], Some("//"), tree_sitter_scala::LANGUAGE, tree_sitter_scala::HIGHLIGHTS_QUERY, "";
+    }
+    "csharp", Some(Pack::CSharp) => {
+        CSharp, "C#", ["cs", "csx"], Some("//"), tree_sitter_c_sharp::LANGUAGE, tree_sitter_c_sharp::HIGHLIGHTS_QUERY, "";
+    }
+    "ruby", Some(Pack::Ruby) => {
+        Ruby, "Ruby", ["rb", "rake", "gemspec", "ru", "gemfile", "rakefile"], Some("#"), tree_sitter_ruby::LANGUAGE, tree_sitter_ruby::HIGHLIGHTS_QUERY, "";
+    }
+    "dart", Some(Pack::Dart) => {
+        Dart, "Dart", ["dart"], Some("//"), tree_sitter_dart::LANGUAGE, tree_sitter_dart::HIGHLIGHTS_QUERY, "";
+    }
+    "queries", Some(Pack::Queries) => {
+        Sql, "SQL", ["sql", "psql", "pgsql", "mysql", "ddl", "dml"], Some("--"), tree_sitter_sequel::LANGUAGE, tree_sitter_sequel::HIGHLIGHTS_QUERY, "";
+        Cypher, "Cypher", ["cypher", "cyp"], Some("//"), tree_sitter_cypher::LANGUAGE, tree_sitter_cypher::HIGHLIGHTS_QUERY, "";
+        GraphQl, "GraphQL", ["graphql", "gql", "graphqls"], Some("#"), tree_sitter_graphql::LANGUAGE, GRAPHQL, "";
+        Prisma, "Prisma", ["prisma"], Some("//"), tree_sitter_prisma_io::LANGUAGE, PRISMA, "";
+    }
+}
+
+/// These two grammars come without rules for colours.
+#[cfg(feature = "queries")]
+const GRAPHQL: &str = r#"
+(comment) @comment
+(description) @comment
+(string_value) @string
+(int_value) @number
+(float_value) @number
+(boolean_value) @boolean
+(null_value) @boolean
+(enum_value (name) @constant)
+(named_type (name) @type)
+(object_type_definition (name) @type)
+(interface_type_definition (name) @type)
+(input_object_type_definition (name) @type)
+(enum_type_definition (name) @type)
+(union_type_definition (name) @type)
+(scalar_type_definition (name) @type)
+(object_type_extension (name) @type)
+(field_definition (name) @property)
+(input_value_definition (name) @property)
+(field (name) @property)
+(argument (name) @property)
+(operation_definition (name) @function)
+(fragment_name (name) @function)
+(directive "@" @attribute (name) @attribute)
+(directive_definition "@" @attribute (name) @attribute)
+(variable) @variable.builtin
+["type" "interface" "enum" "input" "union" "scalar" "directive" "extend" "implements" "schema" "fragment" "on" "query" "mutation" "subscription"] @keyword
+["{" "}" "(" ")" "[" "]" ":" "=" "|" "!"] @punctuation
+"#;
+#[cfg(feature = "queries")]
+const PRISMA: &str = r#"
+(comment) @comment
+(developer_comment) @comment
+(number) @number
+(string) @string
+[(false) (true)] @boolean
+(enumeral) @constant
+(model_declaration (identifier) @type)
+(enum_declaration (identifier) @type)
+(type_declaration (identifier) @type)
+(column_declaration (identifier) @property)
+(column_type (identifier) @type)
+(attribute (identifier) @attribute)
+(attribute (call_expression (identifier) @attribute))
+(block_attribute_declaration (identifier) @attribute)
+(block_attribute_declaration (call_expression (identifier) @attribute))
+["datasource" "enum" "generator" "model" "type" "view"] @keyword
+["{" "}" "(" ")" "[" "]" "="] @punctuation
+["@" "@@"] @attribute
+"#;
 
 /// Finds the language of code written inside another file, such as a script in a web page.
 fn inside(name: &str) -> Option<&'static HighlightConfiguration> {
@@ -129,7 +257,7 @@ fn inside(name: &str) -> Option<&'static HighlightConfiguration> {
 }
 
 /// The colours of a file, line by line, as lengths in bytes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Colours {
     lines: Vec<Box<[(u16, Class)]>>,
 }
@@ -199,10 +327,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_language_loads() {
+    fn every_language_loads_or_has_a_program_of_its_own() {
         for l in Language::ALL {
-            assert!(l.setup().is_some(), "{l:?}");
+            assert_eq!(l.grammar().is_some(), l.pack().is_none(), "{l:?}");
+            assert_eq!(l.setup().is_some(), l.pack().is_none(), "{l:?}");
         }
+        assert_eq!(Language::ALL.iter().filter(|l| l.grammar().is_some()).count(), 18, "those that are part of Hexcomb");
     }
 
     #[test]

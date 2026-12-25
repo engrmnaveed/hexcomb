@@ -103,6 +103,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::Unified),
             Run(Cmd::Mouse),
             Run(Cmd::Tasks),
+            Run(Cmd::Downloads),
         ],
     ),
     (

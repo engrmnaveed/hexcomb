@@ -7,8 +7,10 @@ const SYSTEMS: [&str; 4] = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", 
 /// Every package that a crate really uses on those systems, however deep, with its licence. Tools used only for tests don't count.
 /// Packages for the other systems may have to be downloaded first, so this can't insist on working offline.
 fn uses(name: &str) -> BTreeSet<(String, String)> {
+    // Grammars are chosen with features, and all of them count.
+    let all: &[&str] = if name == "hexcomb-grammar" { &["--all-features"] } else { &[] };
     let args = ["tree", "--locked", "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{l}", "-p", name];
-    let out = Command::new(env!("CARGO")).args(args).args(SYSTEMS.map(|s| format!("--target={s}"))).output().unwrap();
+    let out = Command::new(env!("CARGO")).args(args).args(all).args(SYSTEMS.map(|s| format!("--target={s}"))).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let all = String::from_utf8_lossy(&out.stdout).into_owned();
     all.lines()
@@ -43,8 +45,10 @@ fn every_dependency_has_a_licence_we_can_ship() {
         "Unicode-3.0",
         "CC0-1.0",
     ];
-    let used = uses("hexcomb");
+    let mut used = uses("hexcomb");
     assert!(used.len() > 100, "this check must be able to see dependencies");
+    used.extend(uses("hexcomb-grammar"));
+    assert!(used.iter().any(|p| p.0 == "tree-sitter-kotlin-sg"), "the grammars that are downloaded count too");
     // One choice is enough where a licence offers several, and all parts are needed where it joins them.
     let plain = |s: &str| s.replace(['(', ')'], "").trim().to_string();
     let fine = |l: &str| l.replace('/', " OR ").split(" OR ").any(|o| o.split(" AND ").all(|a| FINE.contains(&plain(a).as_str())));
@@ -62,6 +66,8 @@ fn every_crate_is_published_after_those_it_needs() {
     let order: Vec<String> = list.split(' ').map(|n| if n == "''" { "hexcomb".into() } else { format!("hexcomb-{n}") }).collect();
     let mut all: Vec<String> =
         std::fs::read_dir(top.join("crates")).unwrap().map(|d| d.unwrap().file_name().into_string().unwrap()).collect();
+    // The grammars that Hexcomb downloads are published in another way.
+    all.retain(|c| !std::fs::read_to_string(top.join("crates").join(c).join("Cargo.toml")).unwrap().contains("\npublish = false"));
     let mut listed = order.clone();
     all.sort();
     listed.sort();

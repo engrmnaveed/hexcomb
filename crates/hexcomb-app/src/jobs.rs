@@ -1,16 +1,17 @@
 //! Slow work, done away from the screen. A small, fixed number of threads each take one kind of job.
 use crate::{
     disk,
+    fetch::Shop,
     leads::{self, Ask},
 };
-use hexcomb_code::{Answer, Item, Mistake, Place};
+use hexcomb_code::{Answer, Grammars, Item, Mistake, Place};
 use hexcomb_diff::{Change, Merge, changes};
 use hexcomb_git::{
     FileChange, Filter, Graph, Head, History, Id, Kind, Ref, RefKind, Repo, Stage, Stages, Status, Track, Unfinished, Worktree,
 };
 use hexcomb_review::{Print, prints};
 use hexcomb_search::{Hit, Names, Query, Total};
-use hexcomb_text::{Colours, Language, Text, colour};
+use hexcomb_text::{Colours, Language, Pack, Text};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
@@ -72,6 +73,12 @@ pub enum Job {
     },
     /// Follows a name to where it is defined or used.
     Ask(Box<Ask>),
+    /// Downloads a grammar.
+    Fetch {
+        pack: Pack,
+        shop: Arc<Shop>,
+        stop: Arc<AtomicBool>,
+    },
     Act(Act),
 }
 
@@ -231,7 +238,11 @@ pub enum Event {
         millis: u64,
     },
     Found(Filter, Result<Graph, String>),
-    Files(Names),
+    /// Every file of the project, and the grammars they need that aren't part of Hexcomb.
+    Files(Names, Vec<Pack>),
+    /// How much of a grammar has arrived, in bytes.
+    Fetching(Pack, u64),
+    Fetched(Pack, Result<(), String>),
     Ignored(Vec<String>),
     Details(Id, Result<Vec<FileChange>, String>),
     Compared(Source, FileChange, Box<Compared>),
@@ -273,6 +284,7 @@ pub struct Ready {
 pub struct Bench {
     pub root: PathBuf,
     pub repo: Option<Repo>,
+    pub grammars: Arc<Grammars>,
     /// Fingerprints of files that have not changed since the last look.
     known: Known,
 }
@@ -293,13 +305,26 @@ fn state(refs: &[Ref], head: &Head) -> u64 {
 }
 
 impl Bench {
-    pub fn new(root: PathBuf, repo: Option<Repo>) -> Self {
-        Bench { root, repo, known: HashMap::new() }
+    pub fn new(root: PathBuf, repo: Option<Repo>, grammars: Arc<Grammars>) -> Self {
+        Bench { root, repo, grammars, known: HashMap::new() }
     }
 
     pub fn run(&mut self, job: Job, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) {
         match job {
-            Job::Files => return send(Event::Files(hexcomb_search::files(&self.root, stop))),
+            Job::Files => {
+                let names = hexcomb_search::files(&self.root, stop);
+                let mut packs: Vec<Pack> = names.iter().filter_map(|n| Language::of(n)?.pack()).collect();
+                packs.sort();
+                packs.dedup();
+                return send(Event::Files(names, packs));
+            }
+            Job::Fetch { pack, shop, stop } => {
+                let r = match self.grammars.program(pack) {
+                    Some(p) => shop.fetch(pack, &p, &stop, &|n| send(Event::Fetching(pack, n))),
+                    None => Err("there is no place to keep it".into()),
+                };
+                return send(Event::Fetched(pack, r));
+            }
             Job::Find { query, run } => {
                 let r = hexcomb_search::text(&self.root, &query, MOST_HITS, stop, |h| send(Event::Hits(run, h)));
                 if !stop.load(Relaxed) {
@@ -309,22 +334,23 @@ impl Bench {
             }
             Job::Colour { tab, version, text, language, path, tip } => {
                 // Colours come first, because they are what people see.
-                let colours = colour(&text, language, None).unwrap_or_default();
+                let g = self.grammars.clone();
+                let colours = g.colour(&text, language).unwrap_or_default();
                 send(Event::Coloured { tab, version, colours });
-                if let Some(r) = hexcomb_code::read(&text, language) {
+                if let Some(r) = g.read(&text, language) {
                     let before = || {
                         let r = self.repo.as_ref()?.reader();
                         let id = r.file_at(tip.or(r.head().commit)?, &path).ok()??;
                         String::from_utf8(r.blob(id).ok()?).ok()
                     };
                     let old = if r.mistakes.is_empty() { None } else { before() };
-                    let new = leads::fresh(old.as_deref(), &text, language, r.mistakes.clone());
+                    let new = leads::fresh(&g, old.as_deref(), &text, language, r.mistakes.clone());
                     let mistakes = r.mistakes.into_iter().map(|m| (!new.contains(&m), m)).map(|(old, m)| (m, old)).collect();
                     send(Event::Read { tab, version, items: r.items, mistakes })
                 }
                 return;
             }
-            Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), send),
+            Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, send),
             _ => {}
         }
         let Some(repo) = self.repo.clone() else { return };
@@ -378,8 +404,8 @@ impl Bench {
                 let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
                 send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
                 if let Some(l) = Language::of(&file.path) {
-                    let wrong = new_mistakes(&sides[0], &sides[1], l);
-                    let [a, b] = sides.map(|t| colour(&t, l, None));
+                    let wrong = new_mistakes(&self.grammars, &sides[0], &sides[1], l);
+                    let [a, b] = sides.map(|t| self.grammars.colour(&t, l));
                     send(Event::Painted(source, file.path, a, b, wrong))
                 }
             }
@@ -388,7 +414,7 @@ impl Bench {
                 let sides = r.as_ref().ok().map(|r| [&r.merge.base, &r.merge.ours, &r.merge.theirs].map(|t| t.raw().to_string()));
                 send(Event::Merge(path.clone(), stages, Box::new(r)));
                 if let (Some(sides), Some(l)) = (sides, Language::of(&path)) {
-                    send(Event::MergePainted(path, stages, Box::new(sides.map(|t| colour(&t, l, None).unwrap_or_default()))))
+                    send(Event::MergePainted(path, stages, Box::new(sides.map(|t| self.grammars.colour(&t, l).unwrap_or_default()))))
                 }
             }
             Job::Act(act) => {
@@ -397,7 +423,7 @@ impl Bench {
                     send(Event::Done(act, r))
                 }
             }
-            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) => {}
+            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) | Job::Fetch { .. } => {}
         }
     }
 
@@ -484,7 +510,8 @@ impl Bench {
                         _ => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
                             let c = compare(repo, &source, &f);
-                            let wrong = Language::of(&f.path).map_or(0, |l| new_mistakes(c.old.raw(), c.new.raw(), l).len());
+                            let wrong =
+                                Language::of(&f.path).map_or(0, |l| new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l).len());
                             (c.prints, wrong)
                         }
                     };
@@ -537,9 +564,9 @@ fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Res
 }
 
 /// The syntax errors in the new version that the old one didn't have.
-fn new_mistakes(old: &str, new: &str, language: Language) -> Vec<Mistake> {
-    let m = hexcomb_code::mistakes(new, language);
-    if m.is_empty() { m } else { leads::fresh(Some(old), new, language, m) }
+fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Vec<Mistake> {
+    let m = g.mistakes(new, language);
+    if m.is_empty() { m } else { leads::fresh(g, Some(old), new, language, m) }
 }
 
 /// Puts the two versions of a file side by side.
@@ -786,7 +813,7 @@ pub struct Runner {
     lanes: Vec<Arc<Lane>>,
 }
 
-const LANES: usize = 7;
+const LANES: usize = 8;
 
 fn lane(j: &Job) -> usize {
     match j {
@@ -797,6 +824,7 @@ fn lane(j: &Job) -> usize {
         Job::Colour { .. } => 4,
         Job::Act(_) => 5,
         Job::Ask(_) => 6,
+        Job::Fetch { .. } => 7,
     }
 }
 /// Jobs with the same number replace each other. The rest all run.
@@ -811,15 +839,15 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
         Job::Ask(_) => Some(8),
-        Job::Ignored | Job::Colour { .. } | Job::Act(_) => None,
+        Job::Ignored | Job::Colour { .. } | Job::Act(_) | Job::Fetch { .. } => None,
     }
 }
 
 impl Runner {
-    pub fn new(root: PathBuf, repo: Option<Repo>, send: impl Fn(Event) + Send + Sync + Clone + 'static) -> Self {
+    pub fn new(root: PathBuf, repo: Option<Repo>, grammars: Arc<Grammars>, send: impl Fn(Event) + Send + Sync + Clone + 'static) -> Self {
         let lanes: Vec<Arc<Lane>> = (0..LANES).map(|_| Arc::default()).collect();
         for l in &lanes {
-            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone()));
+            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone(), grammars.clone()));
             std::thread::spawn(move || {
                 while let Some((job, stop)) = l.next() {
                     bench.run(job, &stop, &send)

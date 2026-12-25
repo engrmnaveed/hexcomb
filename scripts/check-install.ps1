@@ -46,7 +46,19 @@ try {
     Assert 'says so when a version does not exist' ($said -match 'could not be downloaded') $said
     Assert 'keeps the working program after a failure' ((& $exe --version) -eq $is) $said
 
+    # Only where nobody uses Hexcomb, as on a test machine.
+    $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
+    $try = -not (Test-Path $notes)
+    if ($try) {
+        New-Item -ItemType Directory (Join-Path $notes 'grammars\1') -Force | Out-Null
+        Set-Content (Join-Path $notes 'marks.json') 'x'
+    }
     $said = Invoke-Installer @{ Uninstall = $true }
+    if ($try) {
+        $right = -not (Test-Path (Join-Path $notes 'grammars')) -and (Test-Path (Join-Path $notes 'marks.json'))
+        Assert 'removes downloaded grammars and keeps review marks' $right $said
+        Remove-Item $notes -Recurse
+    }
     Assert 'removes itself' (-not (Test-Path $exe) -and -not (Test-Path $short)) $said
     New-Item -ItemType Directory $to -Force | Out-Null
     Set-Content $short 'mine'

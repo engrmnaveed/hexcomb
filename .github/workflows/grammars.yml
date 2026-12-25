@@ -1,0 +1,104 @@
+name: Grammars
+
+# Builds the grammars that Hexcomb downloads when a project needs them, and tries each one on its own system.
+# Pushing a tag such as grammars-1 publishes them. docs/releasing.md has the steps.
+on:
+  workflow_call:
+  push:
+    tags: ['grammars-[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
+      - run: scripts/grammars.sh ${{ matrix.target }}
+      - name: Download and use them as Hexcomb does
+        run: HEXCOMB_PACKS=../../dist/grammars cargo test --locked -p hexcomb-tui --test grammars -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grammars-${{ matrix.target }}
+          path: dist/grammars/*-*-*.*
+          if-no-files-found: error
+
+  # Free Macs are rare on GitHub. Checks build these beside the other tests for macOS, so only a release needs this job.
+  mac:
+    name: macOS
+    if: startsWith(github.ref, 'refs/tags/grammars-')
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: scripts/grammars.sh x86_64-apple-darwin
+      - run: scripts/grammars.sh aarch64-apple-darwin
+      - run: HEXCOMB_PACKS=../../dist/grammars cargo test --locked -p hexcomb-tui --test grammars -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grammars-macos
+          path: dist/grammars/*-*-*.*
+          if-no-files-found: error
+
+  publish:
+    name: Publish on GitHub
+    if: startsWith(github.ref, 'refs/tags/grammars-')
+    needs: [build, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          version=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);$/\1/p' crates/hexcomb-code/src/grammars.rs)
+          test "$GITHUB_REF_NAME" = "grammars-$version" || { echo "The tag is $GITHUB_REF_NAME, but the code says $version."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: grammars-*
+          path: dist/grammars
+          merge-multiple: true
+      # Six grammars for six systems. This also compares every file with its checksum.
+      - run: |
+          from=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/
+          python3 scripts/pack-grammar.py --list dist/grammars "$from" >grammars.json
+          test "$(jq '.files | length' grammars.json)" = 36
+          test "$(find dist/grammars -name '*.gz' | wc -l)" = 36
+      # Lets anyone check that a download was built here, from this repository.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/grammars/*.gz
+      # It must never become the latest release, because the install command takes whatever that is.
+      - run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "Grammars ${GITHUB_REF_NAME#grammars-}" \
+            --notes "Grammars that Hexcomb downloads by itself when a project needs them. There is nothing to install here." \
+            dist/grammars/*.gz grammars.json

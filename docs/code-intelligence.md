@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level is built, for the languages inside Hexcomb. Grammars that download by themselves come next, then the languages' own tools.*
+*December 25, 2026. The built-in level is built, and so are the grammars that download by themselves. They work once their first release is published. The languages' own tools come next.*
 
 ## What it is for
 
@@ -77,20 +77,21 @@ We also took one bracket out of correct files, 15,000 times. Hexcomb noticed it 
 
 | Grammar | For | Download |
 |---|---|---|
-| **Kotlin** | `.kt`, `.kts` | 1.2 MB |
-| **Scala** | `.scala`, `.sc` | about 1.4 MB |
-| **C#** | `.cs` | about 1.2 MB |
-| **Ruby** | `.rb` | about 1 MB |
-| **Dart** | `.dart` | about 1 MB |
-| **Database queries** | SQL, Cypher, GraphQL and Prisma files | about 1.8 MB |
+| **Kotlin** | `.kt`, `.kts` | 1.5 MB |
+| **Scala** | `.scala`, `.sc`, `.sbt` | 1.6 MB |
+| **C#** | `.cs`, `.csx` | 1.4 MB |
+| **Ruby** | `.rb` and files such as `Gemfile` | 1.2 MB |
+| **Dart** | `.dart` | 1.2 MB |
+| **Database queries** | SQL, Cypher, GraphQL and Prisma files | 2.1 MB |
 
-Kotlin and SQL were built and measured. The others are worked out from the size of their grammars.
+These are the sizes for a Mac. They have colours, outlines, definitions and usages, like the languages inside Hexcomb. Cypher has only colours.
 
 **What we know about their quality:**
 
-- **Kotlin:** there are two good grammars. We take `tree-sitter-kotlin-sg`: it read all 57 real files we had without a false error, and the other one failed on 4.
+- **Kotlin:** there are two good grammars. We take `tree-sitter-kotlin-sg`: it read all 57 real files we had without a false error, and the other one failed on 4. It still trips over some common code, such as parts of Jetpack Compose.
 - **Scala:** it read our samples of Scala 2 and Scala 3. It hasn't been tried on a real project.
 - **SQL:** one grammar serves all dialects. In our samples it coloured 95% of the keywords for SQLite, PostgreSQL and MySQL, and 71% for SQL Server. It also reports errors in correct code, because it can't know the dialect. So SQL files get colours, but no error marks.
+- **Error marks:** in all of these, only forgotten brackets are marked, because we had too few real files to trust the grammars with more. SQL and Cypher get no marks.
 - **MongoDB** scripts are JavaScript, so they have colours already. We found no usable grammar for Redis or Cassandra files.
 
 ## How a grammar arrives
@@ -98,11 +99,11 @@ Kotlin and SQL were built and measured. The others are worked out from the size 
 - **You never wait for it.** The file opens at once as plain text, and the colours appear when the grammar is ready.
 - **Hexcomb doesn't ask, but it always tells you.** The bottom line shows `Getting Kotlin, 1.2 MB`, and says when it is done.
 - **Once is enough.** A grammar is kept in Hexcomb's own folder, for all projects. Uninstalling Hexcomb removes it.
-- **Without internet,** such files stay plain. Hexcomb says so once and tries again the next time you start it.
-- **You can turn it off** in the settings, for computers that must not download anything.
+- **Without internet,** such files stay plain. Hexcomb says so once and tries again the next time you start it. The list of background tasks can try it sooner.
+- **You can turn it off** with **View › Download Grammars On or Off**, for computers that must not download anything.
 - **It is as safe as Hexcomb itself.** We build each grammar from its makers' code and publish it with our releases. Hexcomb contains the address and checksum of each one. Nothing in a project can change them.
 
-**This changes a promise.** Our README says that Hexcomb never uses the network unless you fetch, update or push. When this is built, it must say: *It uses the network only when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off.*
+**This changes a promise.** Our README says that Hexcomb never uses the network unless you fetch, update or push. With the first release that has this, it must say: *It uses the network only when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off.*
 
 **How it works inside.** A grammar is compiled code, and there are three ways to add it later:
 
@@ -112,7 +113,7 @@ Kotlin and SQL were built and measured. The others are worked out from the size 
 | Run it as WebAssembly | Works everywhere, but its engine adds about 7.5 MB to everyone's program, needed or not |
 | **A small helper program for each grammar** | Should work everywhere, and adds almost nothing to Hexcomb. **We take this one** |
 
-The helper uses the same code as Hexcomb. For 57 Kotlin files it gave exactly the same colours as a grammar inside the program. The first colours came after 45 milliseconds, and a file of 554 lines took 2 milliseconds, as fast as inside the program. It used 15 MB of memory, and it ends when Hexcomb ends. If a grammar crashes, Hexcomb keeps running. This was tried on a Mac only. Linux and Windows come first when we build it.
+The helper uses the same code as Hexcomb, and tests compare their answers. In a trial, the first colours came after 45 milliseconds, and a file of 554 lines took 2 milliseconds, as fast as inside the program. A helper uses about 15 MB of memory. It ends when Hexcomb ends, or after two minutes without a question. If a grammar crashes, Hexcomb keeps running.
 
 ## What the languages' own tools cost
 
@@ -141,7 +142,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 ## The order we suggest
 
 1. **The built-in level, for all programming languages inside Hexcomb.** Built.
-2. **Grammars that arrive when needed,** with the line that shows what is loading. Kotlin and SQL first, then Scala, C#, Ruby and Dart.
+2. **Grammars that arrive when needed,** with the line that shows what is loading. Built, and waiting for their first release.
 3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds.
 4. **PHP**, for the same reason, once we have measured it ourselves.
 5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.

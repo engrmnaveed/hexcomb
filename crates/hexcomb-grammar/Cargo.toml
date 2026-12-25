@@ -1,0 +1,28 @@
+[package]
+name = "hexcomb-grammar"
+description = "A grammar that Hexcomb downloads when a project needs it"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Each release file contains exactly one of these.
+[features]
+csharp = ["hexcomb-text/csharp"]
+dart = ["hexcomb-text/dart"]
+kotlin = ["hexcomb-text/kotlin"]
+queries = ["hexcomb-text/queries"]
+ruby = ["hexcomb-text/ruby"]
+scala = ["hexcomb-text/scala"]
+
+[dependencies]
+hexcomb-code = { version = "0.3.0", path = "../hexcomb-code" }
+hexcomb-text = { version = "0.3.0", path = "../hexcomb-text", default-features = false }
+
+[dev-dependencies]
+serde_json = "1.0.157"
