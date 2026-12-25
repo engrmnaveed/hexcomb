@@ -35,15 +35,37 @@ pub enum Picking {
     Recent,
     Branch,
     BranchFilter,
+    /// What the open file contains.
+    Structure,
+    /// One of the names on a line of a comparison.
+    Name,
 }
 
 pub enum Mode {
     Work,
-    Nav { at: Pane },
-    Menu { root: Root, path: Vec<usize> },
-    Pick { what: Picking, field: Field, sel: usize, hits: Vec<usize> },
+    Nav {
+        at: Pane,
+    },
+    Menu {
+        root: Root,
+        path: Vec<usize>,
+    },
+    Pick {
+        what: Picking,
+        field: Field,
+        sel: usize,
+        hits: Vec<usize>,
+    },
     Find,
-    Help { top: usize },
+    /// The places a name leads to.
+    Leads,
+    /// What goes on in the background.
+    Tasks {
+        sel: usize,
+    },
+    Help {
+        top: usize,
+    },
 }
 
 /// Moves and edits that work the same wherever text is typed. Returns false if the key means something else.
@@ -110,6 +132,11 @@ pub struct Field {
     pub lines: bool,
     /// Code needs more room, and Enter for its own lines.
     pub code: bool,
+}
+impl Default for Field {
+    fn default() -> Self {
+        Field::new("")
+    }
 }
 impl Field {
     pub fn new(start: &str) -> Self {

@@ -31,6 +31,16 @@ impl App {
                 let a = &menu::actions()[i];
                 (a.1.name().to_string(), a.0.clone())
             }
+            Picking::Structure => match self.tab().and_then(Tab::file).and_then(|f| f.items.get(i)) {
+                Some(t) => {
+                    // Until something is typed, the list shows what belongs to what.
+                    let typed = matches!(&self.mode, Mode::Pick { field, .. } if !field.text.lines()[0].is_empty());
+                    let kind = if t.kind == hexcomb_code::Kind::Part { String::new() } else { format!("{}, ", t.kind.name()) };
+                    ("  ".repeat(if typed { 0 } else { t.depth }) + &clean(&t.name), format!("{kind}line {}", t.line + 1))
+                }
+                None => Default::default(),
+            },
+            Picking::Name => (self.named.get(i).map_or(String::new(), |n| clean(&n.name)), String::new()),
             _ => {
                 let r = &self.log.refs[i];
                 (
@@ -61,6 +71,17 @@ impl App {
                 let a = menu::actions();
                 if q.is_empty() { (0..a.len()).collect() } else { self.ranker.rank(a.iter().map(|a| a.1.name()), q, 300) }
             }
+            Picking::Structure => {
+                let Some(f) = self.tabs.get(self.tab).and_then(Tab::file) else { return vec![] };
+                if q.is_empty() { (0..f.items.len()).collect() } else { self.ranker.rank(f.items.iter().map(|t| t.name.as_str()), q, 300) }
+            }
+            Picking::Name => {
+                if q.is_empty() {
+                    (0..self.named.len()).collect()
+                } else {
+                    self.ranker.rank(self.named.iter().map(|n| n.name.as_str()), q, 300)
+                }
+            }
             Picking::Branch | Picking::BranchFilter => {
                 if q.is_empty() {
                     (0..self.log.refs.len().min(300)).collect()
@@ -83,16 +104,26 @@ impl App {
                     match what {
                         Picking::File => {
                             let f = self.names.get(i).to_string();
+                            self.leave_mark();
                             self.open_file(&f, line)
                         }
                         Picking::Recent => {
                             let f = self.recent[i].clone();
+                            self.leave_mark();
                             self.open_file(&f, line)
                         }
                         Picking::Action => {
                             let c = menu::actions()[i].1;
                             self.run(c)
                         }
+                        Picking::Structure => {
+                            if let Some(t) = self.tab().and_then(Tab::file).and_then(|f| f.items.get(i)) {
+                                let (path, line, at) = (self.tabs[self.tab].path.clone(), t.line, t.at.start);
+                                self.leave_mark();
+                                self.show(&path, line, at)
+                            }
+                        }
+                        Picking::Name => self.ask_named(i),
                         Picking::Branch => {
                             let r = self.log.refs[i].clone();
                             self.switch(&r)
@@ -134,6 +165,7 @@ impl App {
                 if let Some(h) = f.hits.get(f.sel).cloned() {
                     self.mode = Mode::Work;
                     self.last_find = f.field.value();
+                    self.leave_mark();
                     self.open_file(&h.path, Some(h.line as usize - 1))
                 }
             }

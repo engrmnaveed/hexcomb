@@ -218,6 +218,19 @@ fn a_huge_project_fits_in_150_mb() {
     note("searching");
     println!("first match after {hits:?}, search done after {:?}", t.elapsed());
     d.key("Esc");
+    // A name that every file defines, and one that none does.
+    for (name, at) in [("handler_7", 28), ("compute", 1)] {
+        d.app.open_file("mod3/file301.rs", Some(at));
+        d.app.find_text(name, true, false);
+        for usages in [false, true] {
+            let t = Instant::now();
+            d.app.run(if usages { hexcomb_app::keys::Cmd::Usages } else { hexcomb_app::keys::Cmd::Definition });
+            d.until("the name", |a| a.tasks.iter().all(|t| t.what != hexcomb_app::Doing::Ask));
+            println!("{} of {name}: {:?}, {} places", if usages { "usages" } else { "definition" }, t.elapsed(), d.app.leads.places.len());
+            d.key("Esc");
+        }
+    }
+    note("following names");
     d.app.go(hexcomb_app::Pane::Log);
     let mut slow = Duration::ZERO;
     for _ in 0..300 {

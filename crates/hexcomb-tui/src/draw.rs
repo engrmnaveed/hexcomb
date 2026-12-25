@@ -167,6 +167,8 @@ pub fn draw(f: &mut Frame, a: &mut App) {
         Mode::Menu { root, path } => menus(b, a, *root, path, &panes),
         Mode::Pick { .. } => caret = pick(b, a, full),
         Mode::Find => caret = finder(b, a, full),
+        Mode::Leads => caret = leads(b, a, full),
+        Mode::Tasks { sel } => tasks(b, a, full, *sel),
         Mode::Help { top } => {
             let t = help(b, a, full, *top);
             a.mode = Mode::Help { top: t }
@@ -372,6 +374,9 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
             });
             Line::styled(far.collect::<Vec<_>>().join("  "), s(HONEY))
         }
+        _ if a.focus == Pane::Editor && a.mistake_here().is_some() => {
+            Line::styled(format!(" ✗ {}", clean(&a.mistake_here().unwrap_or_default())), s(RED))
+        }
         _ => {
             let path = a.tab().map_or(String::new(), |t| format!(" › {}", clean(&t.path).trim_start_matches('/').replace('/', " › ")));
             Line::styled(format!(" {}{path}", a.name), s(DIM))
@@ -383,9 +388,17 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
     }
     let k = |c: Cmd| a.keymap.shown(c, &a.term).unwrap_or("menu").to_string();
     let nav = k(Cmd::Nav);
-    let t = if let Some(b) = &a.busy {
-        format!("⟳ {b} ")
-    } else {
+    let loading = a.loading();
+    let load = match loading.as_slice() {
+        [] => String::new(),
+        [t] => format!("⟳ {}   ", t.name),
+        [t, more @ ..] => format!("⟳ {}, and {} more   ", t.name, more.len()),
+    };
+    let wrong = match a.mistakes() {
+        0 => String::new(),
+        n => format!("✗ {} {}   ", count(n, "error"), k(Cmd::NextError)),
+    };
+    let t = {
         match a.focus {
             Pane::Editor => match a.tab().map(|t| &t.body) {
                 Some(Body::Diff(d)) => {
@@ -433,10 +446,25 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
             Pane::Details => "Esc editor ".into(),
         }
     };
-    let (tw, lw) =
-        (width(&t) as u16, a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5);
-    if tw + lw < r.width || a.busy.is_some() {
-        put(b, r.width.saturating_sub(tw), y, tw, Span::styled(t, s(if a.busy.is_some() { HONEY } else { DIM })))
+    let wrong = if a.focus == Pane::Editor { wrong } else { String::new() };
+    let (tw, lw) = (
+        width(&t) as u16 + width(&wrong) as u16,
+        a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5,
+    );
+    let ends = |w: u16| r.width.saturating_sub(w);
+    let used = if tw + lw < r.width { tw } else { 0 };
+    if used > 0 {
+        let at = ends(tw);
+        a.pointer.hot(area(R::new(at, y, width(&wrong) as u16, 1)), Target::Run(Cmd::NextError));
+        put(b, at, y, tw, vec![Span::styled(wrong, s(RED)), Span::styled(t, s(DIM))])
+    }
+    // What is loading matters more than hints, so it takes their place where there is no room for both.
+    if !load.is_empty() {
+        let w = width(&load) as u16;
+        let at = if used + lw + w < r.width { ends(used + w) } else { ends(w) };
+        put(b, at, y, r.width - at, Span::raw(" ".repeat((r.width - at) as usize * usize::from(at == ends(w)))));
+        put(b, at, y, w, Span::styled(load, s(HONEY)));
+        a.pointer.hot(area(R::new(at, y, w, 1)), Target::Run(Cmd::Tasks))
     }
 }
 
@@ -670,6 +698,10 @@ fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, fo
             } else {
                 Span::styled(format!("{left} to review "), s(HONEY))
             });
+            let wrong: usize = v.broken.values().sum();
+            if wrong > 0 {
+                end.insert(0, Span::styled(format!("✗{wrong} "), s(RED)))
+            }
             let end = Line::from(end);
             let room = w.saturating_sub(end.width() + 5);
             let mark = if v.files.is_empty() {
@@ -690,11 +722,14 @@ fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, fo
         ReviewRow::File(k, f) => {
             let (file, prints) = &a.review.works[k].files[f];
             let (all, left) = a.todo(prints);
-            let end = if left == 0 {
+            let mut end = Line::from(if left == 0 {
                 Span::styled("✓ ", s(GREEN))
             } else {
                 Span::styled(format!("{left}{} ", if left == all { String::new() } else { format!(" of {all}") }), s(HONEY))
-            };
+            });
+            if let Some(n) = a.review.works[k].broken.get(&file.path) {
+                end.spans.insert(0, Span::styled(format!("✗{n} "), s(RED)))
+            }
             let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
             let mut l = vec![Span::raw("    "), Span::styled(format!("{} ", letter(file.kind)), s(state(file.kind)))];
             let room = w.saturating_sub(8 + end.width());
@@ -705,7 +740,7 @@ fn work_row(b: &mut Buffer, a: &App, r: R, y: usize, at: ReviewRow, on: bool, fo
                 l.push(Span::styled(format!("  {}", cut(&clean(dir), rest)), s(FAINT)))
             }
             row(b, r, y, on, focus, l);
-            right(b, r, r.y + y as u16, end.into())
+            right(b, r, r.y + y as u16, end)
         }
     }
 }
@@ -932,6 +967,11 @@ fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
     out
 }
 
+/// How the exact place of a syntax error looks. Old ones step back.
+fn broken(old: bool) -> Style {
+    s(if old { DIM } else { RED }).add_modifier(Modifier::UNDERLINED)
+}
+
 fn selected(sel: Option<(hexcomb_app::text::Pos, hexcomb_app::text::Pos)>, y: usize, l: &str) -> Vec<(Range<usize>, Style)> {
     let Some((a, z)) = sel.filter(|(a, z)| y >= a.line && y <= z.line) else { return vec![] };
     let from = if y == a.line { a.at } else { 0 };
@@ -1050,16 +1090,22 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         if here && focus {
             b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(c(0x21242b)))
         }
-        put(b, i.x, yy, gutter, Span::styled(format!("{:>1$} ", k + 1, gutter as usize - 2), s(if here { TEXT } else { FAINT })));
-        code(
-            b,
-            R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1),
-            &lines[k],
-            f.colours.line(k),
-            t.side,
-            &selected(sel, k, &lines[k]),
-            s(TEXT),
-        )
+        let wrong: Vec<_> = f.mistakes.iter().filter(|m| m.0.line == k).collect();
+        let new = wrong.iter().any(|m| !m.1);
+        let number = if new {
+            bold(RED)
+        } else if here {
+            s(TEXT)
+        } else {
+            s(FAINT)
+        };
+        put(b, i.x, yy, gutter, Span::styled(format!("{:>1$} ", k + 1, gutter as usize - 2), number));
+        if !wrong.is_empty() {
+            put(b, i.x + gutter - 1, yy, 1, Span::styled("✗", s(if new { RED } else { DIM })))
+        }
+        let mut marks: Vec<_> = wrong.iter().map(|m| (m.0.at.clone(), broken(m.1))).collect();
+        marks.extend(selected(sel, k, &lines[k]));
+        code(b, R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1), &lines[k], f.colours.line(k), t.side, &marks, s(TEXT))
     }
     (focus && range.contains(&caret.line) && (t.side..t.side + room + 1).contains(&col))
         .then(|| (i.x + gutter + (col - t.side) as u16, i.y + (caret.line - t.top) as u16))
@@ -1187,9 +1233,25 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             let Some(n) = (if old { r.old } else { r.new }) else { return };
             let (t, col) = if old { (d.data.old.line(n), d.old_colours.line(n)) } else { (d.data.new.line(n), d.new_colours.line(n)) };
             let g = digits as u16 + 2;
-            put(b, x, yy, g.min(w), Span::styled(format!("{:>digits$} ", n + 1), s(if here { TEXT } else { FAINT })));
+            let wrong: Vec<_> = d.mistakes.iter().filter(|m| !old && m.line == n).collect();
+            let number = if !wrong.is_empty() {
+                bold(RED)
+            } else if here {
+                s(TEXT)
+            } else {
+                s(FAINT)
+            };
+            put(b, x, yy, g.min(w), Span::styled(format!("{:>digits$} ", n + 1), number));
             if w > g {
-                code(b, R::new(x + g, yy, w - g, 1), t, col, t_side, &marks(old), s(TEXT))
+                let mut marks = marks(old);
+                marks.extend(wrong.iter().map(|m| (m.at.clone(), broken(false))));
+                // The word that a click chose, for going to its definition.
+                if let Some((_, _, at)) = d.word.filter(|w| here && w.0 == k && w.1 == old) {
+                    let end = t[at..].find(|c: char| !c.is_alphanumeric() && c != '_').map_or(t.len(), |e| at + e);
+                    marks.push((at..end, Style::new().add_modifier(Modifier::UNDERLINED)))
+                }
+                a.pointer.hot(area(R::new(x + g, yy, w - g, 1)), Target::Code(k, old, t_side));
+                code(b, R::new(x + g, yy, w - g, 1), t, col, t_side, &marks, s(TEXT))
             }
         };
         if two {
@@ -1489,6 +1551,8 @@ fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
         Picking::Recent => " Recent Files ",
         Picking::Branch => " Switch to Branch ",
         Picking::BranchFilter => " Show Only This Branch ",
+        Picking::Structure => " File Structure ",
+        Picking::Name => " Which Name? ",
     };
     let i = popup(b, a, centred(full, (full.width * 6 / 10).clamp(50, 110), (full.height * 6 / 10).max(10)), title);
     if i.height < 3 {
@@ -1592,6 +1656,86 @@ fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     at
 }
 
+/// The places a name leads to: the code on the left, where it is on the right.
+fn leads(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
+    let l = &a.leads;
+    let title = format!(" {} {} ", if l.usages { "Usages of" } else { "Which Definition of" }, cut(&l.name, 40));
+    let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), &title);
+    if i.height < 4 {
+        return None;
+    }
+    put(b, i.x + 1, i.y, 2, Span::styled("⌕", s(HONEY)));
+    let at = field(b, R::new(i.x + 3, i.y, i.width.saturating_sub(4), 1), &l.field, true);
+    if l.field.value().is_empty() {
+        put(b, i.x + 4, i.y, i.width.saturating_sub(4), Span::styled("Part of a file name or of the code", s(FAINT)))
+    }
+    let info = if l.busy {
+        Span::styled(format!(" Searching… {} so far. Esc stops ", l.places.len()), s(HONEY))
+    } else if !l.usages {
+        Span::styled(" The most likely comes first ", s(DIM))
+    } else {
+        let more = if l.more { ". There are more" } else { "" };
+        let files = l.shown.iter().map(|k| &l.places[*k].path).collect::<std::collections::HashSet<_>>().len();
+        Span::styled(
+            format!(
+                " {} in {}{more}. Found by name, so some may mean something else ",
+                count(l.shown.len(), "place"),
+                count(files, "file")
+            ),
+            s(DIM),
+        )
+    };
+    put(b, i.x, i.y + 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+    put(b, i.x + 2, i.y + 1, i.width.saturating_sub(2), info);
+    let list = R::new(i.x, i.y + 2, i.width, i.height.saturating_sub(2));
+    let (mut sel, mut top) = (l.sel, 0);
+    for (y, k) in window(&mut sel, &mut top, l.shown.len(), list.height as usize).enumerate() {
+        let p = &l.places[l.shown[k]];
+        let yy = list.y + y as u16;
+        a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(k));
+        row(b, list, y, k == sel, true, "");
+        let what = p.defines.map(|d| p.owner.as_ref().map_or(d.name().to_string(), |o| format!("{} of {}", d.name(), cut(&clean(o), 24))));
+        let what = what.or(p.import.then(|| "import".into())).map_or(String::new(), |w| format!("{w}   "));
+        let place = format!("{}:{} ", cut(&clean(&p.path), list.width as usize / 2), p.line + 1);
+        let end = Line::from(vec![Span::styled(what, s(BLUE)), Span::styled(place, s(DIM))]);
+        let pw = end.width() as u16;
+        let marks = [(p.mark.clone(), bold(HONEY))];
+        code(b, R::new(list.x + 1, yy, list.width.saturating_sub(pw + 3), 1), &p.text, &[], 0, &marks, s(TEXT));
+        right(b, list, yy, end)
+    }
+    at
+}
+
+/// Everything that goes on in the background, with a cross on what can be stopped.
+fn tasks(b: &mut Buffer, a: &App, full: R, sel: usize) {
+    let n = a.tasks.len();
+    let i = popup(b, a, centred(full, 70, (n as u16).max(1) + 4), " Background Tasks ");
+    if n == 0 {
+        put(b, i.x + 1, i.y, i.width, Span::styled("Nothing is loading, and nothing else is going on", s(DIM)))
+    }
+    let list = R::new(i.x, i.y, i.width, i.height.saturating_sub(2));
+    for (y, t) in a.tasks.iter().enumerate().take(list.height as usize) {
+        let yy = list.y + y as u16;
+        a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(y));
+        row(
+            b,
+            list,
+            y,
+            y == sel,
+            true,
+            vec![Span::styled(" ⟳ ", s(HONEY)), Span::styled(cut(&clean(&t.name), i.width as usize - 16), s(TEXT))],
+        );
+        let time = Span::styled(format!("{} s ", t.since.elapsed().as_secs()), s(DIM));
+        let stop = Span::styled(if t.can_stop() { " × " } else { "   " }, s(RED));
+        right(b, list, yy, Line::from(vec![time, stop]));
+        if t.can_stop() {
+            a.pointer.hot(area(R::new(list.right() - 3, yy, 3, 1)), Target::Button(y))
+        }
+    }
+    let hint = if a.tasks.iter().any(|t| t.can_stop()) { " X stops the selected one   Esc back" } else { " Esc back" };
+    put(b, i.x, i.bottom().saturating_sub(1), i.width, Span::styled(hint, s(DIM)))
+}
+
 fn dialog(b: &mut Buffer, a: &App, d: &Dialog, full: R) -> Option<(u16, u16)> {
     let code = d.field.as_ref().is_some_and(|f| f.code);
     let w = if code { 110 } else { 74 }.min(full.width.saturating_sub(2));
@@ -1687,6 +1831,7 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         ("WHILE EDITING", Scope::Text),
         ("IN A COMPARISON", Scope::Diff),
         ("WHILE RESOLVING CONFLICTS", Scope::Merge),
+        ("IN THE LOG", Scope::Log),
     ] {
         l.push((title.into(), String::new()));
         for c in Cmd::ALL.iter().filter(|c| c.scope() == scope) {
@@ -1701,6 +1846,7 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         let lines = [
             ("Click, double click", "Choose something, or open it"),
             ("Right click", "What can be done with it"),
+            (if a.term.mac { "Option and click, on a name" } else { "Ctrl and click, on a name" }, "Go to its definition"),
             ("Wheel", "Scroll what is under the pointer"),
             ("Drag a border", "Make a window larger or smaller"),
             ("Click a window's icon", "Open or hide it"),
@@ -1747,6 +1893,7 @@ pub fn plainer(symbol: &str) -> Option<&'static str> {
         "◉" => "○",
         "⎇" => "├",
         "✓" => "√",
+        "✗" => "x",
         "✎" => "¶",
         "⌕" => "»",
         "⟳" => "~",

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+hexcomb-code = { version = "0.3.0", path = "../hexcomb-code" }
 hexcomb-diff = { version = "0.3.0", path = "../hexcomb-diff" }
 hexcomb-git = { version = "0.3.0", path = "../hexcomb-git" }
 hexcomb-review = { version = "0.3.0", path = "../hexcomb-review" }

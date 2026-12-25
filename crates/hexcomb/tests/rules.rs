@@ -20,7 +20,7 @@ fn uses(name: &str) -> BTreeSet<(String, String)> {
 #[test]
 fn nothing_below_the_interface_knows_about_a_screen() {
     let has = |c: &str, what: &str| uses(c).iter().any(|p| p.0 == what);
-    for c in ["hexcomb-app", "hexcomb-review", "hexcomb-git", "hexcomb-search", "hexcomb-text", "hexcomb-diff"] {
+    for c in ["hexcomb-app", "hexcomb-code", "hexcomb-review", "hexcomb-git", "hexcomb-search", "hexcomb-text", "hexcomb-diff"] {
         for screen in ["ratatui", "ratatui-core", "crossterm", "gpui", "winit", "wgpu", "hexcomb-tui"] {
             assert!(!has(c, screen), "{c} must not depend on {screen}");
         }
@@ -52,4 +52,25 @@ fn every_dependency_has_a_licence_we_can_ship() {
     let known = |p: &str, l: &str| l == "MPL-2.0" && ["nucleo-matcher"].contains(&p);
     let bad: Vec<_> = used.iter().filter(|(p, l)| !fine(l) && !known(p, l)).collect();
     assert!(bad.is_empty(), "look at these licences first: {bad:#?}");
+}
+
+#[test]
+fn every_crate_is_published_after_those_it_needs() {
+    let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let script = std::fs::read_to_string(top.join("scripts/publish-crates.sh")).unwrap();
+    let list = script.lines().find_map(|l| l.strip_prefix("for name in ")).unwrap().trim_end_matches("; do");
+    let order: Vec<String> = list.split(' ').map(|n| if n == "''" { "hexcomb".into() } else { format!("hexcomb-{n}") }).collect();
+    let mut all: Vec<String> =
+        std::fs::read_dir(top.join("crates")).unwrap().map(|d| d.unwrap().file_name().into_string().unwrap()).collect();
+    let mut listed = order.clone();
+    all.sort();
+    listed.sort();
+    assert_eq!(all, listed, "scripts/publish-crates.sh must name every crate");
+    for (i, name) in order.iter().enumerate() {
+        let manifest = std::fs::read_to_string(top.join("crates").join(name).join("Cargo.toml")).unwrap();
+        let needs = manifest.split("[dev-dependencies]").next().unwrap();
+        for need in needs.lines().filter_map(|l| l.split_once(" = {")).map(|l| l.0).filter(|n| n.starts_with("hexcomb")) {
+            assert!(order[..i].iter().any(|o| o == need), "{need} must be published before {name}");
+        }
+    }
 }

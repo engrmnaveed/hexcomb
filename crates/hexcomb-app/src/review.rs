@@ -336,7 +336,7 @@ impl App {
         self.act(act)
     }
     pub(crate) fn merge_checked(&mut self, act: Act, conflicts: Vec<String>) {
-        self.busy = None;
+        self.end(crate::Doing::Act);
         let Act::CheckMerge { branch, into, folder, loose, left, .. } = act else { return };
         if !conflicts.is_empty() {
             let list = conflicts.iter().take(8).map(|c| format!("  {c}")).collect::<Vec<_>>().join("\n");

@@ -102,6 +102,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Line,
             Run(Cmd::Unified),
             Run(Cmd::Mouse),
+            Run(Cmd::Tasks),
         ],
     ),
     (
@@ -117,8 +118,14 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::PrevDiff),
             Run(Cmd::EditSource),
             Line,
-            Later("Go to Definition"),
-            Later("Find Usages"),
+            Run(Cmd::Definition),
+            Run(Cmd::Usages),
+            Run(Cmd::Structure),
+            Run(Cmd::NextError),
+            Run(Cmd::PrevError),
+            Line,
+            Run(Cmd::Back),
+            Run(Cmd::Forward),
         ],
     ),
     (
@@ -209,10 +216,23 @@ pub fn here(p: Pane, shows: Shows) -> &'static [Item] {
             Run(Cmd::Save),
             Run(Cmd::CancelMerge),
         ],
-        Pane::Editor if shows == Shows::Diff => {
-            &[Run(Cmd::Mark), Run(Cmd::AddComment), Line, Run(Cmd::NextDiff), Run(Cmd::PrevDiff), Run(Cmd::EditSource), Run(Cmd::Unified)]
-        }
+        Pane::Editor if shows == Shows::Diff => &[
+            Run(Cmd::Definition),
+            Run(Cmd::Usages),
+            Line,
+            Run(Cmd::Mark),
+            Run(Cmd::AddComment),
+            Line,
+            Run(Cmd::NextDiff),
+            Run(Cmd::PrevDiff),
+            Run(Cmd::EditSource),
+            Run(Cmd::Unified),
+        ],
         Pane::Editor => &[
+            Run(Cmd::Definition),
+            Run(Cmd::Usages),
+            Run(Cmd::Structure),
+            Line,
             Run(Cmd::Cut),
             Run(Cmd::Copy),
             Run(Cmd::Paste),

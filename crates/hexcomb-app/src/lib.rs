@@ -9,6 +9,7 @@ pub mod disk;
 pub mod jobs;
 pub mod keys;
 mod layout;
+mod leads;
 mod log;
 pub mod menu;
 mod mouse;
@@ -18,16 +19,20 @@ mod project;
 mod questions;
 mod review;
 mod tabs;
+mod tasks;
 
 pub use app::*;
 pub use commit::*;
 pub use conflicts::*;
 pub use layout::*;
+pub use leads::*;
 pub use mouse::*;
 pub use popups::*;
 pub use review::*;
 pub use tabs::*;
+pub use tasks::*;
 
+pub use hexcomb_code as code;
 pub use hexcomb_diff as diff;
 pub use hexcomb_git as git;
 pub use hexcomb_review as notes;

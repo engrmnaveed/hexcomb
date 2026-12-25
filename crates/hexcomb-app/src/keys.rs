@@ -91,6 +91,8 @@ pub struct Terminal {
     pub mac: bool,
     /// Hexcomb runs inside zellij, which keeps some Ctrl keys for itself.
     pub zellij: bool,
+    /// The same for tmux, which starts its own commands with Ctrl+B.
+    pub tmux: bool,
     pub windows_terminal: bool,
 }
 
@@ -98,6 +100,9 @@ impl Terminal {
     /// Whether a key can be expected to arrive as itself. Only such keys are shown on screen.
     pub fn passes(&self, p: Press) -> bool {
         if self.zellij && p.ctrl && !p.alt && !p.shift && matches!(p.key, Key::Char('b' | 'g' | 'h' | 'n' | 'o' | 'p' | 'q' | 's' | 't')) {
+            return false;
+        }
+        if self.tmux && p.ctrl && !p.alt && !p.shift && p.key == Key::Char('b') {
             return false;
         }
         // Windows Terminal keeps these for its own tabs, panes and clipboard.
@@ -204,9 +209,17 @@ commands! {
     FindNext "Find Next" Work ["F3"]
     FindPrev "Find Previous" Work ["Shift+F3"]
     GoToLine "Go to Line…" Work ["Ctrl+G"]
+    Definition "Go to Definition" Work ["Ctrl+B" "F12"]
+    Usages "Find Usages" Work ["Alt+F7" "Ctrl+U"]
+    Structure "File Structure…" Work ["Ctrl+F12" "Ctrl+L"]
+    Back "Back" Work ["Ctrl+Alt+Left" "Ctrl+O" "Ctrl+["]
+    Forward "Forward" Work ["Ctrl+Alt+Right" "Ctrl+]"]
+    NextError "Next Error" Work ["F2"]
+    PrevError "Previous Error" Work ["Shift+F2"]
     NextDiff "Next Difference" Work ["F7"]
     PrevDiff "Previous Difference" Work ["Shift+F7"]
     Mouse "Mouse On or Off" Work []
+    Tasks "Background Tasks" Work []
     Unified "One or Two Columns" Diff ["U"]
     EditSource "Edit This File" Diff ["F4" "E"]
     Mark "Mark Reviewed, or Tick for Commit" Diff ["Space"]
@@ -331,6 +344,11 @@ mod tests {
         assert_eq!((k.shown(Cmd::Nav, &old), k.shown(Cmd::Nav, &Terminal { zellij: true, ..new.clone() })), (Some("Ctrl+N"), Some("F6")));
         assert_eq!((k.shown(Cmd::GoToFile, &old), k.shown(Cmd::Redo, &old)), (Some("Ctrl+P"), Some("Ctrl+R")));
         assert_eq!(k.shown(Cmd::Context, &Terminal { mac: true, ..old }), Some("Shift+F10"));
+        assert_eq!(k.shown(Cmd::Definition, &Terminal { tmux: true, ..new.clone() }), Some("F12"));
+        assert_eq!(
+            (k.shown(Cmd::Definition, &old), k.shown(Cmd::Back, &Terminal { mac: true, ..new.clone() })),
+            (Some("Ctrl+B"), Some("Ctrl+O"))
+        );
         let windows = Terminal { windows_terminal: true, ..new.clone() };
         assert_eq!((k.shown(Cmd::Context, &windows), k.shown(Cmd::GoToFile, &windows)), (Some("Shift+F10"), Some("Ctrl+P")));
         assert_eq!((k.shown(Cmd::Menu, &windows), k.shown(Cmd::NextTab, &windows)), (Some("Ctrl+M"), Some("Ctrl+Page Down")));

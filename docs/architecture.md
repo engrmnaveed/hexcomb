@@ -14,6 +14,9 @@ flowchart TD
     APP --> GIT["hexcomb-git<br/>history, branches, worktrees"]
     APP --> SEARCH["hexcomb-search<br/>file names, file contents"]
     APP --> TEXT["hexcomb-text<br/>editing, syntax colours"]
+    APP --> CODE["hexcomb-code<br/>definitions, usages, outlines, syntax errors"]
+    CODE --> SEARCH
+    CODE --> TEXT
     REVIEW --> DIFF["hexcomb-diff<br/>line and word changes"]
     DIFF --> TEXT
 ```
@@ -27,7 +30,7 @@ flowchart TD
 3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
 4. The interface draws only what is visible.
 
-There are six background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
+There are seven background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
 
 To notice what agents change, Hexcomb looks at the project every three seconds. If a look takes long, it waits longer before the next one, so this never takes more than about 5% of the time.
 
@@ -52,6 +55,16 @@ Git can keep a helper file, called a commit-graph, that makes this far faster. G
 ### Search: no index at first
 
 We search files directly, using the libraries behind ripgrep, and show matches as they arrive. An index would use memory and disk space and could go stale while agents are changing files. We add one only if we miss the search target on the 4 GB machine.
+
+### Code: by name, and still no index
+
+Hexcomb finds definitions and usages by reading the files that contain a name, at the moment someone asks. The grammars that colour code also say which names are definitions, what a variable's scope is, and which lines import what.
+
+**Why not an index?** Our first trial had one. It took up to 22 seconds and 131 MB for a large project, every time it was opened, and it went stale as agents changed files. Reading only what is needed takes 10 to 40 milliseconds in Hexcomb's own code, and costs nothing until someone asks.
+
+**Which of several places is meant** is a matter of points: the import, the type a method belongs to, the same file, and which members are used together. If `snap.phase`, `snap.stats` and `snap.score` stand in one file, only one type has all three.
+
+**Syntax errors** come from the same grammars. No grammar knows its language completely, so each one was tried on files that are known to work, and only the reliable ones may mark something. What the last commit already contained is never reported as new. [The plan](code-intelligence.md) has the numbers.
 
 ### Review marks follow the content
 
@@ -122,9 +135,9 @@ The memory limits run on Linux and Windows for every change. Our speed targets f
 
 ### Language servers are the real risk
 
-They run as separate programs, and they can use far more memory than Hexcomb itself. One OpenIDEA user [reported a TypeScript server reaching 7.7 GB](https://github.com/l0ng-ai/openidea/issues/8830) in a single project. We haven't measured any ourselves yet.
+They run as separate programs, and they can use far more memory than Hexcomb itself. One OpenIDEA user [reported a TypeScript server reaching 7.7 GB](https://github.com/l0ng-ai/openidea/issues/8830) in a single project. [Our own measurements](code-intelligence.md) range from 160 MB for TypeScript to 1.9 GB for Rust.
 
-When they arrive in stage 4, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
+When they arrive, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
 
 ## Safety
 
@@ -171,4 +184,4 @@ Conflict resolution, the first part of stage 3, is built. Rebase, live agent sta
 ## Open questions
 
 - Is it quick enough on a real old computer? Memory is no problem with 4 GB, but the processor was a new one.
-- Which languages come first in stage 4?
+- How often is following a name right in languages other than TypeScript? Only TypeScript had a referee so far.

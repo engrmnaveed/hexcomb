@@ -72,6 +72,8 @@ macro_rules! languages {
                 None
             }
             pub fn name(self) -> &'static str { match self { $(Language::$name => $say),* } }
+            /// The rules for reading this language.
+            pub fn grammar(self) -> tree_sitter::Language { match self { $(Language::$name => $lang.into()),* } }
             /// How a one-line comment starts.
             pub fn comment(self) -> Option<&'static str> { match self { $(Language::$name => $comment),* } }
             fn setup(self) -> Option<&'static HighlightConfiguration> {

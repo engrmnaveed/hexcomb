@@ -206,6 +206,43 @@ pub fn text(root: &Path, q: &Query, limit: usize, stop: &AtomicBool, found: impl
     Ok(Total { hits: hits.into_inner().min(limit), files: files.into_inner(), more: more.into_inner() })
 }
 
+/// Reads every file that isn't ignored, is `wanted`, and contains this whole word somewhere that `counts`: it gets the path and
+/// the text before the word. Several threads hand over what they find.
+pub fn with_word(
+    root: &Path,
+    word: &str,
+    largest: u64,
+    stop: &[&AtomicBool],
+    wanted: impl Fn(&str) -> bool + Sync,
+    counts: impl Fn(&str, &[u8]) -> bool + Sync,
+    found: impl Fn(String, String) + Sync,
+) {
+    let finder = memchr::memmem::Finder::new(word);
+    walk(root).max_filesize(Some(largest)).build_parallel().run(|| {
+        let (finder, wanted, counts, found) = (&finder, &wanted, &counts, &found);
+        Box::new(move |e| {
+            if stop.iter().any(|s| s.load(Relaxed)) {
+                return WalkState::Quit;
+            }
+            if let Ok(e) = e
+                && e.file_type().is_some_and(|t| t.is_file())
+                && let Some(path) = inside(root, e.path()).filter(|p| wanted(p))
+                && let Ok(bytes) = std::fs::read(e.path())
+                && finder.find_iter(&bytes).any(|i| is_word(&bytes, i, word.len()) && counts(&path, &bytes[..i]))
+                && let Ok(text) = String::from_utf8(bytes)
+            {
+                found(path, text)
+            }
+            WalkState::Continue
+        })
+    });
+}
+
+fn is_word(b: &[u8], i: usize, len: usize) -> bool {
+    let part = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c >= 0x80);
+    !part(i.checked_sub(1).and_then(|j| b.get(j))) && !part(b.get(i + len))
+}
+
 const LARGEST: u64 = 20 << 20;
 
 /// Reports only the part of a pattern error a person needs.
@@ -319,6 +356,21 @@ mod tests {
         assert_eq!(search(&d, q("tree() {"), 100).0.len(), 1, "special characters are plain text unless asked");
         assert!(search(&d, q("tree"), 2).1.more);
         assert!(text(&d.0, &Query { regex: true, ..q("(") }, 9, &AtomicBool::new(false), |_| {}).unwrap_err().contains("unclosed group"));
+    }
+
+    #[test]
+    fn files_with_a_word_need_the_whole_word_in_a_place_that_counts() {
+        let d = project("word");
+        let with = |word: &str, counts: fn(&str, &[u8]) -> bool| {
+            let all = Mutex::new(vec![]);
+            with_word(&d.0, word, 1000, &[], |p| p.ends_with(".rs"), counts, |p, _| all.lock().unwrap().push(p));
+            let mut all = all.into_inner().unwrap();
+            all.sort();
+            all
+        };
+        assert_eq!(with("tree", |_, _| true), ["src/tree.rs"], "neither ignored files nor other kinds");
+        assert_eq!(with("tre", |_, _| true), [""; 0]);
+        assert_eq!(with("tree", |_, before| before.ends_with(b"let ")), [""; 0]);
     }
 
     #[test]

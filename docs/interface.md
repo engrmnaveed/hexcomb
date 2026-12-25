@@ -1,6 +1,6 @@
 # Hexcomb interface
 
-*December 24, 2026. Everything on this page works today unless it says otherwise.*
+*December 25, 2026. Everything on this page works today unless it says otherwise.*
 
 ## The idea in short
 
@@ -45,6 +45,8 @@ Press **Ctrl+N**. The current window gets a bright frame and everything else dim
 | / and F | Find a file by name, or text in files |
 | A | Find any action by name |
 | R | Recent files |
+| S | Structure of the open file |
+| T | What is going on in the background |
 | . | Actions for this window |
 | Z, X | Fill the screen with this area, or hide the window |
 | + and - | Make this window bigger or smaller |
@@ -95,6 +97,40 @@ Your version is on the left and theirs on the right. The result grows in the mid
 - **You can stop at any time.** The top bar shows a merge that is waiting, also when it was started outside Hexcomb. **Git › Cancel the Merge** puts everything back as it was before.
 - **Nothing gets lost.** If someone already edited the file by hand, Hexcomb keeps a copy before it saves your result.
 
+## Finding your way in code
+
+| Key | What it does |
+|---|---|
+| **Ctrl+B** or **F12** | Go to the definition of the name under the cursor. On a definition, it lists who uses it |
+| **Alt+F7** or **Ctrl+U** | Find all usages |
+| **Ctrl+Alt+Left** or **Ctrl+O** | Go back to where you were, as often as you like |
+| **Ctrl+Alt+Right** or **Ctrl+]** | And forward again |
+| **Ctrl+F12** or **Ctrl+L** | Show what the file contains, and go to a part of it |
+| **F2** and **Shift+F2** | Next and previous syntax error |
+
+![Usages of a name](images/usages.png)
+
+- **It also works while reviewing.** On a line of a comparison, Hexcomb asks which name you mean. It then looks in that agent's folder, or in the branch itself if it isn't checked out anywhere.
+- **If several places could be meant,** a list opens with the most likely one first. Type part of a file name or of the code to narrow it down.
+- **It goes by names, not by types.** That works in every project at once, but it can be wrong. Hexcomb says so when only the name speaks for a place, and one key takes you back.
+- **It knows what comes from outside.** For a name from a library, it says which one, instead of showing something else with the same name.
+- **With a mouse,** hold Ctrl and click a name, or Option on a Mac. A right click offers the same.
+
+It works in Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts. Markdown files have an outline too.
+
+### Syntax errors
+
+![An agent's work with a syntax error](images/errors.png)
+
+Hexcomb marks what breaks the rules of a language while you type, and in everything you review. A red ✗ in the Review window says that an agent left a file broken.
+
+- **What was in the last commit already is only marked in grey.** Committed code works, so Hexcomb is most likely the one who doesn't know something.
+- **C, C++, HTML and Markdown get no marks.** Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
+
+## What is loading
+
+Anything slow happens in the background, and you can go on working. If it takes longer than a moment, the bottom line says what it is, also when it is several things. Click it, or press **Ctrl+N, then T**, for a list with a way to stop what can be stopped.
+
 ## Committing
 
 ![The Commit window](images/commit.png)
@@ -123,6 +159,7 @@ Nothing in Hexcomb needs a mouse. If you have one, it works the way you'd expect
 | Click an icon on the left edge | Open or hide that window |
 | Double-click a window's title or a tab | Fill the screen with it, and back |
 | Click an arrow in the graph | Go to the commit at the other end of the line |
+| Click a name with Ctrl held, or Option on a Mac | Go to its definition |
 | Click the mark beside a change | Mark it as reviewed, or tick it for the commit |
 | Drag over text | Select it |
 
@@ -143,6 +180,8 @@ No simple key is free everywhere. We checked the default shortcuts of JetBrains 
 | **Cmd+M** | Minimises the window on a Mac | Can't be used |
 | **F10** | The usual menu key, but GNOME Terminal keeps it for its own menu, and many Macs need the Fn key | Menu |
 | **Alt+\\** | JetBrains' own key for this menu. On a Mac, Option types a character instead | Menu |
+| **Ctrl+B** | JetBrains' key for going to a definition. tmux and zellij keep it for themselves, so F12 does the same | Definition |
+| **Ctrl+Alt+Left** | JetBrains' key for going back. Some Linux desktops use it to change workspaces, and Mac terminals type something else | Back, and Ctrl+O works everywhere |
 | **Alt+1 to Alt+9** | JetBrains' keys for its windows. GNOME Terminal uses them for its tabs, and Mac terminals type characters | Kept, and the plain numbers work in navigation mode |
 
 Two rules follow from this, and tests check both:

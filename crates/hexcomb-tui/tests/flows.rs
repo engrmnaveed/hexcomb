@@ -1240,6 +1240,321 @@ fn find_in_files_and_in_history() {
     assert_eq!(d.app.selected_commit().unwrap().subject, "Start");
 }
 
+// ---- Finding the way in code -------------------------------------------------------------------------------------------
+
+/// The usual project, where `plant` is defined in two places and used in others.
+fn garden() -> Desk {
+    let mut d = Desk::new();
+    put(&d.home, "src/bed.rs", "/// Plants some.\npub fn plant(n: u8) {\n    water(n)\n}\n\nfn water(n: u8) {}\n");
+    put(&d.home, "src/pot.rs", "pub fn plant(n: u8) {}\n");
+    put(&d.home, "src/main.rs", "use crate::bed::plant;\n\nfn main() {\n    let n = 3;\n    plant(n); // plant\n}\n");
+    save(&d.home, "A garden");
+    d.look();
+    d
+}
+impl Desk {
+    /// The open file and the line and column of the caret, counted from 1.
+    fn place(&self) -> (String, usize, usize) {
+        let t = self.app.tab().unwrap();
+        let c = t.file().unwrap().buffer.caret;
+        (t.path.clone(), c.line + 1, c.at + 1)
+    }
+    fn caret(&mut self, path: &str, line: usize, col: usize) {
+        self.app.open_file(path, None);
+        let Body::File(f) = &mut self.app.tab_mut().unwrap().body else { panic!() };
+        f.buffer.go_to(line - 1, col - 1);
+        self.settle()
+    }
+}
+
+#[test]
+fn a_name_leads_to_its_definition_and_back_again() {
+    let mut d = garden();
+    d.caret("src/main.rs", 5, 6);
+    d.keys("Ctrl+B");
+    assert_eq!(d.place(), ("src/bed.rs".into(), 2, 8), "the import says which of the two");
+    d.keys("Down");
+    d.keys("Right");
+    d.keys("F12");
+    assert_eq!(d.place(), ("src/bed.rs".into(), 6, 4));
+    d.keys("Ctrl+O");
+    assert_eq!(d.place(), ("src/bed.rs".into(), 3, 9));
+    d.keys("Ctrl+Alt+Left");
+    assert_eq!(d.place(), ("src/main.rs".into(), 5, 6));
+    d.keys("Ctrl+]");
+    assert_eq!(d.place().0, "src/bed.rs");
+    // A variable stays in its file.
+    d.caret("src/main.rs", 5, 11);
+    d.keys("Ctrl+B");
+    assert_eq!(d.place(), ("src/main.rs".into(), 4, 9));
+    // Away from any name, the next one on the line counts. Here that is a module, and so a file.
+    d.caret("src/main.rs", 1, 1);
+    d.keys("Ctrl+B");
+    assert_eq!(d.place(), ("src/bed.rs".into(), 1, 1));
+    d.caret("src/main.rs", 2, 1);
+    d.keys("Ctrl+B");
+    assert!(d.note().contains("no name here"), "{}", d.note());
+}
+
+#[test]
+fn what_is_not_saved_yet_counts() {
+    let mut d = garden();
+    d.caret("src/main.rs", 6, 2);
+    d.keys("Enter");
+    d.write("fn dig() {}");
+    d.keys("Enter");
+    d.write("fn b() { dig");
+    d.keys("Ctrl+B");
+    assert_eq!(d.place(), ("src/main.rs".into(), 7, 4));
+}
+
+#[test]
+fn several_definitions_can_be_chosen_by_typing_or_with_the_mouse() {
+    let mut d = garden();
+    d.caret("src/tree.rs", 4, 5);
+    d.keys("Ctrl+B");
+    assert!(matches!(d.app.mode, Mode::Leads) && d.screen().contains("Which Definition of plant"), "{}", d.screen());
+    assert_eq!(d.app.leads.shown.len(), 2);
+    d.write("pot");
+    assert_eq!(d.app.leads.shown.len(), 1);
+    d.keys("Enter");
+    assert_eq!(d.place(), ("src/pot.rs".into(), 1, 8));
+    d.keys("Ctrl+O Ctrl+B");
+    d.click(Target::Choice(1));
+    assert_eq!(d.place().0, "src/pot.rs");
+    d.keys("Ctrl+O Ctrl+B Esc");
+    assert_eq!((d.place(), matches!(d.app.mode, Mode::Work)), (("src/tree.rs".into(), 4, 5), true));
+}
+
+#[test]
+fn usages_are_listed_and_lead_there() {
+    let mut d = garden();
+    d.caret("src/bed.rs", 2, 9);
+    // On a definition, the same key shows who uses it.
+    for keys in ["Alt+F7", "Ctrl+U", "Ctrl+B"] {
+        d.keys(keys);
+        let l = &d.app.leads;
+        let all: Vec<_> =
+            l.shown.iter().map(|i| (l.places[*i].path.as_str(), l.places[*i].line + 1, l.places[*i].defines.is_some())).collect();
+        assert_eq!(
+            all,
+            [
+                ("src/bed.rs", 2, true),
+                ("src/pot.rs", 1, true),
+                ("src/main.rs", 1, false),
+                ("src/main.rs", 5, false),
+                ("src/tree.rs", 4, false),
+                ("src/tree.rs", 8, false),
+                ("src/tree.rs", 12, false)
+            ],
+            "the word in the remark is no usage"
+        );
+        assert!(d.screen().contains("Usages of plant") && d.screen().contains("7 places in 4 files"));
+        d.keys("Esc")
+    }
+    d.keys("Alt+F7 Down Down Down Enter");
+    assert_eq!(d.place(), ("src/main.rs".into(), 5, 5));
+    d.caret("src/main.rs", 4, 9);
+    d.keys("Alt+F7");
+    assert_eq!(d.app.leads.places.len(), 2, "a variable is only used in its function");
+}
+
+#[test]
+fn names_can_be_followed_while_reviewing() {
+    let mut d = garden();
+    // The agent moves the function and changes what it is called with.
+    let a = d.agent("a");
+    put(&a, "src/shed.rs", "\n\npub fn plant(n: u8) {}\n");
+    save(&a, "A shed");
+    d.look();
+    d.choose_work("agent/a");
+    let file = |d: &Desk, path: &str| {
+        let r = &d.app.review;
+        r.rows
+            .iter()
+            .position(|x| matches!(x, ReviewRow::File(w, f) if r.works[*w].files[*f].0.path == path && r.works[*w].branch == "agent/a"))
+    };
+    if file(&d, "src/tree.rs").is_none() {
+        d.keys("Enter")
+    }
+    d.app.review.list.sel = file(&d, "src/tree.rs").unwrap();
+    d.keys("Enter");
+    // Its line has only one name that isn't a number.
+    d.keys("Ctrl+B");
+    let (path, line, _) = d.place();
+    assert_eq!((Path::new(&path), line), (a.join("src/shed.rs").as_path(), 3), "the agent's folder counts, not ours");
+    d.keys("Ctrl+O");
+    let t = d.app.tab().unwrap();
+    assert_eq!((t.path.as_str(), t.diff().is_some()), ("src/tree.rs", true));
+    // A line with several names asks which one.
+    d.app.review.list.sel = file(&d, "src/shed.rs").unwrap();
+    d.app.go(Pane::Review);
+    d.keys("Enter");
+    let k = d.app.tab().unwrap().diff().unwrap().data.new.lines() - 1;
+    let at = d.app.tab().unwrap().diff().unwrap().lines.iter().position(|l| matches!(l, DiffLine::Code(r) if r.new == Some(k))).unwrap();
+    d.app.go(Pane::Editor);
+    let Body::Diff(v) = &mut d.app.tab_mut().unwrap().body else { panic!() };
+    v.sel = at;
+    d.keys("Alt+F7");
+    assert!(d.screen().contains("Which Name?"), "{}", d.screen());
+    d.keys("Enter");
+    assert_eq!(d.app.leads.name, "plant");
+    assert_eq!(d.app.leads.places.len(), 4, "the definition and three uses in the agent's folder");
+}
+
+#[test]
+fn names_can_be_followed_in_a_branch_that_is_nowhere_on_disk() {
+    let mut d = garden();
+    git(&d.home, &["switch", "-q", "-c", "loose"]);
+    put(&d.home, "src/far.rs", "\n\npub fn dig() {}\n");
+    put(&d.home, "src/pot.rs", "pub fn plant(n: u8) {\n    dig()\n}\n");
+    save(&d.home, "Dig first");
+    git(&d.home, &["switch", "-q", "main"]);
+    d.look();
+    let w = d.app.review.works.iter().position(|w| w.branch == "loose").unwrap();
+    assert!(d.app.review.works[w].folder.is_none());
+    d.choose_work("loose");
+    let file = |d: &Desk| {
+        d.app
+            .review
+            .rows
+            .iter()
+            .position(|x| matches!(x, ReviewRow::File(v, f) if *v == w && d.app.review.works[w].files[*f].0.path == "src/pot.rs"))
+    };
+    if file(&d).is_none() {
+        d.keys("Enter")
+    }
+    d.app.review.list.sel = file(&d).unwrap();
+    d.keys("Enter");
+    let Body::Diff(v) = &mut d.app.tab_mut().unwrap().body else { panic!() };
+    v.sel = v.lines.iter().position(|l| matches!(l, DiffLine::Code(r) if r.new == Some(1))).unwrap();
+    d.keys("Ctrl+B");
+    let t = d.app.tab().unwrap();
+    let v = t.diff().expect("there is no file, so a comparison opens");
+    assert_eq!(t.path, "src/far.rs");
+    assert!(matches!(v.lines[v.sel], DiffLine::Code(r) if r.new == Some(2)));
+    assert!(!d.home.join("src/far.rs").exists());
+}
+
+#[test]
+fn a_click_with_ctrl_follows_a_name() {
+    let mut d = garden();
+    d.caret("src/main.rs", 1, 1);
+    let r = d.find(Target::Text(Pane::Editor, 4, 0));
+    d.mouse(Mouse::Follow, r.x + 6, r.y);
+    assert_eq!(d.place(), ("src/bed.rs".into(), 2, 8));
+    // In a comparison, a click chooses the word, and the menu follows it.
+    put(&d.home, "src/main.rs", "use crate::bed::plant;\n\nfn main() {\n    let n = 3;\n    plant(n + 1);\n}\n");
+    d.look();
+    d.keys("Alt+0");
+    d.app.commit.list.sel = d.app.commit.rows.iter().position(|r| r.leaf).unwrap();
+    d.keys("Enter");
+    let k = d.app.tab().unwrap().diff().unwrap().lines.iter().position(|l| matches!(l, DiffLine::Code(r) if r.new == Some(4))).unwrap();
+    let r = d.find(Target::Code(k, false, 0));
+    d.mouse(Mouse::Menu, r.x + 5, r.y);
+    d.item(Cmd::Definition);
+    assert_eq!(d.place(), ("src/bed.rs".into(), 2, 8));
+}
+
+#[test]
+fn the_structure_of_a_file_opens_where_you_are() {
+    let mut d = garden();
+    d.caret("src/tree.rs", 8, 1);
+    for keys in ["Ctrl+F12", "Ctrl+L", "Ctrl+N s"] {
+        d.keys(keys);
+        assert!(matches!(d.app.mode, Mode::Pick { sel: 1, .. }), "{keys}: the function around the caret is chosen");
+        assert!(d.screen().contains("File Structure") && d.screen().contains("function, line 7"));
+        d.keys("Esc")
+    }
+    d.keys("Ctrl+L");
+    d.write("thr");
+    d.keys("Enter");
+    assert_eq!(d.place(), ("src/tree.rs".into(), 11, 4));
+    d.keys("Ctrl+O");
+    assert_eq!(d.place(), ("src/tree.rs".into(), 8, 1));
+    d.app.open_file("README.md", None);
+    d.settle();
+    d.keys("Ctrl+L");
+    assert!(d.screen().contains("heading, line 1"), "prose has an outline too");
+}
+
+#[test]
+fn syntax_errors_show_up_while_typing_and_old_ones_step_back() {
+    let mut d = garden();
+    d.caret("src/tree.rs", 4, 13);
+    assert_eq!(d.app.mistakes(), 0);
+    d.keys("Backspace");
+    assert_eq!((d.app.mistakes(), d.app.mistake_here().as_deref()), (1, Some("This “(” is never closed")));
+    assert!(d.screen().contains("✗ 1 error F2") && d.screen().contains("✗ This “(” is never closed"), "{}", d.screen());
+    d.keys("Ctrl+Home F2");
+    assert_eq!(d.place(), ("src/tree.rs".into(), 4, 10));
+    d.keys("Right Right");
+    d.write(")");
+    assert_eq!((d.app.mistakes(), d.app.mistake_here()), (0, None));
+    // What was committed like this is most likely something that Hexcomb doesn't know.
+    put(&d.home, "src/odd.rs", "fn a() {\n    b(;\n}\n");
+    save(&d.home, "Odd");
+    d.look();
+    d.caret("src/odd.rs", 2, 1);
+    assert_eq!(d.app.mistakes(), 0);
+    assert!(d.app.mistake_here().unwrap().contains("in the last commit"));
+    d.keys("Ctrl+Home F2");
+    assert_eq!(d.place().1, 2, "but it can still be found");
+}
+
+#[test]
+fn a_file_that_an_agent_broke_stands_out() {
+    let mut d = garden();
+    let a = d.agent("a");
+    put(&a, "src/new.rs", "fn new() {\n    if ready {\n        go()\n}\n");
+    save(&a, "Almost done");
+    d.look();
+    let w = d.app.review.works.iter().find(|w| w.branch == "agent/a").unwrap();
+    assert_eq!(w.broken.iter().collect::<Vec<_>>(), [(&"src/new.rs".to_string(), &1)]);
+    d.choose_work("agent/a");
+    assert!(d.screen().contains("✗1"), "{}", d.screen());
+    d.app.run(Cmd::NextToReview);
+    d.settle();
+    while d.app.tab().unwrap().path != "src/new.rs" {
+        d.keys("F8")
+    }
+    d.keys("Home F2");
+    assert_eq!(d.app.mistake_here().as_deref(), Some("This “{” is never closed"));
+    assert!(d.screen().contains("✗ This “{” is never closed"));
+}
+
+#[test]
+fn everything_that_loads_is_listed_and_can_be_stopped() {
+    let mut d = garden();
+    d.caret("src/main.rs", 5, 6);
+    // The jobs are held back, so everything stays under way.
+    d.app.run(Cmd::Reload);
+    d.app.run(Cmd::Fetch);
+    d.app.press(Press::parse("Alt+F7").unwrap());
+    let quick: Vec<_> = d.app.loading().iter().map(|t| t.name.clone()).collect();
+    assert_eq!(quick, ["Fetching…"], "what may be done in a moment isn't shown yet");
+    assert!(d.app.next_tick() <= Instant::now() + Duration::from_millis(300), "the screen is drawn again when it is");
+    std::thread::sleep(Duration::from_millis(320));
+    assert_eq!(d.app.loading().len(), 4);
+    assert!(d.screen().contains("⟳ Reading the names of all files, and 3 more"), "{}", d.screen());
+    let r = d.find(Target::Run(Cmd::Tasks));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    let s = d.screen();
+    for t in ["Reading the names of all files", "Reading the history", "Fetching…", "Looking for usages"] {
+        assert!(s.contains(t), "{t}\n{s}")
+    }
+    let i = d.app.tasks.iter().position(|t| t.can_stop()).unwrap();
+    d.app.press(Key::Char('x').into());
+    assert!(d.note().contains("can't be stopped"));
+    let r = d.find(Target::Button(i));
+    d.app.mouse(Mouse::Press, r.x, r.y, false);
+    assert_eq!(d.app.tasks.len(), 3);
+    d.keys("Esc");
+    assert!(d.app.tasks.is_empty() && d.app.leads.places.is_empty(), "the rest finishes, and the stopped one stays silent");
+    d.keys("Ctrl+N t");
+    assert!(d.screen().contains("Nothing is loading"));
+}
+
 /// A history where a branch starts early, waits for a long time, and is merged late. Newest first:
 /// the merge, 50 commits on main, the branch's only commit, and the commit that both come from.
 fn long_lines() -> Desk {
@@ -1466,6 +1781,7 @@ fn random_keys(part: u64, trust: bool) {
         Key::Home,
         Key::End,
         Key::F(1),
+        Key::F(2),
         Key::F(4),
         Key::F(6),
         Key::F(7),
@@ -1473,7 +1789,7 @@ fn random_keys(part: u64, trust: bool) {
         Key::F(10),
         Key::F(12),
     ];
-    let chars: Vec<char> = "abcefikmnpuwxyz/?+-0129 .é漢".chars().collect();
+    let chars: Vec<char> = "abcefiklmnopuwxyz/?+-[]0129 .é漢".chars().collect();
     let refs = git(&d.home, &["for-each-ref"]);
     'all: for _ in 0..12 {
         let (w, h) = if next(3) == 0 { (45, 16) } else { (240, 70) };
@@ -1493,11 +1809,12 @@ fn random_keys(part: u64, trust: bool) {
                     Mouse::Press,
                     Mouse::Drag,
                     Mouse::Release,
+                    Mouse::Follow,
                     Mouse::Menu,
                     Mouse::Middle,
                     Mouse::Wheel(by),
                     Mouse::Sideways(by),
-                ][next(9)];
+                ][next(10)];
                 let (x, y) = (next(d.app.size.0 as usize + 2) as u16, next(d.app.size.1 as usize + 2) as u16);
                 d.app.mouse(m, x, y, p.shift);
                 d.settle()
