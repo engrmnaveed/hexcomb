@@ -44,6 +44,20 @@ fn a_helper_that_went_to_rest_is_started_again() {
 }
 
 #[test]
+fn a_helper_can_start_right_after_it_was_saved() {
+    let (s, g) = shed("busy", "head -c 4 >/dev/null; printf '\\004\\000\\000\\000null'; exit 0");
+    let still_open = fs::OpenOptions::new().append(true).open(g.program(Pack::Kotlin).unwrap()).unwrap();
+    std::thread::scope(|t| {
+        t.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(still_open)
+        });
+        assert!(g.colour("val a = 1", Language::Kotlin).is_none());
+    });
+    assert_eq!(starts(&s), 1, "Linux refuses at first");
+}
+
+#[test]
 fn nonsense_does_no_harm() {
     for (name, script) in [
         // A length that can't be true, an answer that stops in the middle, and one that isn't an answer.
