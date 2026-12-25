@@ -4,7 +4,11 @@ use hexcomb_reader::answer;
 use hexcomb_tables::{Answer, Book, Changed, Count, Difference, Input, Is, Kind, Part, Question, Row};
 use make::{Temp, sheet, workbook};
 use rusqlite::{Connection, params};
-use std::{fs, io::Cursor, path::Path};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 
 fn kind(p: &Path) -> Kind {
     if p.extension().is_some_and(|e| e == "db") { Kind::Database } else { Kind::Workbook }
@@ -208,12 +212,15 @@ fn a_database_in_use_is_read_without_touching_it() {
     c.execute_batch("insert into t values (1, 'one'); pragma wal_checkpoint(truncate); insert into t values (2, 'two')").unwrap();
     c.execute_batch("begin; insert into t values (3, 'nobody knows yet')").unwrap();
     let files = || {
-        let mut all: Vec<_> = fs::read_dir(&d.0).unwrap().map(|f| f.unwrap().path()).map(|f| (fs::read(&f).unwrap(), f)).collect();
+        // Windows lets nobody read the third file while the database is open. Its name and size still count there.
+        let one = |f: PathBuf| (fs::read(&f).ok(), fs::metadata(&f).unwrap().len(), f);
+        let mut all: Vec<_> = fs::read_dir(&d.0).unwrap().map(|f| one(f.unwrap().path())).collect();
         all.sort();
         all
     };
     let before = files();
     assert_eq!(before.len(), 3, "the database, its log and what belongs to the log");
+    assert!(before.iter().filter(|f| f.0.is_some()).count() >= 2);
     let rows = |b: &Book| b.tables[0].rows.iter().map(say).collect::<Vec<_>>();
     assert_eq!(rows(&look(&p)), ["1|one", "2|two"], "with what is only in the log, but not what isn't finished");
     // Git knows only the file itself. A comparison shows that, and says what is missing.
