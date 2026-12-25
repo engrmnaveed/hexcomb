@@ -21,7 +21,13 @@ On **Windows**, in PowerShell:
 irm https://16xlabs.com/hexcomb.ps1 | iex
 ```
 
-Then type `hexcomb`, or `hxc` for short, in one of your projects. [More about installing](#install)
+Then **start it** in one of your projects:
+
+```bash
+hxc
+```
+
+That is short for `hexcomb`, which works too. [More about installing](#install)
 
 ![Reviewing an agent's change in Hexcomb](docs/images/main.png)
 
@@ -68,15 +74,21 @@ In **Command Prompt**:
 powershell -c "irm https://16xlabs.com/hexcomb.ps1 | iex"
 ```
 
-### Start it
+### Start it with `hxc`
 
 Open a new terminal, go to one of your projects, and type:
+
+```bash
+hxc
+```
+
+That is short for `hexcomb`. The full name does the same, and always works, even if another program on your computer is already called `hxc`:
 
 ```bash
 hexcomb
 ```
 
-Or type **`hxc`** for short. The first time, Hexcomb asks whether you trust the project.
+The first time, Hexcomb asks whether you trust the project.
 
 ### Update or remove it
 
