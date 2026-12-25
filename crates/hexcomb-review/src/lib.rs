@@ -28,6 +28,11 @@ impl Print {
         Print(h.finalize()[..16].try_into().unwrap())
     }
 
+    /// A shorter form, for telling whether anything changed.
+    pub fn short(&self) -> u64 {
+        u64::from_le_bytes(self.0[..8].try_into().unwrap())
+    }
+
     fn hex(&self) -> String {
         self.0.iter().fold(String::with_capacity(32), |mut s, b| {
             let _ = write!(s, "{b:02x}");
@@ -90,6 +95,9 @@ struct Saved {
     /// A commit message that was started but not used yet.
     #[serde(default)]
     draft: String,
+    /// Which languages' tools the user wants here, or doesn't. Those that were never asked about are missing.
+    #[serde(default)]
+    tools: BTreeMap<String, bool>,
 }
 
 /// Marks and comments for one project, shared by all its worktrees.
@@ -140,6 +148,15 @@ impl Notes {
 
     pub fn trusted(&self) -> bool {
         self.saved.trusted
+    }
+    /// Whether the user wants a language's tool in this project. `None` if nobody asked yet.
+    pub fn tool(&self, id: &str) -> Option<bool> {
+        self.saved.tools.get(id).copied()
+    }
+    pub fn set_tool(&mut self, id: &str, on: bool) -> io::Result<()> {
+        self.update(|s| {
+            s.tools.insert(id.into(), on);
+        })
     }
 
     pub fn trust(&mut self, yes: bool) -> io::Result<()> {

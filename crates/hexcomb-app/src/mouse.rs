@@ -41,6 +41,8 @@ pub enum Target {
     Hide(Area),
     Edge(Edge),
     Run(Cmd),
+    /// The cross on an offer that doesn't have to be answered now.
+    NotNow,
     /// A menu in the top bar, and an item in an open menu with its depth.
     Bar(usize),
     Item(usize, usize),
@@ -138,6 +140,7 @@ impl Pointer {
 impl App {
     pub fn mouse(&mut self, m: Mouse, x: u16, y: u16, shift: bool) {
         self.pointer.used = true;
+        self.last_key = std::time::Instant::now();
         match m {
             Mouse::Press => self.click(x, y, shift),
             Mouse::Follow => {
@@ -290,6 +293,15 @@ impl App {
                     _ => self.mode = Mode::Work,
                 };
             }
+            Mode::Tools { sel } => {
+                return match target {
+                    // The first click chooses, and a second one on the same turns it on or off.
+                    Some(Target::Choice(i)) if *sel == i => self.press(Key::Enter.into()),
+                    Some(Target::Choice(i)) => *sel = i,
+                    Some(Target::Popup) => {}
+                    _ => self.mode = Mode::Work,
+                };
+            }
             Mode::Help { .. } => {
                 if target != Some(Target::Popup) {
                     self.mode = Mode::Work
@@ -366,6 +378,7 @@ impl App {
             Target::Hide(a) => self.hide(a),
             Target::Edge(e) => self.pointer.drag = Some(Drag::Edge(e, if e.upright() { x - r.x } else { y - r.y } as i32)),
             Target::Run(c) => self.run(c),
+            Target::NotNow => self.offer = None,
             _ => {}
         }
     }
@@ -517,7 +530,7 @@ impl App {
         let key = if by > 0 { Key::Down } else { Key::Up };
         match &mut self.mode {
             Mode::Menu { .. } => return,
-            Mode::Pick { .. } | Mode::Find | Mode::Leads | Mode::Tasks { .. } => {
+            Mode::Pick { .. } | Mode::Find | Mode::Leads | Mode::Tasks { .. } | Mode::Tools { .. } => {
                 let note = self.note.take();
                 (0..by.abs()).for_each(|_| self.press(key.into()));
                 self.note = note;

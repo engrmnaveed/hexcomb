@@ -12,7 +12,7 @@ One short command: with curl or wget on macOS and every Linux, and with PowerShe
 | Short address for Windows, `16xlabs.com/hexcomb.ps1` | The same kind of redirect, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.ps1` |
 | Installers | [`scripts/install.sh`](../scripts/install.sh) and [`scripts/install.ps1`](../scripts/install.ps1), published with every release |
 | Programs | Six per release: macOS, Linux and Windows, each for Intel or AMD and for ARM |
-| Rust packages | All nine crates on [crates.io](https://crates.io), once a token is set up |
+| Rust packages | All ten crates on [crates.io](https://crates.io), once a token is set up |
 
 The redirects always lead to the latest release, so they never need changing. **Check them before you share a command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
 

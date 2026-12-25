@@ -1,0 +1,16 @@
+[package]
+name = "hexcomb-tools"
+description = "Talks to the languages' own tools for Hexcomb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hexcomb-search = { version = "0.5.0", path = "../hexcomb-search" }
+hexcomb-text = { version = "0.5.0", path = "../hexcomb-text" }
+serde_json = "1.0.157"

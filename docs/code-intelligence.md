@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The languages' own tools come next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are part of 0.5.0. Rust is next.*
 
 ## What it is for
 
@@ -128,12 +128,12 @@ The helper uses the same code as Hexcomb, and tests compare their answers. In a 
 
 The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C and Java we tried one project each. **VS Code's own code was too much:** with 4 GB of memory, both TypeScript tools we tried crashed in every run with normal settings.
 
-**Swift, PHP, Kotlin and Scala** were looked at later, and not in the same way. Only Swift's tool was run, on a Mac with a made-up package of 60 files. The other numbers come from the makers.
+**Swift, PHP, Kotlin and Scala** were looked at later, and not in the same way. Swift's tool was run on a Mac with a made-up package of 60 files, and PHP's on a Mac with two public projects. The other numbers come from the makers.
 
 | Language | Tool | What it needs | What we know |
 |---|---|---|---|
-| **PHP** | PHPantom 1.1 | About 20 MB to download, one file, no PHP needed | Free (MIT). Its makers report 578 MB of memory and 2 s for a Laravel project of 389,000 lines |
-| **Swift** | sourcekit-lsp | Nothing on a Mac with Apple's developer tools. Elsewhere all of Swift, a download of about 1.1 GB | Up to 336 MB of memory, then 67 MB. Ready in 51 s the first time, because it builds the package, and in 0.8 s later. It leaves its build files in the project's folder. App projects made with Xcode are not tried yet |
+| **PHP** | PHPantom 1.1 | About 20 MB to download, 61 MB on disk, one file, no PHP needed | Free (MIT). On the Mac it took 38 MB for a small project, 91 MB for Monolog and 498 MB for Laravel's own code. An answer takes 0.5 to 1 s |
+| **Swift** | sourcekit-lsp | Nothing on a Mac with Apple's developer tools. Elsewhere all of Swift, a download of about 1.1 GB | Up to 336 MB of memory, then 67 MB. Ready in 51 s the first time, because it builds the package, and in 0.8 s later. Its build files would land in the project, so Hexcomb gives it a folder elsewhere. In Apple's own argument parser, 34,700 lines, it had no false error and took 95 MB. App projects made with Xcode don't work this way |
 | **Kotlin** | JetBrains' own Kotlin server | About 380 MB to download | Free (Apache-2.0), but its makers still call it alpha. Memory unknown |
 | **Scala** | Metals | Java and a build tool | Free (Apache-2.0). Memory unknown |
 
@@ -143,9 +143,9 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 
 1. **The built-in level, for all programming languages inside Hexcomb.** Built.
 2. **Grammars that arrive when needed,** with the line that shows what is loading. Built.
-3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds.
-4. **PHP**, for the same reason, once we have measured it ourselves.
-5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.
+3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds. Built.
+4. **PHP**, for the same reason. Measured and built.
+5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed. Measured and built.
 6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project.
 7. **C and C++.**
 8. **Kotlin**'s own tool, when JetBrains calls its tool stable. Java and Scala only if people ask for them.
@@ -157,9 +157,25 @@ You never have to know that a tool exists, or look for it.
 - **Hexcomb notices the languages by itself,** from the names of the files, and only after the project is on the screen.
 - **It makes one offer for the whole project,** not one for each language. The offer says what you get, how large the download is, who makes it and how much memory to expect. If the tool is already on the computer, it says that no download is needed. If the computer is probably too small for it, it says that too.
 - **The offer never blocks you.** You can go on reading and answer later.
-- **If you say no, it doesn't ask again in that project.** A short entry stays in the bottom line, always in view, such as `Python tool: off`. One key or one click brings the offer back.
+- **If you say no, it doesn't ask again in that project.** A short entry stays at the top of the screen, always in view, such as `Python tool: off`. One click, or **Ctrl+N, then L**, brings the offer back.
 - **The same entry then shows what the tool is doing:** off, loading, ready, or stopped to save memory.
 - **In a project you don't trust, there is no offer.** The entry says that the project must be trusted first.
+
+## What the tools for TypeScript, Python and PHP say
+
+**A mark on correct code is worse than no mark,** so we checked what they say about code that is known to work.
+
+| | What we checked | False errors |
+|---|---|---|
+| **TypeScript 7** | A private web app that uses version 5.9, 49 files with 28,000 lines | None, the same as the project's own compiler |
+| **ty** | Four packages by other people and a part of Python's own library, 93,000 lines | 10, and one warning in about 360 lines |
+| **PHPantom** | Monolog and a part of Laravel, 26,000 lines, without what depends on packages that weren't installed | 1, and one warning in about 660 lines |
+
+- **TypeScript 7 is stricter by default than older versions,** and it dropped `baseUrl`. At first that gave false errors. Now Hexcomb tells it what the project's settings meant in the version it was written for.
+- **ty guesses a lot in code without types.** At first there were 642 false errors, most of them of the kind "this could be None". Guesses are now left out, and types that don't fit are only warnings. A project with settings of its own for ty gets everything.
+- **We take ty without ruff.** Ruff finds mostly matters of style, which agents and test servers already check, and it would double the download.
+- **PHPantom is often in doubt about types too,** so they are only warnings. Templates such as `.blade.php` are left alone, because what they use comes from elsewhere. Its version for Linux needs a common part of the system that Alpine doesn't have, so there Hexcomb doesn't offer it.
+- **What you download** is 11 MB for TypeScript, 15 MB for Python and 19 MB for PHP.
 
 ## Rules for the second level
 

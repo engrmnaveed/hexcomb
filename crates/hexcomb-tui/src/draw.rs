@@ -1,12 +1,13 @@
 //! Draws the app in a terminal. It decides how things look, never what a key does.
 use hexcomb_app::{
-    App, Area, Body, BranchRow, Dialog, DiffLine, MergeLine, MergeView, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target, Tick,
-    count,
+    App, Area, Body, BranchRow, Dialog, DiffLine, Doings, MergeLine, MergeView, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target,
+    Tick, ToolView, Wrong, count,
     diff::{From, How, Side, Take, words},
     full_date,
     git::{FileChange, Kind, NONE as NOWHERE, RefKind, What},
     jobs::Source,
     keys::{Cmd, Scope},
+    langs::{Tool, Weight},
     menu::{self, Item},
     text::{Class, clean, width},
     view, when, window, wrap,
@@ -169,6 +170,8 @@ pub fn draw(f: &mut Frame, a: &mut App) {
         Mode::Find => caret = finder(b, a, full),
         Mode::Leads => caret = leads(b, a, full),
         Mode::Tasks { sel } => tasks(b, a, full, *sel),
+        Mode::Tools { sel } => tools(b, a, full, *sel),
+        Mode::Work if a.offering() => offer(b, a, full),
         Mode::Help { top } => {
             let t = help(b, a, full, *top);
             a.mode = Mode::Help { top: t }
@@ -267,9 +270,6 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
         l.push(Span::styled("   Safe mode ", s(RUST)));
         hot.push((from, so_far(&l), Cmd::Trust))
     }
-    let l = Line::from(l);
-    let used = l.width() as u16 + 1;
-    put(b, 1, 0, w, l);
     let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc");
     let direct = a.keymap.shown(Cmd::Menu, &a.term);
     let menu = match direct {
@@ -279,6 +279,29 @@ fn top(b: &mut Buffer, a: &App, w: u16) {
     };
     let hint = format!("Menu {menu}   Navigate {nav} ");
     let hw = width(&hint) as u16;
+    // The languages' tools. They are worth more than hints, but not more than what stands before them.
+    for (word, asks) in a.tool_words() {
+        let from = so_far(&l);
+        let word = format!("   {}{word}", if asks { "◇ " } else { "" });
+        if from + width(&word) as u16 >= w {
+            break;
+        }
+        let failed = word.ends_with("failed");
+        l.push(Span::styled(
+            word,
+            s(if asks {
+                HONEY
+            } else if failed {
+                RED
+            } else {
+                DIM
+            }),
+        ));
+        hot.push((from, so_far(&l), Cmd::Tools))
+    }
+    let l = Line::from(l);
+    let used = l.width() as u16 + 1;
+    put(b, 1, 0, w, l);
     if used + hw + 2 < w {
         let half = w - hw + width(&menu) as u16 + 6;
         hot.extend([(w - hw, half, Cmd::Menu), (half, w, Cmd::Nav)]);
@@ -375,7 +398,12 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
             Line::styled(far.collect::<Vec<_>>().join("  "), s(HONEY))
         }
         _ if a.focus == Pane::Editor && a.mistake_here().is_some() => {
-            Line::styled(format!(" ✗ {}", clean(&a.mistake_here().unwrap_or_default())), s(RED))
+            let (sign, colour, what) = a.mistake_here().map_or((' ', DIM, String::new()), |w| match w.weight {
+                Weight::Error => ('✗', RED, w.what),
+                Weight::Warning => ('!', HONEY, w.what),
+                Weight::Unused => ('·', DIM, w.what),
+            });
+            Line::styled(format!(" {sign} {}", clean(&what)), s(colour))
         }
         _ => {
             let path = a.tab().map_or(String::new(), |t| format!(" › {}", clean(&t.path).trim_start_matches('/').replace('/', " › ")));
@@ -447,10 +475,15 @@ fn bottom(b: &mut Buffer, a: &App, r: R) {
         }
     };
     let wrong = if a.focus == Pane::Editor { wrong } else { String::new() };
-    let (tw, lw) = (
-        width(&t) as u16 + width(&wrong) as u16,
-        a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5,
-    );
+    let path = a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5;
+    // What is wrong here matters more than hints. If it is long, only the number of errors stays beside it.
+    let told = if a.focus == Pane::Editor { a.mistake_here().map_or(0, |w| width(&clean(&w.what)) as u16 + 5) } else { 0 };
+    let t = if told + width(&t) as u16 + width(&wrong) as u16 >= r.width { String::new() } else { t };
+    let tw = width(&t) as u16 + width(&wrong) as u16;
+    if told > 0 && told + tw >= r.width {
+        put(b, r.width.saturating_sub(tw + 4), y, 4, Span::styled("…   ", s(DIM)))
+    }
+    let lw = if told > 0 { told.min(r.width.saturating_sub(tw + 1)) } else { path };
     let ends = |w: u16| r.width.saturating_sub(w);
     let used = if tw + lw < r.width { tw } else { 0 };
     if used > 0 {
@@ -967,9 +1000,24 @@ fn tabs(a: &App, r: R, focus: bool) -> Vec<Span<'static>> {
     out
 }
 
-/// How the exact place of a syntax error looks. Old ones step back.
-fn broken(old: bool) -> Style {
-    s(if old { DIM } else { RED }).add_modifier(Modifier::UNDERLINED)
+/// How the exact place of something wrong looks. What was there before steps back, and what isn't used only fades.
+fn broken(w: &Wrong) -> Style {
+    match w.weight {
+        Weight::Unused => s(DIM),
+        Weight::Warning => Style::new().add_modifier(Modifier::UNDERLINED).fg(HONEY),
+        Weight::Error => s(if w.old { DIM } else { RED }).add_modifier(Modifier::UNDERLINED),
+    }
+}
+/// The colour of a line number next to what is wrong, if it is worth one.
+fn alarm(all: &[Wrong]) -> Option<Color> {
+    let worst = all.iter().filter(|w| w.weight != Weight::Unused).min_by_key(|w| (w.old, w.weight))?;
+    Some(if worst.old {
+        DIM
+    } else if worst.weight == Weight::Error {
+        RED
+    } else {
+        HONEY
+    })
 }
 
 fn selected(sel: Option<(hexcomb_app::text::Pos, hexcomb_app::text::Pos)>, y: usize, l: &str) -> Vec<(Range<usize>, Style)> {
@@ -1103,20 +1151,20 @@ fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(u16, u16)> 
         if here && focus {
             b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(c(0x21242b)))
         }
-        let wrong: Vec<_> = f.mistakes.iter().filter(|m| m.0.line == k).collect();
-        let new = wrong.iter().any(|m| !m.1);
-        let number = if new {
-            bold(RED)
+        let wrong = f.wrong(k);
+        let alarm = alarm(&wrong);
+        let number = if let Some(c) = alarm.filter(|c| *c != DIM) {
+            bold(c)
         } else if here {
             s(TEXT)
         } else {
             s(FAINT)
         };
         put(b, i.x, yy, gutter, Span::styled(format!("{:>1$} ", k + 1, gutter as usize - 2), number));
-        if !wrong.is_empty() {
-            put(b, i.x + gutter - 1, yy, 1, Span::styled("✗", s(if new { RED } else { DIM })))
+        if let Some(c) = alarm {
+            put(b, i.x + gutter - 1, yy, 1, Span::styled(if c == HONEY { "!" } else { "✗" }, s(c)))
         }
-        let mut marks: Vec<_> = wrong.iter().map(|m| (m.0.at.clone(), broken(m.1))).collect();
+        let mut marks: Vec<_> = wrong.iter().rev().map(|w| (w.at.clone(), broken(w))).collect();
         marks.extend(selected(sel, k, &lines[k]));
         code(b, R::new(i.x + gutter, yy, i.width.saturating_sub(gutter), 1), &lines[k], f.colours.line(k), t.side, &marks, s(TEXT))
     }
@@ -1246,9 +1294,9 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             let Some(n) = (if old { r.old } else { r.new }) else { return };
             let (t, col) = if old { (d.data.old.line(n), d.old_colours.line(n)) } else { (d.data.new.line(n), d.new_colours.line(n)) };
             let g = digits as u16 + 2;
-            let wrong: Vec<_> = d.mistakes.iter().filter(|m| !old && m.line == n).collect();
-            let number = if !wrong.is_empty() {
-                bold(RED)
+            let wrong = if old { vec![] } else { d.wrong(n) };
+            let number = if let Some(c) = alarm(&wrong) {
+                bold(c)
             } else if here {
                 s(TEXT)
             } else {
@@ -1257,7 +1305,7 @@ fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) {
             put(b, x, yy, g.min(w), Span::styled(format!("{:>digits$} ", n + 1), number));
             if w > g {
                 let mut marks = marks(old);
-                marks.extend(wrong.iter().map(|m| (m.at.clone(), broken(false))));
+                marks.extend(wrong.iter().rev().map(|w| (w.at.clone(), broken(w))));
                 // The word that a click chose, for going to its definition.
                 if let Some((_, _, at)) = d.word.filter(|w| here && w.0 == k && w.1 == old) {
                     let end = t[at..].find(|c: char| !c.is_alphanumeric() && c != '_').map_or(t.len(), |e| at + e);
@@ -1689,14 +1737,8 @@ fn leads(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     } else {
         let more = if l.more { ". There are more" } else { "" };
         let files = l.shown.iter().map(|k| &l.places[*k].path).collect::<std::collections::HashSet<_>>().len();
-        Span::styled(
-            format!(
-                " {} in {}{more}. Found by name, so some may mean something else ",
-                count(l.shown.len(), "place"),
-                count(files, "file")
-            ),
-            s(DIM),
-        )
+        let doubt = if l.exact { "" } else { ". Found by name, so some may mean something else" };
+        Span::styled(format!(" {} in {}{more}{doubt} ", count(l.shown.len(), "place"), count(files, "file")), s(DIM))
     };
     put(b, i.x, i.y + 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
     put(b, i.x + 2, i.y + 1, i.width.saturating_sub(2), info);
@@ -1751,6 +1793,109 @@ fn tasks(b: &mut Buffer, a: &App, full: R, sel: usize) {
     }
     hint += " Esc back";
     put(b, i.x, i.bottom().saturating_sub(1), i.width, Span::styled(hint, s(DIM)))
+}
+
+/// The languages' own tools, with a mark for each one that is on.
+fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
+    let w = 86.min(full.width.saturating_sub(2));
+    let inner = w.saturating_sub(4) as usize;
+    let v = a.tools.get(sel);
+    let mut notes: Vec<(String, Color)> = vec![];
+    if let Some(v) = v {
+        let (least, most) = v.tool.memory();
+        notes.push((format!("It takes about {least} to {most} MB of memory while it runs, and gives it back when nobody is there."), DIM));
+        if a.computer.is_some_and(|m| m < 5 << 30) {
+            notes.push(("This computer has little memory, so it may get slower.".into(), HONEY))
+        }
+        if let Some(n) = v.tool.note() {
+            notes.push((n.into(), DIM))
+        }
+        if v.without_packages {
+            let missing = match v.tool {
+                Tool::Swift => "This file uses modules that aren't on this computer, so only syntax errors are shown.",
+                _ => "The packages that this file needs aren't installed in its folder, so only certain errors are shown.",
+            };
+            notes.push((missing.into(), HONEY))
+        }
+        if let Doings::Failed(why) = &v.now {
+            notes.push((format!("It doesn't work, because {why}. Enter tries it again."), RED))
+        }
+    }
+    let about = "They know types, so they see what names alone can't show: wrong types, unknown names, and always the right definition.";
+    let about = wrap(about, inner.max(1));
+    let notes: Vec<(String, Color)> =
+        notes.into_iter().flat_map(|(t, c)| wrap(&t, inner.max(1)).into_iter().map(move |l| (l, c))).collect();
+    let h = about.len() + 1 + a.tools.len() * 2 + 1 + notes.len() + 2;
+    let i = popup(b, a, centred(full, w, h as u16 + 2), " Language Tools ");
+    let mut y = i.y;
+    let mut line = |b: &mut Buffer, t: String, c: Color| {
+        if y < i.bottom() {
+            put(b, i.x + 1, y, i.width.saturating_sub(2), Span::styled(t, s(c)))
+        }
+        y += 1
+    };
+    about.into_iter().for_each(|l| line(b, l, TEXT));
+    let from = i.y + (h - notes.len() - 3 - a.tools.len() * 2) as u16;
+    for (k, v) in a.tools.iter().enumerate() {
+        let r = R::new(i.x, from + k as u16 * 2, i.width, 2).intersection(i);
+        if r.height < 2 {
+            break;
+        }
+        a.pointer.hot(area(r), Target::Choice(k));
+        if k == sel {
+            b.set_style(r, Style::new().bg(SELECT))
+        }
+        let (mark, colour, now) = match (&v.now, v.on) {
+            (_, None) => ("◇", HONEY, "not decided yet".to_string()),
+            (_, Some(false)) => ("○", DIM, "off".into()),
+            (Doings::Failed(_), _) => ("✗", RED, "doesn't work".into()),
+            (Doings::Off, _) => ("●", GREEN, "on, and starts with the first file".into()),
+            (Doings::Getting, _) => ("⟳", HONEY, "on its way".into()),
+            (Doings::Starting, _) => ("⟳", HONEY, "starting".into()),
+            (Doings::Ready, _) if v.reads() => ("⟳", HONEY, "reading the project".into()),
+            (Doings::Ready, _) => ("●", GREEN, format!("on, {} MB of memory", v.memory >> 20)),
+            (Doings::Resting, _) => ("●", DIM, "resting, to give its memory back".into()),
+        };
+        put(b, r.x + 1, r.y, r.width, vec![Span::styled(format!("{mark} "), s(colour)), Span::styled(v.tool.name(), bold(TEXT))]);
+        right(b, r, r.y, Line::styled(format!("{now} "), s(colour)));
+        put(b, r.x + 3, r.y + 1, r.width.saturating_sub(3), Span::styled(v.from(&a.toolbox.makers), s(DIM)))
+    }
+    for (y, (t, c)) in (from + a.tools.len() as u16 * 2 + 1..i.bottom()).zip(notes) {
+        put(b, i.x + 1, y, i.width.saturating_sub(2), Span::styled(t, s(c)))
+    }
+    let open = a.tools.iter().filter(|v| v.on.is_none()).count();
+    let on = v.is_some_and(|v| v.on == Some(true) && !matches!(v.now, Doings::Failed(_)));
+    let hint = match open {
+        0 => format!("Enter turns it {}   Esc back", if on { "off" } else { "on" }),
+        1 => "Enter turns it on   N not in this project   Esc later".into(),
+        _ => "Enter turns it on   Y all of them   N none in this project   Esc later".into(),
+    };
+    put(b, i.x + 1, i.bottom().saturating_sub(1), i.width, Span::styled(hint, s(DIM)))
+}
+
+/// The offer in the corner. It takes no keys of its own, so nobody has to answer it before going on.
+fn offer(b: &mut Buffer, a: &App, full: R) {
+    let open: Vec<&ToolView> = a.tools.iter().filter(|v| v.on.is_none()).collect();
+    let names: Vec<&str> = open.iter().map(|v| v.tool.name()).collect();
+    let w = 58.min(full.width.saturating_sub(2));
+    let inner = w.saturating_sub(4).max(1) as usize;
+    let mut lines: Vec<(String, Color)> =
+        wrap("Finds wrong types and unknown names, and always the right definition.", inner).into_iter().map(|l| (l, TEXT)).collect();
+    lines.extend(open.iter().flat_map(|v| wrap(&v.from(&a.toolbox.makers), inner)).map(|l| (l, DIM)));
+    let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc");
+    lines.push((format!("{nav}, then L"), HONEY));
+    let h = lines.len() as u16 + 2;
+    if full.height < h + 8 || full.width < 50 {
+        return;
+    }
+    let r = R::new(full.width - w - 1, full.height - h - 1, w, h);
+    let i = popup(b, a, r, &format!(" Exact answers for {}? ", hexcomb_app::and(&names)));
+    a.pointer.hot(area(r), Target::Run(Cmd::Tools));
+    for (k, (l, c)) in lines.into_iter().enumerate() {
+        put(b, i.x + 1, i.y + k as u16, i.width.saturating_sub(1), Span::styled(l, s(c)))
+    }
+    put(b, r.right() - 5, r.y, 3, Span::styled(" × ", s(DIM)));
+    a.pointer.hot(area(R::new(r.right() - 5, r.y, 3, 1)), Target::NotNow)
 }
 
 fn dialog(b: &mut Buffer, a: &App, d: &Dialog, full: R) -> Option<(u16, u16)> {
@@ -1905,7 +2050,7 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
 pub fn plainer(symbol: &str) -> Option<&'static str> {
     Some(match symbol {
         "☰" | "▤" => "≡",
-        "◎" => "◊",
+        "◎" | "◇" => "◊",
         "◆" => "♦",
         "◉" => "○",
         "⎇" => "├",

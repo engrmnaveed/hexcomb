@@ -51,12 +51,13 @@ try {
     $try = -not (Test-Path $notes)
     if ($try) {
         New-Item -ItemType Directory (Join-Path $notes 'grammars\1') -Force | Out-Null
+        New-Item -ItemType Directory (Join-Path $notes 'tools\python-1.0.0') -Force | Out-Null
         Set-Content (Join-Path $notes 'marks.json') 'x'
     }
     $said = Invoke-Installer @{ Uninstall = $true }
     if ($try) {
-        $right = -not (Test-Path (Join-Path $notes 'grammars')) -and (Test-Path (Join-Path $notes 'marks.json'))
-        Assert 'removes downloaded grammars and keeps review marks' $right $said
+        $gone = -not (Test-Path (Join-Path $notes 'grammars')) -and -not (Test-Path (Join-Path $notes 'tools'))
+        Assert 'removes what it downloaded and keeps review marks' ($gone -and (Test-Path (Join-Path $notes 'marks.json'))) $said
         Remove-Item $notes -Recurse
     }
     Assert 'removes itself' (-not (Test-Path $exe) -and -not (Test-Path $short)) $said

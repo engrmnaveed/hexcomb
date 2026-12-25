@@ -31,6 +31,8 @@ jobs:
       # Real Git is the referee in these tests. They also check the design rules and every licence.
       # One failure must not hide the others.
       - run: cargo test --workspace --locked --no-fail-fast
+      # The languages' own tools, as their makers publish them today.
+      - run: cargo test -p hexcomb-tui --test tools --locked -- --ignored --show-output
       # The grammars that Hexcomb downloads, first as part of a test and then as the programs people get.
       - run: cargo clippy -p hexcomb-grammar --all-features --all-targets --locked -- -D warnings
       - run: cargo test -p hexcomb-grammar --all-features --locked --no-fail-fast

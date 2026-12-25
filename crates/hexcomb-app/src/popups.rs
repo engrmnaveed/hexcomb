@@ -63,6 +63,10 @@ pub enum Mode {
     Tasks {
         sel: usize,
     },
+    /// The languages' own tools, to turn them on and off.
+    Tools {
+        sel: usize,
+    },
     Help {
         top: usize,
     },

@@ -1,7 +1,10 @@
 //! Grammars that aren't part of Hexcomb: getting them, using them, and everything that can go wrong on the way.
 //!
-//! A small server in this test takes the place of our releases. With `HEXCOMB_PACKS` set to a folder that `scripts/grammars.sh` has
+//! A small server takes the place of our releases. With `HEXCOMB_PACKS` set to a folder that `scripts/grammars.sh` has
 //! filled, the last test uses the real ones: `cargo test -p hexcomb-tui --test grammars -- --ignored`
+mod server;
+use server::Server;
+
 use hexcomb_app::{
     App, Body, Mode, Target,
     fetch::Shop,
@@ -14,66 +17,24 @@ use hexcomb_tui::draw;
 use ratatui::{Terminal as Screen, backend::TestBackend};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     fs,
-    io::{BufRead, BufReader, Write},
     net::TcpListener,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        Arc,
+        atomic::{AtomicU32, Ordering::Relaxed},
         mpsc::{Receiver, channel},
     },
     thread,
     time::{Duration, Instant},
 };
 
-/// Serves files from memory, slowly if asked to, and counts the requests.
-struct Server {
-    at: String,
-    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    slow: Arc<AtomicBool>,
-    asked: Arc<AtomicU32>,
+trait Shelf {
+    fn offer(&self, pack: Pack, program: &[u8], sum: Option<&str>) -> String;
+    fn offer_packed(&self, pack: Pack, packed: Vec<u8>, unpacked: usize, sum: Option<&str>) -> String;
+    fn shop(&self, entries: &[String]) -> Arc<Shop>;
 }
-impl Server {
-    fn start() -> Server {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let s = Server {
-            at: format!("http://{}/", l.local_addr().unwrap()),
-            files: Arc::default(),
-            slow: Arc::default(),
-            asked: Arc::default(),
-        };
-        let (files, slow, asked) = (s.files.clone(), s.slow.clone(), s.asked.clone());
-        thread::spawn(move || {
-            for c in l.incoming().flatten() {
-                let (files, slow, asked) = (files.clone(), slow.clone(), asked.clone());
-                thread::spawn(move || {
-                    let mut lines = BufReader::new(&c).lines();
-                    let first = lines.next().and_then(Result::ok).unwrap_or_default();
-                    while lines.next().and_then(Result::ok).is_some_and(|l| !l.is_empty()) {}
-                    asked.fetch_add(1, Relaxed);
-                    let name = first.split(' ').nth(1).unwrap_or("").trim_start_matches('/').to_string();
-                    let file = files.lock().unwrap().get(&name).cloned();
-                    let mut c = &c;
-                    let Some(f) = file else {
-                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                        return;
-                    };
-                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", f.len()).as_bytes());
-                    for part in f.chunks(f.len() / 20 + 1) {
-                        if c.write_all(part).is_err() {
-                            return;
-                        }
-                        if slow.load(Relaxed) {
-                            thread::sleep(Duration::from_millis(150))
-                        }
-                    }
-                });
-            }
-        });
-        s
-    }
+impl Shelf for Server {
     /// Offers a program under the name of a pack, and says so in the list for Hexcomb. `sum` can be wrong on purpose.
     fn offer(&self, pack: Pack, program: &[u8], sum: Option<&str>) -> String {
         let mut packed = vec![0; program.len() + 1000];
@@ -132,7 +93,7 @@ impl Desk {
         app.size = (160, 40);
         app.shop = shop;
         let (tx, rx) = channel();
-        let runner = Runner::new(home, None, app.grammars.clone(), move |e| drop(tx.send(e)));
+        let runner = Runner::new(home, None, app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
         Desk { top, app, runner, rx }
     }
     fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {

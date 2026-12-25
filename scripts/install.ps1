@@ -63,10 +63,12 @@ function Install-Hexcomb {
         }
         $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
         # Hexcomb had downloaded these by itself, so it also takes them away again.
-        $grammars = Join-Path $notes 'grammars'
-        if (Test-Path $grammars) {
-            Remove-Item $grammars -Recurse -Force
-            Write-Host "Removed the grammars in $notes"
+        foreach ($part in 'grammars', 'tools') {
+            $folder = Join-Path $notes $part
+            if (Test-Path $folder) {
+                Remove-Item $folder -Recurse -Force
+                Write-Host "Removed the $part in $notes"
+            }
         }
         if (Test-Path $notes) { Write-Host "Your review marks and comments are still in $notes" }
         return

@@ -68,7 +68,7 @@ On Windows, in PowerShell:
 & ([scriptblock]::Create((irm https://16xlabs.com/hexcomb.ps1))) -Uninstall
 ```
 
-Your review marks and comments stay, and the command says where they are.
+This also removes the grammars and tools that Hexcomb downloaded. Your review marks and comments stay, and the command says where they are.
 
 ## Options
 

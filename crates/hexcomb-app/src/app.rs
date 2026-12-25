@@ -1,8 +1,8 @@
 //! The app itself: what is open, what each key does, and what arrives from background work.
 use crate::{
     Area, Body, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root,
-    Spot, Tab, Task, Then, TreeRow, count, edit,
-    fetch::Shop,
+    Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, count, edit,
+    fetch::{Makers, Shop},
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
     menu::{self, Item},
@@ -100,6 +100,15 @@ pub struct App {
     pub downloads: bool,
     /// Those that didn't come, or that the user stopped. They are left alone until the next start.
     pub(crate) gave_up: HashSet<Pack>,
+    pub toolbox: Arc<Toolbox>,
+    /// The languages' own tools that this project could use.
+    pub tools: Vec<ToolView>,
+    /// Since when they are being offered.
+    pub offer: Option<Instant>,
+    /// How much memory this computer has, in bytes.
+    pub computer: Option<u64>,
+    /// When someone last pressed a key or used the mouse.
+    pub(crate) last_key: Instant,
     pub jobs: Vec<Job>,
     pub effects: Vec<Effect>,
     pub(crate) clipboard: String,
@@ -175,6 +184,7 @@ impl App {
             r.trust(notes.trusted())
         }
         let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
+        let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
         let mut a = App {
             reader: repo.as_ref().map(Repo::reader),
             commit: CommitWindow {
@@ -204,6 +214,11 @@ impl App {
             shop: Arc::new(Shop::ours()),
             downloads: true,
             gave_up: HashSet::new(),
+            toolbox: Arc::new(toolbox),
+            tools: vec![],
+            offer: None,
+            computer: None,
+            last_key: Instant::now(),
             jobs: vec![],
             effects: vec![],
             clipboard: String::new(),
@@ -316,7 +331,7 @@ impl App {
         let at = usize::from(std::mem::replace(&mut self.asked_trust, true));
         let d = Dialog::new(
             format!("Trust {}?", self.name),
-            "Projects can ask Git to run their own programs, such as hooks when you commit.\n\nIf you know where this project comes from, trust it to use everything. If not, look around safely: you can read and review all of it, and nothing in it can run.",
+            "Projects can have programs of their own that run on your computer, such as Git hooks when you commit, or their own version of a language's tool.\n\nIf you know where this project comes from, trust it to use everything. If not, look around safely: you can read and review all of it, and nothing in it can run.",
             vec![("Trust Project", Then::Trust(true)), ("Look Around Safely", Then::Trust(false)), ("Quit", Then::Quit)],
         );
         self.dialog = Some(Dialog { at, ..d });
@@ -354,7 +369,17 @@ impl App {
 
     // ---- Keys ---------------------------------------------------------------------------------------------------
     pub fn press(&mut self, p: Press) {
+        self.last_key = Instant::now();
+        self.press_key(p);
+        self.mind_tools()
+    }
+    fn press_key(&mut self, p: Press) {
         self.note = None;
+        // The first Esc closes the offer in the corner, and nothing else.
+        if p == Key::Esc.into() && self.offering() {
+            self.offer = None;
+            return;
+        }
         self.pointer.let_go();
         // Someone who goes on doesn't want to be taken elsewhere a moment later.
         if matches!(self.mode, Mode::Work) {
@@ -383,6 +408,7 @@ impl App {
             Mode::Find => self.finder_key(p),
             Mode::Leads => self.leads_key(p),
             Mode::Tasks { sel } => self.tasks_key(sel, p),
+            Mode::Tools { sel } => self.tools_key(sel, p),
             Mode::Help { top } => match p.key {
                 Key::Down => self.mode = Mode::Help { top: top + 1 },
                 Key::Up => self.mode = Mode::Help { top: top.saturating_sub(1) },
@@ -454,6 +480,7 @@ impl App {
                 'r' => self.run(Cmd::Recent),
                 's' => self.run(Cmd::Structure),
                 't' => self.run(Cmd::Tasks),
+                'l' => self.run(Cmd::Tools),
                 '?' | 'h' => self.run(Cmd::Help),
                 'q' => self.run(Cmd::Quit),
                 '.' => {
@@ -988,6 +1015,7 @@ impl App {
             Cmd::NextError => self.next_error(true),
             Cmd::PrevError => self.next_error(false),
             Cmd::Tasks => self.mode = Mode::Tasks { sel: 0 },
+            Cmd::Tools => self.show_tools(),
             Cmd::Downloads => {
                 self.downloads = !self.downloads;
                 self.keep_settings();
@@ -1362,6 +1390,10 @@ impl App {
 
     // ---- Answers from background work ---------------------------------------------------------------------------
     pub fn take(&mut self, e: Event) {
+        self.take_in(e);
+        self.mind_tools()
+    }
+    fn take_in(&mut self, e: Event) {
         match e {
             Event::History(Ok(l)) => {
                 if l.history.complete {
@@ -1405,12 +1437,20 @@ impl App {
             }
             Event::Fetching(p, n) => {
                 if let Some(size) = self.shop.size(p) {
-                    self.fetching(p, n, size)
+                    self.progress(Doing::Grammar(p), n, size)
                 }
             }
             Event::Fetched(p, r) => self.fetched(p, r),
-            Event::Files(n, packs) => {
+            Event::Sought(all, computer) => self.sought(all, computer),
+            Event::Getting(t, n) => self.getting(t, n),
+            Event::Got(t, r) => self.got(t, r),
+            Event::Started(t, root, r) => self.started(t, root, r),
+            Event::Checked(c) => self.checked(*c),
+            Event::Lost(t, why) => self.lost(t, why),
+            Event::Packages(t) => self.packages_changed(t),
+            Event::Files(n, packs, tools) => {
                 packs.into_iter().for_each(|p| self.need(p));
+                self.tools_wanted(tools);
                 self.end(Doing::Files);
                 self.names = Arc::new(n);
                 self.names_ready = true;
@@ -1444,7 +1484,7 @@ impl App {
             Event::Coloured { tab, version, colours } => self.coloured(tab, version, colours),
             Event::Read { tab, version, items, mistakes } => self.file_read(tab, version, items, mistakes),
             Event::Answered(run, name, a) => self.answered(run, name, a),
-            Event::Uses(run, name, p) => self.uses(run, name, p),
+            Event::Uses(run, name, p, exact) => self.uses(run, name, p, exact),
             Event::Used(run, more) => self.used(run, more),
             Event::Hits(run, h) => {
                 if run == self.finder.run {
@@ -1584,7 +1624,7 @@ impl App {
     /// When `tick` next has something to do.
     pub fn next_tick(&self) -> Instant {
         let look = if self.looking { Instant::now() + LOOK } else { self.next_look };
-        self.next_reveal().map_or(look, |t| t.min(look))
+        [self.next_reveal(), self.offer_ends()].into_iter().flatten().fold(look, Instant::min)
     }
     /// Looks for changes made by agents or other programs. The interface calls this when `next_tick` comes round.
     pub fn tick(&mut self) {
@@ -1592,6 +1632,7 @@ impl App {
             return;
         }
         self.check_files();
+        self.tools_tick();
         self.next_look = Instant::now() + LOOK;
         if self.repo.is_none() {
             return;

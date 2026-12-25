@@ -143,7 +143,7 @@ impl Desk {
         app.size = (220, 60);
         app.press(Key::Enter.into());
         let (tx, rx) = channel();
-        let runner = Runner::new(d.into(), Some(repo), app.grammars.clone(), move |e| drop(tx.send(e)));
+        let runner = Runner::new(d.into(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
         Desk { app, runner, rx, screen: Screen::new(TestBackend::new(220, 60)).unwrap() }
     }
     fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) -> Duration {

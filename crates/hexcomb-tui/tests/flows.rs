@@ -84,7 +84,7 @@ impl Desk {
             Keymap::default(),
         );
         app.size = (200, 56);
-        let mut d = Desk { bench: Bench::new(home.clone(), Some(repo), app.grammars.clone()), top, home, app };
+        let mut d = Desk { bench: Bench::new(home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone()), top, home, app };
         if trust && d.app.dialog.is_some() {
             d.keys("Enter")
         }
@@ -1501,7 +1501,7 @@ fn syntax_errors_show_up_while_typing_and_old_ones_step_back() {
     d.caret("src/tree.rs", 4, 13);
     assert_eq!(d.app.mistakes(), 0);
     d.keys("Backspace");
-    assert_eq!((d.app.mistakes(), d.app.mistake_here().as_deref()), (1, Some("This “(” is never closed")));
+    assert_eq!((d.app.mistakes(), d.app.mistake_here().map(|w| w.what).as_deref()), (1, Some("This “(” is never closed")));
     assert!(d.screen().contains("✗ 1 error F2") && d.screen().contains("✗ This “(” is never closed"), "{}", d.screen());
     d.keys("Ctrl+Home F2");
     assert_eq!(d.place(), ("src/tree.rs".into(), 4, 10));
@@ -1514,7 +1514,7 @@ fn syntax_errors_show_up_while_typing_and_old_ones_step_back() {
     d.look();
     d.caret("src/odd.rs", 2, 1);
     assert_eq!(d.app.mistakes(), 0);
-    assert!(d.app.mistake_here().unwrap().contains("in the last commit"));
+    assert!(d.app.mistake_here().unwrap().what.contains("in the last commit"));
     d.keys("Ctrl+Home F2");
     assert_eq!(d.place().1, 2, "but it can still be found");
 }
@@ -1536,7 +1536,7 @@ fn a_file_that_an_agent_broke_stands_out() {
         d.keys("F8")
     }
     d.keys("Home F2");
-    assert_eq!(d.app.mistake_here().as_deref(), Some("This “{” is never closed"));
+    assert_eq!(d.app.mistake_here().map(|w| w.what).as_deref(), Some("This “{” is never closed"));
     assert!(d.screen().contains("✗ This “{” is never closed"));
 }
 
@@ -1605,7 +1605,7 @@ fn long_lines() -> Desk {
     let term = Terminal { every_key: true, ..Terminal::default() };
     d.app = App::new(far.clone(), Some(repo.clone()), Some(d.top.join("far-notes")), term, Keymap::default());
     d.app.size = (160, 40);
-    d.bench = Bench::new(far, Some(repo), d.app.grammars.clone());
+    d.bench = Bench::new(far, Some(repo), d.app.grammars.clone(), d.app.toolbox.clone());
     if d.app.dialog.is_some() {
         d.keys("Enter")
     }
@@ -1969,7 +1969,7 @@ fn threads_deliver_everything_and_stop_when_asked() {
     let mut app = App::new(d.home.clone(), Some(repo.clone()), Some(d.top.join("notes")), Terminal::default(), Keymap::default());
     app.size = (200, 56);
     let (tx, rx) = channel();
-    let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), move |e| drop(tx.send(e)));
+    let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
     let started = Instant::now();
     let mut n = 0;
     let done = |a: &App| {

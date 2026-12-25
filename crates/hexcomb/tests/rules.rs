@@ -22,7 +22,9 @@ fn uses(name: &str) -> BTreeSet<(String, String)> {
 #[test]
 fn nothing_below_the_interface_knows_about_a_screen() {
     let has = |c: &str, what: &str| uses(c).iter().any(|p| p.0 == what);
-    for c in ["hexcomb-app", "hexcomb-code", "hexcomb-review", "hexcomb-git", "hexcomb-search", "hexcomb-text", "hexcomb-diff"] {
+    for c in
+        ["hexcomb-app", "hexcomb-tools", "hexcomb-code", "hexcomb-review", "hexcomb-git", "hexcomb-search", "hexcomb-text", "hexcomb-diff"]
+    {
         for screen in ["ratatui", "ratatui-core", "crossterm", "gpui", "winit", "wgpu", "hexcomb-tui"] {
             assert!(!has(c, screen), "{c} must not depend on {screen}");
         }
