@@ -20,124 +20,268 @@ param(
 function Install-Hexcomb {
     param([string]$Version, [string]$To, [switch]$Uninstall)
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue' # Drawing progress makes older PowerShell download very slowly.
-    if (-not $To) { $To = Join-Path $env:LOCALAPPDATA 'Programs\Hexcomb' }
-    $To = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
-    $exe = Join-Path $To 'hexcomb.exe'
-    $short = Join-Path $To 'hxc.exe'
-    # Windows' own functions do this, because the commands for it are missing when Command Prompt was started from a
-    # newer PowerShell.
-    function Get-Sum([string]$File) {
-        $stream = [IO.File]::Open($File, 'Open', 'Read', 'Read, Delete')
-        try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-', '' }
-        finally { $stream.Dispose() }
-    }
-    # The short name is a second name for the very same file. Anything else called hxc belongs to someone else.
-    $ours = (Test-Path $short) -and (Test-Path $exe) -and (Get-Sum $short) -eq (Get-Sum $exe)
 
-    # The user's own PATH, with names such as %USERPROFILE% left as they are.
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
-    $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
-    $folders = $path -split ';'
-    function Save-Path([string]$New) {
-        $key.SetValue('Path', $New, $kind)
-        # This also tells Windows, so that new windows know about it.
-        [Environment]::SetEnvironmentVariable('HexcombInstaller', '1', 'User')
-        [Environment]::SetEnvironmentVariable('HexcombInstaller', $null, 'User')
+    # ---- What people see ----
+    # Someone who watches a window gets a display with progress. Scripts and logs get a few plain lines.
+    # HEXCOMB_SHOW=always is for testing the display where there is no window.
+    $forced = $env:HEXCOMB_SHOW -eq 'always'
+    $rich = $forced -or ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected)
+    $state = @{ Named = $Version -replace '^v', ''; Changed = $false; Notes = @() }
+    # This file has only plain letters, because older PowerShell garbles anything else. So these signs are made from numbers.
+    # The font of the classic window lacks some that Windows Terminal has.
+    $modern = $forced -or $env:WT_SESSION
+    $sign = if ($modern) { @{ Logo = [char]0x2B22; Done = [char]0x2713; Bad = [char]0x2717; Full = [char]0x2501; Rest = [char]0x2500 } }
+    else { @{ Logo = [char]0x2666; Done = [char]0x221A; Bad = 'x'; Full = [char]0x2588; Rest = [char]0x2591 } }
+    $turns = if ($modern) { 0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [char]$_ } }
+    else { '|', '/', '-', '\' }
+    $width = try { [Console]::WindowWidth } catch { 80 }
+    if ($width -lt 20) { $width = 80 }
+    # Something is done: in the display with something quieter behind it, or as a plain line if there is one.
+    function Write-Done([string]$Text, [string]$More, [string]$Plain) {
+        if ($rich) {
+            Clear-Line
+            Write-Host "  $($sign.Done) " -ForegroundColor Green -NoNewline
+            Write-Host $Text -NoNewline
+            Write-Host $(if ($More) { "  $More" }) -ForegroundColor DarkGray
+        }
+        elseif ($Plain) { Write-Host $Plain }
+    }
+    function Clear-Line { Write-Host "`r$(' ' * ($width - 1))`r" -NoNewline }
+    # Something to know. The display keeps it for the end.
+    function Write-Note([string]$Text) {
+        if ($rich) { $state.Notes += $Text } else { Write-Host "Note: $Text" }
+    }
+    function Write-Progress-Line([int]$Turn, [long]$Now, [long]$Whole) {
+        $label = "Downloading Hexcomb$(if ($state.Named) { ' ' + $state.Named })"
+        $size = if ($Whole -gt 0) { '{0:0.0} of {1:0.0} MB' -f ($Now / 1e6), ($Whole / 1e6) } else { '{0:0.0} MB' -f ($Now / 1e6) }
+        $room = [Math]::Min(28, $width - $label.Length - $size.Length - 10)
+        Write-Host "`r  $($turns[$Turn % $turns.Count]) " -ForegroundColor Yellow -NoNewline
+        Write-Host "$label  " -NoNewline
+        if ($Whole -gt 0 -and $room -ge 8) {
+            $full = [int][Math]::Floor($room * [Math]::Min($Now, $Whole) / $Whole)
+            Write-Host ([string]$sign.Full * $full) -ForegroundColor Yellow -NoNewline
+            Write-Host "$([string]$sign.Rest * ($room - $full))  " -ForegroundColor DarkGray -NoNewline
+        }
+        Write-Host "$size " -ForegroundColor DarkGray -NoNewline
     }
 
-    if ($Uninstall) {
-        if ($ours) { Remove-Item $short }
-        if (Test-Path $exe) {
-            Remove-Item $exe
-            Write-Host "Removed $exe"
-            if (-not (Get-ChildItem $To -Force)) { Remove-Item $To }
-        }
-        else { Write-Host "Hexcomb is not in $To" }
-        if ($folders -contains $To) {
-            # Everything else stays exactly as it is, even an empty entry.
-            $us = [regex]::Escape($To)
-            Save-Path ($path -replace "(?<=^|;)$us;", '' -replace ";?(?<=^|;)$us$", '')
-            Write-Host 'Took it out of your PATH'
-        }
-        $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
-        # Hexcomb had downloaded these by itself, so it also takes them away again.
-        foreach ($part in 'grammars', 'tools') {
-            $folder = Join-Path $notes $part
-            if (Test-Path $folder) {
-                Remove-Item $folder -Recurse -Force
-                Write-Host "Removed the $part in $notes"
+    # ---- What it does ----
+    # Gets a file, and shows how far it is if someone is watching.
+    function Get-File([string]$Url, [string]$Out, [bool]$Show) {
+        $safe = $Url -like 'https:*'
+        try {
+            for ($hop = 0; ; $hop++) {
+                $ask = [Net.WebRequest]::Create($Url)
+                $ask.UserAgent = 'hexcomb-installer'
+                $ask.Timeout = 30000
+                $ask.ReadWriteTimeout = 60000 # For a connection that falls silent halfway.
+                $ask.AllowAutoRedirect = $false # GitHub's address for the latest version names it, so it is worth a look.
+                $answer = $ask.GetResponse()
+                $next = $answer.Headers['Location']
+                if (-not $next) { break }
+                $answer.Close()
+                if ($next -match '/releases/download/v([0-9A-Za-z.-]+)/') { $state.Named = $Matches[1] }
+                $Url = (New-Object Uri ([Uri]$Url), $next).AbsoluteUri
+                if ($hop -ge 8 -or ($safe -and $Url -notlike 'https:*')) { throw 'the address leads nowhere' }
+            }
+            try {
+                $in = $answer.GetResponseStream()
+                $file = [IO.File]::Create($Out)
+                $some = New-Object byte[] 65536
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                $drawn = -1000
+                for ($turn = 0; ($n = $in.Read($some, 0, $some.Length)) -gt 0; ) {
+                    $file.Write($some, 0, $n)
+                    # Drawing takes longer than downloading, so this happens only now and then.
+                    if ($Show -and $clock.ElapsedMilliseconds - $drawn -ge 100) {
+                        $drawn = $clock.ElapsedMilliseconds
+                        Write-Progress-Line ($turn++) $file.Length $answer.ContentLength
+                    }
+                }
+                if ($answer.ContentLength -gt 0 -and $file.Length -ne $answer.ContentLength) { throw 'the connection broke off' }
+            }
+            finally {
+                if ($file) { $file.Dispose() }
+                $answer.Close()
             }
         }
-        if (Test-Path $notes) { Write-Host "Your review marks and comments are still in $notes" }
-        return
-    }
-
-    # This program may run in emulation, so ask about the computer and not about the program.
-    $cpu = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
-    $target = switch ($cpu) {
-        'AMD64' { 'x86_64-pc-windows-msvc' }
-        'ARM64' { 'aarch64-pc-windows-msvc' }
-        default { throw "Hexcomb was not installed: there is no ready-made version for a $cpu processor." }
-    }
-    $Version = $Version -replace '^v', ''
-    if ($Version -and $Version -notmatch '^[0-9A-Za-z.-]+$') { throw "Hexcomb was not installed: $Version is not a version." }
-    # HEXCOMB_FROM is for testing the installer before a release.
-    $from = if ($env:HEXCOMB_FROM) { $env:HEXCOMB_FROM } else { 'https://github.com/engrmnaveed/hexcomb/releases' }
-    $from = if ($Version) { "$from/download/v$Version" } else { "$from/latest/download" }
-    $file = "hexcomb-$target.zip"
-
-    $temp = Join-Path ([IO.Path]::GetTempPath()) "hexcomb-$([guid]::NewGuid())"
-    New-Item -ItemType Directory $temp | Out-Null
-    try {
-        Write-Host "Downloading Hexcomb $(if ($Version) { $Version } else { '(latest version)' }) for $target"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 # TLS 1.2
-        foreach ($f in $file, "$file.sha256") {
-            try { Invoke-WebRequest "$from/$f" -OutFile (Join-Path $temp $f) -UseBasicParsing }
-            catch { throw "Hexcomb was not installed: $from/$f could not be downloaded." }
-        }
-        $want = ((Get-Content (Join-Path $temp "$file.sha256") -Raw) -split '\s+')[0]
-        $got = Get-Sum (Join-Path $temp $file)
-        if ($want -ne $got) { throw 'Hexcomb was not installed: the download is damaged. Please try again.' }
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $temp $file), (Join-Path $temp 'new'))
-        $new = Join-Path $temp 'new\hexcomb.exe'
-        $is = & $new --version
-        if ($LASTEXITCODE -ne 0) { throw "Hexcomb was not installed: the program doesn't run on this computer." }
-
-        New-Item -ItemType Directory $To -Force | Out-Null
-        # Windows can't replace a program that is running, but it can move it aside.
-        Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
-        foreach ($f in @($exe) + @($short | Where-Object { $ours })) {
-            if (Test-Path $f) { Move-Item $f (Join-Path $To "hexcomb.old-$([guid]::NewGuid())") }
-        }
-        Copy-Item $new $exe
-        Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
-        Write-Host "Installed $is in $To"
-        $start = 'hexcomb'
-        if ((Test-Path $short) -or (Get-Command hxc -ErrorAction SilentlyContinue)) {
-            Write-Host 'Note: hxc, the short name for Hexcomb, already means something else here, so it was left alone.'
-        }
-        else {
-            try { New-Item -ItemType HardLink -Path $short -Target $exe | Out-Null; $start = 'hexcomb, or hxc for short' } catch { }
+        catch {
+            # Did the server say no, or was there no answer at all?
+            for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [Net.WebException] -and $e.Response) { $no = $true } }
+            if (-not $no) { throw "it can't reach github.com. Are you connected to the internet?" }
+            if ($Version) { throw "version $Version could not be downloaded. All versions are at https://github.com/engrmnaveed/hexcomb/releases" }
+            throw 'the program could not be downloaded. Please try again in a few minutes.'
         }
     }
-    finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
+    function Invoke-Install {
+        if (-not $To) { $To = Join-Path $env:LOCALAPPDATA 'Programs\Hexcomb' }
+        $To = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To).TrimEnd('\')
+        $exe = Join-Path $To 'hexcomb.exe'
+        $short = Join-Path $To 'hxc.exe'
+        # Windows' own functions do this, because the commands for it are missing when Command Prompt was started from a
+        # newer PowerShell.
+        function Get-Sum([string]$File) {
+            $stream = [IO.File]::Open($File, 'Open', 'Read', 'Read, Delete')
+            try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-', '' }
+            finally { $stream.Dispose() }
+        }
+        # The short name is a second name for the very same file. Anything else called hxc belongs to someone else.
+        $ours = (Test-Path $short) -and (Test-Path $exe) -and (Get-Sum $short) -eq (Get-Sum $exe)
 
-    if ($folders -notcontains $To) {
-        Save-Path $(if ($path -eq '') { $To } elseif ($path.EndsWith(';')) { "$path$To;" } else { "$path;$To" })
-        Write-Host 'Added it to your PATH'
-    }
-    if (($env:Path -split ';') -notcontains $To) { $env:Path = "$env:Path;$To" }
+        # The user's own PATH, with names such as %USERPROFILE% left as they are.
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
+        $folders = $path -split ';'
+        function Save-Path([string]$New) {
+            $key.SetValue('Path', $New, $kind)
+            # This also tells Windows, so that new windows know about it.
+            [Environment]::SetEnvironmentVariable('HexcombInstaller', '1', 'User')
+            [Environment]::SetEnvironmentVariable('HexcombInstaller', $null, 'User')
+        }
 
-    $first = Get-Command hexcomb -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($first -and $first.Source -ne $exe) { Write-Host "Note: another copy at $($first.Source) may start instead of this one." }
-    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $git) { Write-Host 'Note: Hexcomb needs Git 2.38 or newer, and Git is not installed yet: https://git-scm.com/download/win' }
-    elseif ((& $git.Source --version) -match '(\d+)\.(\d+)' -and [version]"$($Matches[1]).$($Matches[2])" -lt [version]'2.38') {
-        Write-Host "Note: Hexcomb needs Git 2.38 or newer. This computer has $($Matches[0])."
+        if ($Uninstall) {
+            if ($ours) { Remove-Item $short }
+            if (Test-Path $exe) {
+                Remove-Item $exe
+                Write-Done "Removed Hexcomb from $To" '' "Removed $exe"
+                if (-not (Get-ChildItem $To -Force)) { Remove-Item $To }
+            }
+            else { Write-Done "Hexcomb is not in $To" '' "Hexcomb is not in $To" }
+            if ($folders -contains $To) {
+                # Everything else stays exactly as it is, even an empty entry.
+                $us = [regex]::Escape($To)
+                Save-Path ($path -replace "(?<=^|;)$us;", '' -replace ";?(?<=^|;)$us$", '')
+                Write-Done 'Took it out of your PATH' '' 'Took it out of your PATH'
+            }
+            $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
+            # Hexcomb had downloaded these by itself, so it also takes them away again.
+            foreach ($part in 'grammars', 'tools') {
+                $folder = Join-Path $notes $part
+                if (Test-Path $folder) {
+                    Remove-Item $folder -Recurse -Force
+                    Write-Done "Removed the $part it had downloaded" '' "Removed the $part in $notes"
+                }
+            }
+            if ($rich) {
+                Write-Host "`n  Hexcomb is gone. Thank you for trying it."
+                if (Test-Path $notes) { Write-Host "  Your review marks and comments are still in $notes" }
+                Write-Host
+            }
+            elseif (Test-Path $notes) { Write-Host "Your review marks and comments are still in $notes" }
+            return
+        }
+
+        # This program may run in emulation, so ask about the computer and not about the program.
+        $cpu = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+        $target = switch ($cpu) {
+            'AMD64' { 'x86_64-pc-windows-msvc' }
+            'ARM64' { 'aarch64-pc-windows-msvc' }
+            default { throw "there is no ready-made version for a $cpu processor." }
+        }
+        $Version = $Version -replace '^v', ''
+        if ($Version -and $Version -notmatch '^[0-9A-Za-z.-]+$') { throw "$Version is not a version." }
+        # HEXCOMB_FROM is for testing the installer before a release.
+        $from = if ($env:HEXCOMB_FROM) { $env:HEXCOMB_FROM } else { 'https://github.com/engrmnaveed/hexcomb/releases' }
+        $from = if ($Version) { "$from/download/v$Version" } else { "$from/latest/download" }
+        $file = "hexcomb-$target.zip"
+
+        $temp = Join-Path ([IO.Path]::GetTempPath()) "hexcomb-$([guid]::NewGuid())"
+        New-Item -ItemType Directory $temp | Out-Null
+        try {
+            Write-Done "Your computer: Windows on an $(if ($cpu -eq 'ARM64') { 'ARM' } else { 'Intel or AMD' }) processor"
+            if (-not $rich) { Write-Host "Downloading Hexcomb $(if ($Version) { $Version } else { '(latest version)' }) for $target" }
+            $was = try { if (Test-Path $exe) { ((& $exe --version) -split ' ')[1] } } catch { }
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 # TLS 1.2
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Get-File "$from/$file" (Join-Path $temp $file) $rich
+            $size = (Get-Item (Join-Path $temp $file)).Length / 1e6
+            $took = [Math]::Max(1, [int]$clock.Elapsed.TotalSeconds)
+            Write-Done "Downloaded Hexcomb$(if ($state.Named) { ' ' + $state.Named })" ('{0:0.0} MB in {1} s' -f $size, $took)
+            Get-File "$from/$file.sha256" (Join-Path $temp "$file.sha256") $false
+            $want = ((Get-Content (Join-Path $temp "$file.sha256") -Raw) -split '\s+')[0]
+            $got = Get-Sum (Join-Path $temp $file)
+            if ($want -ne $got) { throw 'the download is damaged. Please try again.' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $temp $file), (Join-Path $temp 'new'))
+            $new = Join-Path $temp 'new\hexcomb.exe'
+            $is = & $new --version
+            if ($LASTEXITCODE -ne 0) { throw "the program doesn't run on this computer." }
+            Write-Done 'Checked that nothing is missing or damaged'
+
+            New-Item -ItemType Directory $To -Force | Out-Null
+            # Windows can't replace a program that is running, but it can move it aside.
+            $state.Changed = $true
+            Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
+            foreach ($f in @($exe) + @($short | Where-Object { $ours })) {
+                if (Test-Path $f) { Move-Item $f (Join-Path $To "hexcomb.old-$([guid]::NewGuid())") }
+            }
+            Copy-Item $new $exe
+            Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
+            $number = ($is -split ' ')[1]
+            if (-not $was) { Write-Done "Installed in $To" '' "Installed $is in $To" }
+            elseif ($was -eq $number) { Write-Done "Put version $number in place again" 'you had it already' "Installed $is in $To" }
+            else { Write-Done "Updated from $was to $number" "in $To" "Installed $is in $To" }
+            $start = 'hexcomb'
+            if ((Test-Path $short) -or (Get-Command hxc -ErrorAction SilentlyContinue)) {
+                Write-Note 'hxc, the short name for Hexcomb, already means something else here, so it was left alone.'
+            }
+            else {
+                try { New-Item -ItemType HardLink -Path $short -Target $exe | Out-Null; $start = 'hxc' } catch { }
+            }
+        }
+        finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
+
+        $added = $folders -notcontains $To
+        if ($added) {
+            Save-Path $(if ($path -eq '') { $To } elseif ($path.EndsWith(';')) { "$path$To;" } else { "$path;$To" })
+            Write-Done 'New windows will find it' 'added to your PATH' 'Added it to your PATH'
+        }
+        if (($env:Path -split ';') -notcontains $To) { $env:Path = "$env:Path;$To" }
+
+        $first = Get-Command hexcomb -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($first -and $first.Source -ne $exe) { Write-Note "another copy at $($first.Source) may start instead of this one." }
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $git) { Write-Note 'Hexcomb needs Git 2.38 or newer, and Git is not installed yet: https://git-scm.com/download/win' }
+        elseif ((& $git.Source --version) -match '(\d+)\.(\d+)' -and [version]"$($Matches[1]).$($Matches[2])" -lt [version]'2.38') {
+            Write-Note "Hexcomb needs Git 2.38 or newer. This computer has $($Matches[0])."
+        }
+        # The command for Command Prompt runs in a PowerShell of its own, so that window doesn't know the new PATH yet.
+        $elsewhere = $added -and [Environment]::CommandLine -match 'hexcomb\.ps1'
+        if (-not $rich) {
+            $start = if ($start -eq 'hxc') { 'hexcomb, or hxc for short' } else { $start }
+            Write-Host "`nTo start, $(if ($elsewhere) { 'open a new window, ' })go to a project and run: $start"
+            return
+        }
+        Write-Host "`n  $($sign.Logo) " -ForegroundColor Yellow -NoNewline
+        Write-Host "Hexcomb $number is ready"
+        $here = $first -and $git -and (Test-Path .git)
+        Write-Host "  $(if ($elsewhere) { 'Open a new window, go to one of your projects and type:' }
+            elseif ($here) { 'To open the project you are in, type:' } else { 'Go to one of your projects and type:' })"
+        Write-Host "`n      $start`n" -ForegroundColor Yellow
+        $page = 'https://github.com/engrmnaveed/hexcomb'
+        if (-not $was) { Write-Host '  Keys and guide: ' -ForegroundColor DarkGray -NoNewline; Write-Host $page }
+        elseif ($was -ne $number) { Write-Host '  What is new: ' -ForegroundColor DarkGray -NoNewline; Write-Host "$page/releases/tag/v$number" }
+        foreach ($n in $state.Notes) { Write-Host "`n  ! " -ForegroundColor Yellow -NoNewline; Write-Host $n -NoNewline }
+        Write-Host $(if ($state.Notes) { "`n" })
     }
-    Write-Host "`nTo start, go to a project and run: $start"
+
+    if ($rich) {
+        Write-Host "`n  $($sign.Logo) " -ForegroundColor Yellow -NoNewline
+        Write-Host 'Hexcomb'
+        Write-Host "  Review your coding agents' work, right in the terminal`n" -ForegroundColor DarkGray
+        if (-not $forced) { [Console]::CursorVisible = $false }
+    }
+    try { Invoke-Install }
+    catch {
+        $why = "$_"
+        if (-not $rich -or $forced) { throw "Hexcomb was not installed: $why" }
+        Clear-Line
+        Write-Host "  $($sign.Bad) Hexcomb was not installed" -ForegroundColor Red
+        Write-Host "    $($why.Substring(0, 1).ToUpper())$($why.Substring(1))"
+        if (-not $state.Changed) { Write-Host '    Nothing on your computer was changed.' -ForegroundColor DarkGray }
+        Write-Host
+    }
+    finally { if ($rich -and -not $forced) { [Console]::CursorVisible = $true } }
 }
 Install-Hexcomb -Version $Version -To $To -Uninstall:$Uninstall

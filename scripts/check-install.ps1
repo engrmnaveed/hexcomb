@@ -46,6 +46,14 @@ try {
     Assert 'says so when a version does not exist' ($said -match 'could not be downloaded') $said
     Assert 'keeps the working program after a failure' ((& $exe --version) -eq $is) $said
 
+    $env:HEXCOMB_SHOW = 'always'
+    $said = Invoke-Installer
+    Assert 'shows what happens' ($said -match '(?s)Your computer: .*Downloaded Hexcomb.*Checked that.* is ready.*hxc') $said
+    Assert 'says that nothing new came' ($said -match 'you had it already') $said
+    $said = Get-Failure { Invoke-Installer -Source "$From/damaged" }
+    Assert 'refuses a damaged download with the display too' ($said -match 'damaged') $said
+    $env:HEXCOMB_SHOW = $null
+
     # Only where nobody uses Hexcomb, as on a test machine.
     $notes = Join-Path $env:LOCALAPPDATA 'Hexcomb'
     $try = -not (Test-Path $notes)
@@ -92,5 +100,6 @@ try {
 finally {
     if ((Read-UserPath) -cne $original) { Write-UserPath $original }
     $env:HEXCOMB_FROM = $null
+    $env:HEXCOMB_SHOW = $null
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
