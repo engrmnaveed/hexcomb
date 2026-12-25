@@ -15,6 +15,9 @@ flowchart TD
     APP --> SEARCH["hexcomb-search<br/>file names, file contents"]
     APP --> TEXT["hexcomb-text<br/>editing, syntax colours"]
     APP --> CODE["hexcomb-code<br/>definitions, usages, outlines, syntax errors"]
+    APP --> TOOLS["hexcomb-tools<br/>the languages' own tools"]
+    TOOLS --> SEARCH
+    TOOLS --> TEXT
     CODE --> SEARCH
     CODE --> TEXT
     REVIEW --> DIFF["hexcomb-diff<br/>line and word changes"]
@@ -30,7 +33,7 @@ flowchart TD
 3. Slow work, such as reading history or searching, runs as a **background job** on a small, fixed number of threads. Jobs send results back in pieces and can be cancelled.
 4. The interface draws only what is visible.
 
-There are eight background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. We add an async runtime only if language servers or agent connections turn out to need one.
+There are nine background threads, one for each kind of work, using plain channels. A newer question replaces an older one of the same kind, so fast scrolling never builds up a queue. The languages' own tools need no async runtime either: each has one thread that writes to it and one that listens.
 
 To notice what agents change, Hexcomb looks at the project every three seconds. If a look takes long, it waits longer before the next one, so this never takes more than about 5% of the time.
 
@@ -141,11 +144,17 @@ It was just as quick with only 600 MB of the 4 GB left. **This says nothing abou
 
 The memory limits run on Linux and Windows for every change. Our speed targets for a 4 GB machine are to be ready in half a second and to answer a key within 50 milliseconds. They need a real machine to check, because shared test servers are too uneven for timing.
 
-### Language servers are the real risk
+### The languages' own tools
 
 They run as separate programs, and they can use far more memory than Hexcomb itself. One OpenIDEA user [reported a TypeScript server reaching 7.7 GB](https://github.com/l0ng-ai/openidea/issues/8830) in a single project. [Our own measurements](code-intelligence.md) range from 160 MB for TypeScript to 1.9 GB for Rust.
 
-When they arrive, they will start only when needed, show their memory use, stop when idle, and stay off by default on machines with little memory.
+So they are off until the user says yes, start only when a file needs them, show their memory at the top of the screen, and stop when nobody is there. A tool that takes more than half of the computer's memory is stopped for good.
+
+**Hexcomb asks, and they answer.** We use the common protocol for such tools (LSP), but only its questions: errors, definition and usages. Nothing pushes itself in between, so a tool can be slow or crash without holding anything up. Tools may not change files.
+
+**They don't look at the disk by themselves,** so Hexcomb tells them what agents changed, about once a second. Only text that isn't saved yet comes from Hexcomb, and everything else from the disk.
+
+**An older TypeScript project keeps its own rules.** The tool is TypeScript 7, which has stricter defaults and dropped some settings. For projects on an older version, Hexcomb hands it the settings with the old meaning written out, in memory only. Without that, correct code would be full of errors.
 
 ## Safety
 
@@ -155,6 +164,7 @@ When they arrive, they will start only when needed, show their memory use, stop 
 - **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to the state folder before a result replaces it.
 - **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
 - **No usage tracking,** and no network access unless the user starts it, with one exception: the grammar for a language that Hexcomb doesn't have. It says so when that happens, and the user can turn it off.
+- **Tools of a language need two yeses:** the project must be trusted, and the user must want the tool. Hexcomb looks for a tool in the project without running anything, and never uses one from a folder without Git. Downloads come from the tool's own makers. Their addresses and checksums are part of Hexcomb.
 
 ## How agents build it
 

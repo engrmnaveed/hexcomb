@@ -3,6 +3,7 @@ use crate::{
     disk,
     fetch::Shop,
     leads::{self, Ask},
+    tools::{Checked, Order, Toolbox},
 };
 use hexcomb_code::{Answer, Grammars, Item, Mistake, Place};
 use hexcomb_diff::{Change, Merge, changes};
@@ -12,6 +13,7 @@ use hexcomb_git::{
 use hexcomb_review::{Print, prints};
 use hexcomb_search::{Hit, Names, Query, Total};
 use hexcomb_text::{Colours, Language, Pack, Text};
+use hexcomb_tools::{Found, Tool};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
@@ -79,6 +81,8 @@ pub enum Job {
         shop: Arc<Shop>,
         stop: Arc<AtomicBool>,
     },
+    /// Something to do with a language's own tool.
+    Tool(Order),
     Act(Act),
 }
 
@@ -238,8 +242,20 @@ pub enum Event {
         millis: u64,
     },
     Found(Filter, Result<Graph, String>),
-    /// Every file of the project, and the grammars they need that aren't part of Hexcomb.
-    Files(Names, Vec<Pack>),
+    /// Every file of the project, the grammars they need that aren't part of Hexcomb, and the tools they could use.
+    Files(Names, Vec<Pack>, Vec<Tool>),
+    /// The tools that are on this computer already, and how much memory it has.
+    Sought(Vec<(Tool, Option<Found>)>, Option<u64>),
+    /// How much of a tool has arrived, in bytes.
+    Getting(Tool, u64),
+    Got(Tool, Result<(), String>),
+    Started(Tool, PathBuf, Result<Found, String>),
+    /// What a tool says about a file.
+    Checked(Box<Checked>),
+    /// A tool ended by itself, and why.
+    Lost(Tool, String),
+    /// Other packages are installed now.
+    Packages(Tool),
     /// How much of a grammar has arrived, in bytes.
     Fetching(Pack, u64),
     Fetched(Pack, Result<(), String>),
@@ -264,8 +280,8 @@ pub enum Event {
     },
     /// Where a name leads.
     Answered(u64, String, Answer),
-    /// Places where a name is used, as they are found.
-    Uses(u64, String, Vec<Place>),
+    /// Places where a name is used, as they are found. `true` if a tool found them, so there is no doubt.
+    Uses(u64, String, Vec<Place>, bool),
     /// That was all, or, if `true`, there are more than anyone wants to see.
     Used(u64, bool),
     Done(Act, Result<String, String>),
@@ -285,6 +301,7 @@ pub struct Bench {
     pub root: PathBuf,
     pub repo: Option<Repo>,
     pub grammars: Arc<Grammars>,
+    pub toolbox: Arc<Toolbox>,
     /// Fingerprints of files that have not changed since the last look.
     known: Known,
 }
@@ -305,8 +322,8 @@ fn state(refs: &[Ref], head: &Head) -> u64 {
 }
 
 impl Bench {
-    pub fn new(root: PathBuf, repo: Option<Repo>, grammars: Arc<Grammars>) -> Self {
-        Bench { root, repo, grammars, known: HashMap::new() }
+    pub fn new(root: PathBuf, repo: Option<Repo>, grammars: Arc<Grammars>, toolbox: Arc<Toolbox>) -> Self {
+        Bench { root, repo, grammars, toolbox, known: HashMap::new() }
     }
 
     pub fn run(&mut self, job: Job, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) {
@@ -316,7 +333,8 @@ impl Bench {
                 let mut packs: Vec<Pack> = names.iter().filter_map(|n| Language::of(n)?.pack()).collect();
                 packs.sort();
                 packs.dedup();
-                return send(Event::Files(names, packs));
+                let tools = Toolbox::wanted(&names);
+                return send(Event::Files(names, packs, tools));
             }
             Job::Fetch { pack, shop, stop } => {
                 let r = match self.grammars.program(pack) {
@@ -350,7 +368,8 @@ impl Bench {
                 }
                 return;
             }
-            Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, send),
+            Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, &self.toolbox, send),
+            Job::Tool(o) => return self.toolbox.run(o, send),
             _ => {}
         }
         let Some(repo) = self.repo.clone() else { return };
@@ -423,7 +442,7 @@ impl Bench {
                     send(Event::Done(act, r))
                 }
             }
-            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) | Job::Fetch { .. } => {}
+            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
         }
     }
 
@@ -813,7 +832,7 @@ pub struct Runner {
     lanes: Vec<Arc<Lane>>,
 }
 
-const LANES: usize = 8;
+const LANES: usize = 9;
 
 fn lane(j: &Job) -> usize {
     match j {
@@ -824,7 +843,8 @@ fn lane(j: &Job) -> usize {
         Job::Colour { .. } => 4,
         Job::Act(_) => 5,
         Job::Ask(_) => 6,
-        Job::Fetch { .. } => 7,
+        Job::Fetch { .. } | Job::Tool(Order::Get(..)) => 7,
+        Job::Tool(_) => 8,
     }
 }
 /// Jobs with the same number replace each other. The rest all run.
@@ -839,15 +859,21 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
         Job::Ask(_) => Some(8),
-        Job::Ignored | Job::Colour { .. } | Job::Act(_) | Job::Fetch { .. } => None,
+        Job::Ignored | Job::Colour { .. } | Job::Act(_) | Job::Fetch { .. } | Job::Tool(_) => None,
     }
 }
 
 impl Runner {
-    pub fn new(root: PathBuf, repo: Option<Repo>, grammars: Arc<Grammars>, send: impl Fn(Event) + Send + Sync + Clone + 'static) -> Self {
+    pub fn new(
+        root: PathBuf,
+        repo: Option<Repo>,
+        grammars: Arc<Grammars>,
+        toolbox: Arc<Toolbox>,
+        send: impl Fn(Event) + Send + Sync + Clone + 'static,
+    ) -> Self {
         let lanes: Vec<Arc<Lane>> = (0..LANES).map(|_| Arc::default()).collect();
         for l in &lanes {
-            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone(), grammars.clone()));
+            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone(), grammars.clone(), toolbox.clone()));
             std::thread::spawn(move || {
                 while let Some((job, stop)) = l.next() {
                     bench.run(job, &stop, &send)

@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The languages' own tools come next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript and Python are built, and come with the version after it. PHP is next.*
 
 ## What it is for
 
@@ -143,7 +143,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 
 1. **The built-in level, for all programming languages inside Hexcomb.** Built.
 2. **Grammars that arrive when needed,** with the line that shows what is loading. Built.
-3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds.
+3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds. Built.
 4. **PHP**, for the same reason, once we have measured it ourselves.
 5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.
 6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project.
@@ -157,9 +157,23 @@ You never have to know that a tool exists, or look for it.
 - **Hexcomb notices the languages by itself,** from the names of the files, and only after the project is on the screen.
 - **It makes one offer for the whole project,** not one for each language. The offer says what you get, how large the download is, who makes it and how much memory to expect. If the tool is already on the computer, it says that no download is needed. If the computer is probably too small for it, it says that too.
 - **The offer never blocks you.** You can go on reading and answer later.
-- **If you say no, it doesn't ask again in that project.** A short entry stays in the bottom line, always in view, such as `Python tool: off`. One key or one click brings the offer back.
+- **If you say no, it doesn't ask again in that project.** A short entry stays at the top of the screen, always in view, such as `Python tool: off`. One click, or **Ctrl+N, then L**, brings the offer back.
 - **The same entry then shows what the tool is doing:** off, loading, ready, or stopped to save memory.
 - **In a project you don't trust, there is no offer.** The entry says that the project must be trusted first.
+
+## What the tools for TypeScript and Python say
+
+**A mark on correct code is worse than no mark,** so we checked what both say about code that is known to work.
+
+| | What we checked | False errors |
+|---|---|---|
+| **TypeScript 7** | A private web app that uses version 5.9, 49 files with 28,000 lines | None, the same as the project's own compiler |
+| **ty** | Four packages by other people and a part of Python's own library, 93,000 lines | 10, and one warning in about 360 lines |
+
+- **TypeScript 7 is stricter by default than older versions,** and it dropped `baseUrl`. At first that gave false errors. Now Hexcomb tells it what the project's settings meant in the version it was written for.
+- **ty guesses a lot in code without types.** At first there were 642 false errors, most of them of the kind "this could be None". Guesses are now left out, and types that don't fit are only warnings. A project with settings of its own for ty gets everything.
+- **We take ty without ruff.** Ruff finds mostly matters of style, which agents and test servers already check, and it would double the download.
+- **What you download** is 11 MB for TypeScript and 15 MB for Python.
 
 ## Rules for the second level
 

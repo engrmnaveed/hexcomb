@@ -1,13 +1,15 @@
 //! Finding your way in code: where a name is defined and used, what a file contains, where it is broken, and the way back.
 use crate::{
-    App, Body, DiffLine, Doing, Field, Mode, Pane, Picking, Tab,
+    App, Body, DiffLine, Doing, Field, Mode, Pane, Picking, Tab, Toolbox,
     jobs::{Event, Job, MOST_HITS, Source},
     keys::{Cmd, Key, Press},
+    tools,
 };
 use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, is_code, wanted};
 use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_search::Names;
 use hexcomb_text::{Class, Language, clean, width};
+use hexcomb_tools::{Problem, Tool, Weight};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -31,6 +33,8 @@ pub struct Ask {
     pub usages: bool,
     /// The files that this work changed, if it isn't checked out anywhere. What Git has stored counts then.
     pub stored: Vec<FileChange>,
+    /// The language's own tool, if it runs for this folder.
+    pub tool: Option<Tool>,
     /// The files of the folder, if they are known already.
     pub files: Option<Arc<Names>>,
     pub stop: Arc<AtomicBool>,
@@ -54,7 +58,7 @@ pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Langua
 }
 
 /// Works out where a name leads. This reads files, so it runs in the background.
-pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, send: &(dyn Fn(Event) + Sync)) {
+pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolbox, send: &(dyn Fn(Event) + Sync)) {
     let Some(u) = g.under(&a.text, a.language, a.line, a.at) else {
         return send(Event::Answered(a.run, String::new(), Answer::Nowhere("There is no name here that leads anywhere".into())));
     };
@@ -101,6 +105,23 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, send: &(dyn Fn(
         all.into_inner().unwrap()
     };
 
+    // The language's own tool knows best. If it has no answer, names have to do.
+    let client = a.tool.and_then(|t| toolbox.running(t, &a.root)).filter(|_| a.stored.is_empty());
+    if let Some(c) = client {
+        if !a.usages && !defined_here {
+            if let Some(r) = tools::exact(&c, a, &name) {
+                return send(Event::Answered(a.run, name, r));
+            }
+        } else if let Some(all) = tools::exact_usages(&c, a, g, &name) {
+            let more = all.len() > MOST_HITS;
+            send(Event::Uses(a.run, name, all.into_iter().take(MOST_HITS).collect(), true));
+            return send(Event::Used(a.run, more));
+        }
+        if a.stop.load(Relaxed) {
+            return;
+        }
+    }
+
     if !a.usages && !defined_here {
         if let Some(l) = &u.local {
             return send(Event::Answered(a.run, name, Answer::Go(here(l.spot.line, l.spot.at.clone()), true)));
@@ -126,11 +147,11 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, send: &(dyn Fn(
 
     let own = u.local.as_ref().filter(|l| !l.member);
     let name = if defined_here || own.is_some() { name } else { wanted(&u).to_string() };
-    send(Event::Uses(a.run, name.clone(), vec![]));
+    send(Event::Uses(a.run, name.clone(), vec![], false));
     if let Some(l) = own {
         let mut v: Vec<Place> = g.uses_inside(&a.text, a.language, l).into_iter().map(|s| here(s.line, s.at)).collect();
         v.iter_mut().filter(|p| p.line == l.spot.line && p.at == l.spot.at).for_each(|p| p.defines = Some(Kind::Variable));
-        send(Event::Uses(a.run, name, v));
+        send(Event::Uses(a.run, name, v, false));
         return send(Event::Used(a.run, false));
     }
     // A member is always used through something, except in languages where its own type may leave that out.
@@ -141,7 +162,7 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, send: &(dyn Fn(
     let more = search(&name, false, MOST_HITS, &|mut v| {
         v.retain(|p| fits(p) || macros);
         if !v.is_empty() {
-            send(Event::Uses(a.run, name.clone(), v))
+            send(Event::Uses(a.run, name.clone(), v, false))
         }
     });
     if !a.stop.load(Relaxed) {
@@ -161,6 +182,8 @@ pub struct Leads {
     pub sel: usize,
     pub busy: bool,
     pub more: bool,
+    /// Whether a tool found them, so that each one really means this name.
+    pub exact: bool,
     pub(crate) run: u64,
     root: PathBuf,
     /// Where files come from that aren't in the folder.
@@ -270,9 +293,10 @@ impl App {
         let run = self.leads.run + 1;
         let stop: Arc<AtomicBool> = Arc::default();
         self.leads = Leads { run, usages, root: root.clone(), stored, changed: changed.clone(), stop: stop.clone(), ..Leads::default() };
+        let tool = self.tool_for(language, &root);
         let files = (root == self.root && self.names_ready).then(|| self.names.clone());
         self.begin(Doing::Ask, if usages { "Looking for usages" } else { "Looking for the definition" }, Some(stop.clone()));
-        self.jobs.push(Job::Ask(Box::new(Ask { run, root, path, text, language, line, at, usages, stored: changed, files, stop })))
+        self.jobs.push(Job::Ask(Box::new(Ask { run, root, path, text, language, line, at, usages, stored: changed, tool, files, stop })))
     }
 
     /// The names on the selected line of a comparison. Colours tell them from keywords, texts and remarks.
@@ -336,12 +360,13 @@ impl App {
             }
         }
     }
-    pub(crate) fn uses(&mut self, run: u64, name: String, more: Vec<Place>) {
+    pub(crate) fn uses(&mut self, run: u64, name: String, more: Vec<Place>, exact: bool) {
         if run != self.leads.run {
             return;
         }
         if self.leads.name.is_empty() {
             (self.leads.name, self.leads.usages, self.leads.busy) = (clean(&name), true, true);
+            self.leads.exact = exact;
             self.mode = Mode::Leads
         }
         let fresh = more.len();
@@ -499,31 +524,40 @@ impl App {
             *sel = here
         }
     }
-    /// The syntax errors in the open tab that matter: the lines on screen that have one.
+    /// The errors in the open tab that matter: the lines on screen that have one. Without errors, the warnings.
     fn broken_lines(&self) -> Vec<usize> {
-        match self.tab().map(|t| &t.body) {
-            Some(Body::File(f)) => {
+        let told = self.problems().map(|all| {
+            let worst = all.iter().map(|p| p.weight).min().filter(|w| *w != Weight::Unused);
+            all.iter().filter(|p| Some(p.weight) == worst).map(|p| p.line).collect::<Vec<_>>()
+        });
+        let mut lines = match self.tab().map(|t| &t.body) {
+            Some(Body::File(f)) => told.unwrap_or_else(|| {
                 // Older ones are worth a visit only if there is nothing newer.
                 let new = f.mistakes.iter().any(|m| !m.1);
                 f.mistakes.iter().filter(|m| !m.1 || !new).map(|m| m.0.line).collect()
-            }
+            }),
             Some(Body::Diff(d)) => {
-                let is = |l: &DiffLine| matches!(l, DiffLine::Code(r) if r.new.is_some_and(|n| d.mistakes.iter().any(|m| m.line == n)));
+                let wrong = told.unwrap_or_else(|| d.mistakes.iter().map(|m| m.line).collect());
+                let is = |l: &DiffLine| matches!(l, DiffLine::Code(r) if r.new.is_some_and(|n| wrong.contains(&n)));
                 (0..d.lines.len()).filter(|k| is(&d.lines[*k])).collect()
             }
             _ => vec![],
-        }
+        };
+        lines.dedup();
+        lines
     }
     pub(crate) fn next_error(&mut self, down: bool) {
         let lines = self.broken_lines();
         let Some(at) = self.tab().map(Tab::at) else { return };
         let next =
             if down { lines.iter().find(|l| **l > at).or(lines.first()) } else { lines.iter().rev().find(|l| **l < at).or(lines.last()) };
-        let Some(&line) = next else { return self.say("No syntax errors here") };
+        let Some(&line) = next else {
+            return self.say(if self.problems().is_some() { "No errors here" } else { "No syntax errors here" });
+        };
         self.focus = Pane::Editor;
         match self.tab_mut().map(|t| &mut t.body) {
             Some(Body::File(f)) => {
-                let at = f.mistakes.iter().find(|m| m.0.line == line).map_or(0, |m| m.0.at.start);
+                let at = f.wrong(line).first().map_or(0, |w| w.at.start);
                 let l = &f.buffer.lines()[line.min(f.buffer.lines().len() - 1)];
                 let column = width(&l[..l.floor_char_boundary(at.min(l.len()))]);
                 f.buffer.go_to(line, column)
@@ -533,26 +567,71 @@ impl App {
         }
         self.centre()
     }
-    /// What is wrong on the line the user is on.
-    pub fn mistake_here(&self) -> Option<String> {
+    /// What is wrong on the line the user is on. In a file, what the caret is on comes first.
+    pub fn mistake_here(&self) -> Option<Wrong> {
         match self.tab().map(|t| &t.body)? {
             Body::File(f) => {
-                let (m, old) = f.mistakes.iter().find(|m| m.0.line == f.buffer.caret.line)?;
-                Some(if *old { format!("{}. It was like this in the last commit", m.what) } else { m.what.clone() })
+                let c = f.buffer.caret;
+                let all = f.wrong(c.line);
+                let under = all.iter().position(|w| w.at.contains(&c.at)).unwrap_or(0);
+                all.into_iter().nth(under)
             }
             Body::Diff(d) => {
                 let Some(DiffLine::Code(r)) = d.lines.get(d.sel) else { return None };
-                d.mistakes.iter().find(|m| Some(m.line) == r.new).map(|m| m.what.clone())
+                d.wrong(r.new?).into_iter().next()
             }
             Body::Merge(_) => None,
         }
     }
-    /// How many new syntax errors the open tab has.
+    /// How many errors the open tab has. Those that were in the last commit already don't count, if that is known.
     pub fn mistakes(&self) -> usize {
+        if let Some(all) = self.problems() {
+            return tools::errors(all);
+        }
         match self.tab().map(|t| &t.body) {
             Some(Body::File(f)) => f.mistakes.iter().filter(|m| !m.1).count(),
             Some(Body::Diff(d)) => d.mistakes.len(),
             _ => 0,
         }
+    }
+}
+
+/// Something wrong on a line, whoever found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    pub at: std::ops::Range<usize>,
+    pub what: String,
+    pub weight: Weight,
+    /// It was in the last commit already.
+    pub old: bool,
+}
+/// What a tool said about a line, or the syntax errors on it if there is no tool. The worst comes first.
+fn wrong_on(line: usize, told: Option<&Vec<Problem>>, mistakes: impl Iterator<Item = (Mistake, bool)>) -> Vec<Wrong> {
+    let mut all: Vec<Wrong> = match told {
+        Some(p) => {
+            let first = |t: &str| t.lines().next().unwrap_or("").trim_end_matches('.').to_string();
+            let on = p.iter().filter(|p| p.line == line);
+            on.map(|p| Wrong { at: p.at.clone(), what: first(&p.what), weight: p.weight, old: false }).collect()
+        }
+        None => mistakes
+            .filter(|m| m.0.line == line)
+            .map(|(m, old)| {
+                let what = if old { format!("{}. It was like this in the last commit", m.what) } else { m.what };
+                Wrong { at: m.at, what, weight: Weight::Error, old }
+            })
+            .collect(),
+    };
+    all.sort_by_key(|w| (w.old, w.weight, w.at.start));
+    all
+}
+impl crate::FileView {
+    pub fn wrong(&self, line: usize) -> Vec<Wrong> {
+        wrong_on(line, self.problems.as_ref(), self.mistakes.iter().cloned())
+    }
+}
+impl crate::DiffView {
+    /// About a line of the new version.
+    pub fn wrong(&self, line: usize) -> Vec<Wrong> {
+        wrong_on(line, self.problems.as_ref(), self.mistakes.iter().map(|m| (m.clone(), false)))
     }
 }

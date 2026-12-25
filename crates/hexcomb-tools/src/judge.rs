@@ -1,0 +1,81 @@
+//! Decides how much of what a tool says is worth showing. A mark on code that is fine is worse than no mark at all.
+use crate::{Problem, Tool, Weight, watch::folders, without_packages};
+use std::{fs, path::Path};
+
+/// Whether a project has rules of its own for this very tool. Then everything counts as the tool says.
+pub fn own_rules(t: Tool, root: &Path) -> bool {
+    let has = |d: &Path| {
+        d.join("ty.toml").is_file()
+            || fs::read_to_string(d.join("pyproject.toml")).is_ok_and(|t| t.contains("[tool.ty]") || t.contains("[tool.ty."))
+    };
+    // Every TypeScript project is checked by its compiler.
+    t == Tool::TypeScript || folders(root).iter().any(|d| has(d))
+}
+
+/// Takes out what can't be known, or is only a guess. Also says whether the file's packages are missing.
+pub fn judge(t: Tool, root: &Path, main: &Path, path: &str, own_rules: bool, all: Vec<Problem>) -> (Vec<Problem>, bool) {
+    let missing = without_packages(t, root, main, path);
+    let all = all.into_iter().filter(|p| !missing || certain(t, &p.code));
+    (if own_rules { all.collect() } else { all.filter_map(python).collect() }, missing)
+}
+
+/// Whether something is wrong even if the project's packages can't be seen.
+fn certain(t: Tool, code: &str) -> bool {
+    match t {
+        // Syntax errors have numbers from 1000 to 1999.
+        Tool::TypeScript => code.parse::<u32>().is_ok_and(|n| (1000..2000).contains(&n)),
+        Tool::Python => !matches!(code, "import-not-found" | "unresolved-import"),
+    }
+}
+
+/// Most Python projects never had their types checked, or by another tool that disagrees now and then. In well-known packages,
+/// guesses such as “this could be None” were wrong hundreds of times, and unknown names almost never.
+fn python(mut p: Problem) -> Option<Problem> {
+    let sure = [
+        "invalid-syntax",
+        "unresolved-reference",
+        "import-not-found",
+        "unresolved-import",
+        "missing-module-member",
+        "missing-argument",
+        "unknown-argument",
+        "too-many-positional-arguments",
+    ];
+    let guess = ["missing-union-attribute", "index-out-of-bounds", "not-iterable", "not-subscriptable", "not-callable"];
+    let guess = guess.contains(&p.code.as_str()) || ["possibly-", "lost-", "incompatible-"].iter().any(|s| p.code.starts_with(s));
+    if guess && p.weight != Weight::Unused {
+        return None;
+    }
+    if p.weight == Weight::Error && !sure.contains(&p.code.as_str()) {
+        p.weight = Weight::Warning
+    }
+    Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guesses_are_left_out_unless_the_project_wants_them() {
+        let d = std::env::temp_dir().join(format!("hexcomb-judge-{}", std::process::id()));
+        fs::create_dir_all(d.join(".venv")).unwrap();
+        fs::write(d.join(".venv/pyvenv.cfg"), "").unwrap();
+        let codes =
+            ["invalid-syntax", "unresolved-reference", "invalid-assignment", "missing-union-attribute", "incompatible-method-override"];
+        let all = codes.map(|c| Problem { line: 0, at: 0..1, weight: Weight::Error, what: c.into(), code: c.into() }).to_vec();
+        let judged = |own: bool| {
+            let (all, missing) = judge(Tool::Python, &d, &d, "a.py", own, all.clone());
+            assert!(!missing);
+            all.into_iter().map(|p| p.weight).collect::<Vec<_>>()
+        };
+        assert_eq!(judged(false), [Weight::Error, Weight::Error, Weight::Warning]);
+        assert!(!own_rules(Tool::Python, &d));
+        fs::write(d.join("pyproject.toml"), "[tool.mypy]\nstrict = true\n[tool.tyrant]\n").unwrap();
+        assert!(!own_rules(Tool::Python, &d));
+        fs::write(d.join("pyproject.toml"), "[tool.ty.rules]\nall = \"error\"\n").unwrap();
+        assert!(own_rules(Tool::Python, &d) && own_rules(Tool::TypeScript, &d));
+        assert_eq!(judged(true), [Weight::Error; 5]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

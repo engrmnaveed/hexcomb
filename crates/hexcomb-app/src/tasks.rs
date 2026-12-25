@@ -5,6 +5,7 @@ use crate::{
     keys::{Key, Press},
 };
 use hexcomb_text::{Language, Pack};
+use hexcomb_tools::Tool;
 use std::{
     sync::{
         Arc,
@@ -25,6 +26,8 @@ pub enum Doing {
     Review,
     /// Getting a grammar.
     Grammar(Pack),
+    /// Getting or starting a language's tool.
+    Tool(Tool),
 }
 
 #[derive(Debug)]
@@ -116,8 +119,10 @@ impl App {
                     self.leads.busy = false;
                     self.leads.run += 1
                 }
-                if let Doing::Grammar(p) = what {
-                    self.gave_up.insert(p);
+                match what {
+                    Doing::Grammar(p) => drop(self.gave_up.insert(p)),
+                    Doing::Tool(t) => self.stopped_tool(t),
+                    _ => {}
                 }
             }
             None => self.say("This can't be stopped halfway"),
@@ -136,11 +141,11 @@ impl App {
         }
         let stop: Arc<AtomicBool> = Arc::default();
         self.begin(Doing::Grammar(p), format!("Getting {}", p.name()), Some(stop.clone()));
-        self.fetching(p, 0, size);
+        self.progress(Doing::Grammar(p), 0, size);
         self.jobs.push(Job::Fetch { pack: p, shop: self.shop.clone(), stop })
     }
-    pub(crate) fn fetching(&mut self, p: Pack, n: u64, all: u64) {
-        if let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Grammar(p)) {
+    pub(crate) fn progress(&mut self, what: Doing, n: u64, all: u64) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.what == what) {
             t.done = Some((n, all))
         }
     }

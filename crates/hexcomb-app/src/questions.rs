@@ -103,7 +103,8 @@ impl App {
                     if let Some(r) = &self.repo {
                         r.trust(true)
                     }
-                    self.look_soon()
+                    self.look_soon();
+                    self.seek_tools()
                 } else {
                     self.say("Safe mode: nothing in this project can run, and nothing can be changed with Git")
                 }

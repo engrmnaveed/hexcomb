@@ -112,10 +112,12 @@ uninstall() {
         *) notes="${XDG_STATE_HOME:-$HOME/.local/state}/hexcomb" ;;
     esac
     # Hexcomb had downloaded these by itself, so it also takes them away again.
-    if [ -d "$notes/grammars" ]; then
-        rm -rf "$notes/grammars"
-        say "Removed the grammars in $notes"
-    fi
+    for part in grammars tools; do
+        if [ -d "$notes/$part" ]; then
+            rm -rf "${notes:?}/$part"
+            say "Removed the $part in $notes"
+        fi
+    done
     if [ -d "$notes" ]; then say "Your review marks and comments are still in $notes"; fi
 }
 

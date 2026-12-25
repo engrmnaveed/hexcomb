@@ -59,11 +59,11 @@ for shell in zsh bash fish sh; do
         [ "$found" = "$home/.local/bin/hexcomb" ] || bad "$shell: a new terminal finds it, but got '$found'"
     fi
     case "$(uname -s)" in Darwin) notes="$home/Library/Application Support/Hexcomb" ;; *) notes=$home/.local/state/hexcomb ;; esac
-    mkdir -p "$notes/grammars/1"
+    mkdir -p "$notes/grammars/1" "$notes/tools/python-1.0.0"
     echo x >"$notes/grammars/1/kotlin"
     echo x >"$notes/marks.json"
     out=$(run "/bin/$shell" --uninstall) || bad "$shell: uninstall"
-    [ ! -e "$notes/grammars" ] && [ -f "$notes/marks.json" ] || bad "$shell: grammars go, and review marks stay"
+    [ ! -e "$notes/grammars" ] && [ ! -e "$notes/tools" ] && [ -f "$notes/marks.json" ] || bad "$shell: downloads go, and review marks stay"
     [ ! -e "$home/.local/bin/hexcomb" ] && [ ! -L "$home/.local/bin/hxc" ] || bad "$shell: the program is gone"
     case "$shell" in
         zsh | bash) [ "$(cat "$home/.${shell}rc")" = 'alias keep=me' ] || bad "$shell: the user's own lines stay" ;;

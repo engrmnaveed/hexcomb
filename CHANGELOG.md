@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- **Exact answers for TypeScript, JavaScript and Python:** Hexcomb offers the languages' own tools when a project could use them. They show wrong types and unknown names while you type and while you review, and always find the right definition and all usages. Nothing is downloaded or started before you say yes. See **View › Language Tools**
+
 ## 0.4.0
 
 - **Code:** go to the definition of a name, find its usages, and go back again, also while reviewing an agent's work. It goes by names, so it works at once in every project and needs nothing installed

@@ -8,6 +8,7 @@ use hexcomb_code::{Item, Mistake};
 use hexcomb_diff::{Row, side_by_side, unified};
 use hexcomb_git::FileChange;
 use hexcomb_text::{Buffer, Colours, Language, clean};
+use hexcomb_tools::Problem;
 use std::path::PathBuf;
 
 pub struct Tab {
@@ -41,6 +42,8 @@ pub struct FileView {
     pub items: Vec<Item>,
     /// Syntax errors, and whether they were in the last commit already.
     pub mistakes: Vec<(Mistake, bool)>,
+    /// What the language's own tool says. `None` if there is none, or it hasn't said anything yet.
+    pub problems: Option<Vec<Problem>>,
     /// The version of the text that these two belong to.
     pub(crate) read: Option<u64>,
 }
@@ -57,6 +60,8 @@ pub struct DiffView {
     pub new_colours: Colours,
     /// Syntax errors that the old version didn't have.
     pub mistakes: Vec<Mistake>,
+    /// What the language's own tool says about the new version.
+    pub problems: Option<Vec<Problem>>,
     /// The word that was clicked last: its line on screen, whether it is in the old version, and its byte.
     pub word: Option<(usize, bool, usize)>,
     /// The line to go to as soon as there is something to show: on screen, or in the new version.
@@ -207,6 +212,7 @@ impl App {
                 painted: u64::MAX,
                 items: vec![],
                 mistakes: vec![],
+                problems: None,
                 read: None,
             };
             let i = self.add_tab(path, name(path), Body::File(Box::new(v)));
@@ -276,7 +282,9 @@ impl App {
         f(&mut v.buffer);
         if v.buffer.version != version {
             let after = v.buffer.lines().len();
-            v.colours.shift(line.min(v.buffer.caret.line), before, after);
+            let line = line.min(v.buffer.caret.line);
+            v.colours.shift(line, before, after);
+            crate::tools::shift(&mut v.problems, line, before, after);
             self.paint(i)
         }
     }
@@ -437,6 +445,7 @@ impl App {
                 old_colours: Colours::default(),
                 new_colours: Colours::default(),
                 mistakes: vec![],
+                problems: None,
                 word: None,
                 wants: None,
                 wants_new: None,

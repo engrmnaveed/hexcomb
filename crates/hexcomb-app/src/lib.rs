@@ -21,6 +21,7 @@ mod questions;
 mod review;
 mod tabs;
 mod tasks;
+mod tools;
 
 pub use app::*;
 pub use commit::*;
@@ -32,6 +33,7 @@ pub use popups::*;
 pub use review::*;
 pub use tabs::*;
 pub use tasks::*;
+pub use tools::*;
 
 pub use hexcomb_code as code;
 pub use hexcomb_diff as diff;
@@ -39,3 +41,4 @@ pub use hexcomb_git as git;
 pub use hexcomb_review as notes;
 pub use hexcomb_search as search;
 pub use hexcomb_text as text;
+pub use hexcomb_tools as langs;
