@@ -142,7 +142,7 @@ fn the_list_that_hexcomb_is_made_with_can_be_read() {
         assert_eq!(v["from"], release);
         serde_json::from_str::<Shop>(&text).unwrap();
     }
-    assert!(Shop::ours().size(Pack::Kotlin).is_some());
+    assert!(Shop::ours().size(Pack::Kotlin).is_some() && Shop::ours().size(Pack::Reader).is_some());
     assert_eq!(Pack::Reader.file(), format!("reader-{}", hexcomb_app::reader::VERSION));
 }
 
