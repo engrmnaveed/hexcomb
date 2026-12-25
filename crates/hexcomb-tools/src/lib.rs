@@ -11,7 +11,7 @@ mod settings;
 mod watch;
 
 pub use client::{Change, Client, Problem, Spot, Weight};
-pub use find::{Found, Whose, find, without_packages};
+pub use find::{Found, Whose, find, go, is_covered, without_packages};
 pub use judge::{judge, own_rules};
 pub use memory::{memory_of, of_this_computer};
 pub use settings::{is_settings, old_settings};
@@ -25,14 +25,18 @@ pub enum Tool {
     TypeScript,
     Python,
     Php,
+    Go,
+    Swift,
 }
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::TypeScript, Tool::Python, Tool::Php];
+    pub const ALL: [Tool; 5] = [Tool::TypeScript, Tool::Python, Tool::Php, Tool::Go, Tool::Swift];
     pub fn of(l: Language) -> Option<Tool> {
         match l {
             Language::TypeScript | Language::Tsx | Language::JavaScript => Some(Tool::TypeScript),
             Language::Python => Some(Tool::Python),
             Language::Php => Some(Tool::Php),
+            Language::Go => Some(Tool::Go),
+            Language::Swift => Some(Tool::Swift),
             _ => None,
         }
     }
@@ -42,6 +46,8 @@ impl Tool {
             Tool::TypeScript => "typescript",
             Tool::Python => "python",
             Tool::Php => "php",
+            Tool::Go => "go",
+            Tool::Swift => "swift",
         }
     }
     /// The language it is for.
@@ -50,6 +56,8 @@ impl Tool {
             Tool::TypeScript => "TypeScript",
             Tool::Python => "Python",
             Tool::Php => "PHP",
+            Tool::Go => "Go",
+            Tool::Swift => "Swift",
         }
     }
     /// What the program itself is called, and who makes it.
@@ -58,6 +66,8 @@ impl Tool {
             Tool::TypeScript => ("TypeScript", "Microsoft"),
             Tool::Python => ("ty", "Astral"),
             Tool::Php => ("PHPantom", "its open-source community"),
+            Tool::Go => ("gopls", "the Go team"),
+            Tool::Swift => ("sourcekit-lsp", "Apple"),
         }
     }
     /// How much memory it took in our measurements, in megabytes, from a small to a large project.
@@ -66,7 +76,31 @@ impl Tool {
             Tool::TypeScript => (160, 390),
             Tool::Python => (200, 280),
             Tool::Php => (40, 500),
+            Tool::Go => (200, 1200),
+            Tool::Swift => (40, 340),
         }
+    }
+    /// What it does beyond reading the project, which people should know before they say yes.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Tool::Go => Some("Like Go itself, it downloads modules that the project needs and that aren't here yet."),
+            Tool::Swift => Some(
+                "It builds the package, in a folder outside the project, and downloads what the package needs. The first time can take minutes.",
+            ),
+            _ => None,
+        }
+    }
+    /// The file that a project must have for the tool to understand it.
+    pub fn needs(self) -> Option<&'static str> {
+        match self {
+            Tool::Go => Some("go.mod"),
+            Tool::Swift => Some("Package.swift"),
+            _ => None,
+        }
+    }
+    /// Whether it says when it is reading the project. Until it is done, it doesn't know every place where a name is used.
+    pub(crate) fn tells_progress(self) -> bool {
+        matches!(self, Tool::Go | Tool::Swift)
     }
     /// Where the program is in what its makers publish.
     pub fn inside(self) -> &'static str {
@@ -77,6 +111,10 @@ impl Tool {
             (Tool::Python, true) => "ty.exe",
             (Tool::Php, false) => "phpantom_lsp",
             (Tool::Php, true) => "phpantom_lsp.exe",
+            (Tool::Go, false) => "gopls",
+            (Tool::Go, true) => "gopls.exe",
+            // This one is never downloaded. It comes with Swift.
+            (Tool::Swift, _) => "sourcekit-lsp",
         }
     }
     pub(crate) fn args(self) -> &'static [&'static str] {
@@ -84,6 +122,7 @@ impl Tool {
             Tool::TypeScript => &["--lsp", "--stdio"],
             Tool::Python => &["server"],
             Tool::Php => &["--stdio"],
+            Tool::Go | Tool::Swift => &[],
         }
     }
 }
@@ -96,6 +135,8 @@ fn id_of(l: Language) -> &'static str {
         Language::JavaScript => "javascript",
         Language::Python => "python",
         Language::Php => "php",
+        Language::Go => "go",
+        Language::Swift => "swift",
         Language::Json => "jsonc",
         _ => "plaintext",
     }

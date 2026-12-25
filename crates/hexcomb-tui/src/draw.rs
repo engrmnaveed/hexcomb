@@ -7,7 +7,7 @@ use hexcomb_app::{
     git::{FileChange, Kind, NONE as NOWHERE, RefKind, What},
     jobs::Source,
     keys::{Cmd, Scope},
-    langs::Weight,
+    langs::{Tool, Weight},
     menu::{self, Item},
     text::{Class, clean, width},
     view, when, window, wrap,
@@ -1807,9 +1807,15 @@ fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
         if a.computer.is_some_and(|m| m < 5 << 30) {
             notes.push(("This computer has little memory, so it may get slower.".into(), HONEY))
         }
+        if let Some(n) = v.tool.note() {
+            notes.push((n.into(), DIM))
+        }
         if v.without_packages {
-            notes
-                .push(("The packages that this file needs aren't installed in its folder, so only certain errors are shown.".into(), HONEY))
+            let missing = match v.tool {
+                Tool::Swift => "This file uses modules that aren't on this computer, so only syntax errors are shown.",
+                _ => "The packages that this file needs aren't installed in its folder, so only certain errors are shown.",
+            };
+            notes.push((missing.into(), HONEY))
         }
         if let Doings::Failed(why) = &v.now {
             notes.push((format!("It doesn't work, because {why}. Enter tries it again."), RED))
@@ -1846,6 +1852,7 @@ fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
             (Doings::Off, _) => ("●", GREEN, "on, and starts with the first file".into()),
             (Doings::Getting, _) => ("⟳", HONEY, "on its way".into()),
             (Doings::Starting, _) => ("⟳", HONEY, "starting".into()),
+            (Doings::Ready, _) if v.reads() => ("⟳", HONEY, "reading the project".into()),
             (Doings::Ready, _) => ("●", GREEN, format!("on, {} MB of memory", v.memory >> 20)),
             (Doings::Resting, _) => ("●", DIM, "resting, to give its memory back".into()),
         };

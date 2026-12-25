@@ -50,7 +50,11 @@ impl Task {
         match self.done {
             Some((n, all)) => {
                 let size = format!("{:.1} MB", all as f64 / 1e6);
-                if n == 0 { format!("{}, {size}", self.name) } else { format!("{}, {}% of {size}", self.name, n * 100 / all.max(1)) }
+                match n {
+                    0 => format!("{}, {size}", self.name),
+                    n if n >= all => format!("{}, putting it in place", self.name),
+                    n => format!("{}, {}% of {size}", self.name, n * 100 / all.max(1)),
+                }
             }
             None => self.name.clone(),
         }

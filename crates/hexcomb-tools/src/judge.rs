@@ -9,27 +9,33 @@ pub fn own_rules(t: Tool, root: &Path) -> bool {
         text.contains("[tool.ty]") || text.contains("[tool.ty.")
     };
     match t {
-        // Every TypeScript project is checked by its compiler.
-        Tool::TypeScript => true,
+        // Projects in these languages are always checked by the compiler.
+        Tool::TypeScript | Tool::Go | Tool::Swift => true,
         Tool::Python => folders(root).iter().any(|d| d.join("ty.toml").is_file() || mentions(d)),
         Tool::Php => root.join(".phpantom.toml").is_file(),
     }
 }
 
-/// Takes out what can't be known, or is only a guess. Also says whether the file's packages are missing.
-pub fn judge(t: Tool, root: &Path, main: &Path, path: &str, own_rules: bool, all: Vec<Problem>) -> (Vec<Problem>, bool) {
+/// Takes out what can't be known, or is only a guess. `None` means that the tool can't judge this file at all. Also says whether
+/// the file's packages are missing.
+pub fn judge(t: Tool, root: &Path, main: &Path, path: &str, own_rules: bool, all: Vec<Problem>) -> (Option<Vec<Problem>>, bool) {
     // A template is only half a program. What it uses comes from elsewhere.
     if path.ends_with(".blade.php") {
-        return (vec![], false);
+        return (Some(vec![]), false);
+    }
+    // A package for iPhones uses modules that a Mac doesn't have. What Swift says after that means nothing.
+    if t == Tool::Swift && all.iter().any(|p| p.what.starts_with("No such module")) {
+        return (None, true);
     }
     let missing = without_packages(t, root, main, path);
     let fair = |p| match t {
         _ if own_rules => Some(p),
-        Tool::TypeScript => Some(p),
+        // Go and Swift can't be built with these errors either.
+        Tool::TypeScript | Tool::Go | Tool::Swift => Some(p),
         Tool::Python => python(p),
         Tool::Php => Some(php(p)),
     };
-    (all.into_iter().filter(|p| !missing || certain(t, &p.code)).filter_map(fair).collect(), missing)
+    (Some(all.into_iter().filter(|p| !missing || certain(t, &p.code)).filter_map(fair).collect()), missing)
 }
 
 /// Whether something is wrong even if the project's packages can't be seen.
@@ -37,6 +43,7 @@ fn certain(t: Tool, code: &str) -> bool {
     match t {
         // Syntax errors have numbers from 1000 to 1999.
         Tool::TypeScript => code.parse::<u32>().is_ok_and(|n| (1000..2000).contains(&n)),
+        Tool::Go | Tool::Swift => true,
         Tool::Python => !matches!(code, "import-not-found" | "unresolved-import"),
         // Without a class, everything that has to do with it looks wrong.
         Tool::Php => code == "unknown_variable" || !["unknown_", "type_", "invalid_"].iter().any(|s| code.starts_with(s)),
@@ -86,12 +93,21 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         let codes = ["unknown_variable", "type_mismatch_return", "unknown_class"];
         let all = codes.map(|c| Problem { line: 0, at: 0..1, weight: Weight::Error, what: c.into(), code: c.into() }).to_vec();
-        let judged = |p: &str| judge(Tool::Php, &d, &d, p, false, all.clone()).0.iter().map(|p| p.weight).collect::<Vec<_>>();
+        let judged = |p: &str| judge(Tool::Php, &d, &d, p, false, all.clone()).0.unwrap().iter().map(|p| p.weight).collect::<Vec<_>>();
         assert_eq!(judged("a.php"), [Weight::Error, Weight::Warning, Weight::Error]);
         assert_eq!(judged("views/a.blade.php"), []);
         fs::write(d.join("composer.json"), r#"{ "require": { "psr/log": "^3" } }"#).unwrap();
         assert_eq!(judged("a.php"), [Weight::Error], "the packages aren't there");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn swift_says_nothing_about_what_it_cannot_see() {
+        let d = std::env::temp_dir();
+        let p = |what: &str| Problem { line: 0, at: 0..1, weight: Weight::Error, what: what.into(), code: "null".into() };
+        let wrong = p("Cannot convert value of type 'String' to specified type 'Int'");
+        assert_eq!(judge(Tool::Swift, &d, &d, "a.swift", true, vec![wrong.clone()]), (Some(vec![wrong.clone()]), false));
+        assert_eq!(judge(Tool::Swift, &d, &d, "a.swift", true, vec![p("No such module 'UIKit'"), wrong]), (None, true));
     }
 
     #[test]
@@ -105,7 +121,7 @@ mod tests {
         let judged = |own: bool| {
             let (all, missing) = judge(Tool::Python, &d, &d, "a.py", own, all.clone());
             assert!(!missing);
-            all.into_iter().map(|p| p.weight).collect::<Vec<_>>()
+            all.unwrap().into_iter().map(|p| p.weight).collect::<Vec<_>>()
         };
         assert_eq!(judged(false), [Weight::Error, Weight::Error, Weight::Warning]);
         assert!(!own_rules(Tool::Python, &d));

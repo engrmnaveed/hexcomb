@@ -20,8 +20,8 @@ SYSTEMS = {
 }
 
 
-def ask(address, **headers):
-    request = urllib.request.Request(address, headers={"User-Agent": "tools-list", **headers})
+def ask(address, method="GET", **headers):
+    request = urllib.request.Request(address, method=method, headers={"User-Agent": "tools-list", **headers})
     return urllib.request.urlopen(request, timeout=30)
 
 
@@ -58,9 +58,33 @@ def github(repository, name):
     return {"version": release["tag_name"], "files": files}
 
 
+def go():
+    """The Go team publishes only source code, so the user's own Go builds it. Sizes are those of the code it is made of."""
+    path, proxy = "golang.org/x/tools/gopls", "https://proxy.golang.org/"
+    version = json.load(ask(f"{proxy}{path}/@latest"))["Version"]
+    mod = ask(f"{proxy}{path}/@v/{version}.mod").read().decode()
+    sums = ask(f"https://sum.golang.org/lookup/{path}@{version}").read().decode()
+    needs = [line.split()[:2] for line in mod.splitlines() if line.startswith("\t")] + [[path, version]]
+    escape = lambda p: "".join("!" + c.lower() if c.isupper() else c for c in p)
+    sizes = [int(ask(f"{proxy}{escape(p)}/@v/{v}.zip", method="HEAD").headers["Content-Length"]) for p, v in needs]
+    oldest = next(line.split()[1] for line in mod.splitlines() if line.startswith("go "))
+    newer = [f["size"] for f in json.load(ask("https://go.dev/dl/?mode=json"))[0]["files"] if f["kind"] == "archive"]
+    return {
+        "version": version.removeprefix("v"),
+        "module": {
+            "path": path,
+            "sum": next(line.split()[2] for line in sums.splitlines() if line.startswith(f"{path} {version} ")),
+            "size": sum(sizes),
+            "go": [int(n) for n in oldest.split(".")[:2]],
+            "newer": sorted(newer)[len(newer) // 2],
+        },
+    }
+
+
 lists = {
     "typescript": typescript(),
     "python": github("astral-sh/ty", "ty"),
     "php": github("PHPantom-dev/phpantom_lsp", "phpantom_lsp"),
+    "go": go(),
 }
 print(json.dumps(lists, indent=2))

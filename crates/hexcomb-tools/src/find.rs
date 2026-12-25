@@ -4,6 +4,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
 };
 
 /// Where a tool comes from.
@@ -22,6 +23,8 @@ pub struct Found {
     pub whose: Whose,
     /// What it should find in its environment.
     pub settings: Vec<(String, String)>,
+    /// Words to start it with, besides those that it always needs.
+    pub args: Vec<String>,
 }
 
 /// Looks for a tool for a folder. `main` is the project's own folder, which may have what an agent's folder doesn't.
@@ -43,14 +46,22 @@ pub fn find(tool: Tool, root: &Path, main: &Path, own: bool, ours: Option<(PathB
             own.find_map(|v| Some((v.join(BIN).join(&name), installed(&v)?)))
                 .filter(|p| p.0.is_file())
                 .map(|p| (p, Whose::Project))
-                .or_else(|| version_of(on_the_computer("ty"), "ty ").map(|p| (p, Whose::Computer)))
+                .or_else(|| version_of(on_the_computer("ty")?, &["--version"], "ty ").map(|p| (p, Whose::Computer)))
         }
         // Nobody installs this one in a project.
-        Tool::Php => version_of(on_the_computer("phpantom_lsp"), "phpantom_lsp ").map(|p| (p, Whose::Computer)),
+        Tool::Php => {
+            on_the_computer("phpantom_lsp").and_then(|p| version_of(p, &["--version"], "phpantom_lsp ")).map(|p| (p, Whose::Computer))
+        }
+        Tool::Go => {
+            // It asks Go about everything, so it is of no use alone.
+            go()?;
+            gopls().and_then(|p| version_of(p, &["version"], "golang.org/x/tools/gopls v")).map(|p| (p, Whose::Computer))
+        }
+        Tool::Swift => swift().map(|p| (p, Whose::Computer)),
     };
     let ours = || ours.filter(|o| o.0.is_file()).map(|o| (o, Whose::Hexcomb));
     let ((program, version), whose) = there.or_else(ours)?;
-    Some(Found { program, version, whose, settings: settings(tool, root, main) })
+    Some(Found { program, version, whose, settings: settings(tool, root, main), args: vec![] })
 }
 
 const BIN: &str = if cfg!(windows) { "Scripts" } else { "bin" };
@@ -62,10 +73,19 @@ fn environments(d: &Path) -> Vec<PathBuf> {
 
 fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
     match tool {
-        // It is written in Go, which likes to take more memory than it needs. This makes it clean up in time.
-        Tool::TypeScript => {
+        // Both are written in Go, which likes to take more memory than it needs. This makes them clean up in time.
+        Tool::TypeScript | Tool::Go => {
             let all = of_this_computer().unwrap_or(8 << 30);
-            vec![("GOMEMLIMIT".into(), (all / 4).clamp(512 << 20, 3 << 30).to_string())]
+            let mut v = vec![("GOMEMLIMIT".to_string(), (all / 4).clamp(512 << 20, 3 << 30).to_string())];
+            // gopls starts `go`, wherever we found that.
+            if tool == Tool::Go && on_the_computer("go").is_none() {
+                let path = env::var_os("PATH").unwrap_or_default();
+                let own = go().and_then(|g| Some(g.program.parent()?.to_path_buf()));
+                if let Ok(p) = env::join_paths(env::split_paths(&path).chain(own)) {
+                    v.push(("PATH".into(), p.to_string_lossy().into_owned()))
+                }
+            }
+            v
         }
         // An agent's folder rarely has an environment of its own.
         // It looks for one only right in the folder it is started in, and not in a part of the project.
@@ -73,7 +93,7 @@ fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
             let all: Vec<PathBuf> = [root, main].into_iter().flat_map(folders).flat_map(|d| environments(&d)).collect();
             all.first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
         }
-        Tool::Python | Tool::Php => vec![],
+        Tool::Python | Tool::Php | Tool::Swift => vec![],
     }
 }
 
@@ -109,14 +129,75 @@ fn installed(environment: &Path) -> Option<String> {
     let all = libs.chain([environment.join("Lib/site-packages")]).filter_map(|d| fs::read_dir(d).ok()).flatten().flatten();
     all.filter_map(|d| Some(d.file_name().to_str()?.strip_prefix("ty-")?.strip_suffix(".dist-info")?.to_string())).next()
 }
+/// What the user's own program says when it is started with these words.
+fn said(program: &Path, args: &[&str]) -> Option<String> {
+    let mut c = Command::new(program);
+    // Not in the project, because some programs read settings where they are started.
+    c.args(args).current_dir(env::temp_dir()).stdin(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    let o = c.output().ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&o.stdout).into_owned())
+}
 /// Asks the user's own program for its version.
-fn version_of(program: Option<PathBuf>, name: &str) -> Option<(PathBuf, String)> {
-    let program = program?;
-    let o = Command::new(&program).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+fn version_of(program: PathBuf, args: &[&str], name: &str) -> Option<(PathBuf, String)> {
+    let said = said(&program, args)?;
     // Something else could have the same short name.
     let version = said.strip_prefix(name)?.split_whitespace().next()?.to_string();
     version.starts_with(|c: char| c.is_ascii_digit()).then_some((program, version))
+}
+
+/// The Go of this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Go {
+    pub program: PathBuf,
+    /// Such as 1 and 27.
+    pub version: (u32, u32),
+}
+/// Looks for Go once. It is asked for its version, which takes a moment, so the first call belongs into the background.
+pub fn go() -> Option<&'static Go> {
+    static GO: OnceLock<Option<Go>> = OnceLock::new();
+    GO.get_or_init(|| {
+        let usual = if cfg!(windows) { r"C:\Program Files\Go\bin\go.exe" } else { "/usr/local/go/bin/go" };
+        let program = on_the_computer("go").or_else(|| Some(PathBuf::from(usual)).filter(|p| p.is_file()))?;
+        let version = go_version(&said(&program, &["version"])?)?;
+        Some(Go { program, version })
+    })
+    .as_ref()
+}
+/// Reads `go version go1.27.5 linux/amd64`.
+fn go_version(said: &str) -> Option<(u32, u32)> {
+    let mut n = said.strip_prefix("go version go")?.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse().ok());
+    Some((n.next()??, n.next()??))
+}
+/// The user's own gopls. `go install` puts it into a folder that isn't always in the PATH.
+fn gopls() -> Option<PathBuf> {
+    let name = format!("gopls{}", env::consts::EXE_SUFFIX);
+    let bin = |v: &str| env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let places = [bin("GOBIN"), bin("GOPATH").map(|p| p.join("bin")), bin(home).map(|p| p.join("go/bin"))];
+    on_the_computer("gopls").or_else(|| places.into_iter().flatten().map(|p| p.join(&name)).find(|p| p.is_file()))
+}
+/// Swift's tool, which comes with Swift, and the version of Swift.
+fn swift() -> Option<(PathBuf, String)> {
+    let (program, said) = if cfg!(target_os = "macos") {
+        // Without Apple's developer tools, `swift` is there too, but only asks to install them. This doesn't.
+        said(Path::new("/usr/bin/xcode-select"), &["-p"])?;
+        let xcrun = Path::new("/usr/bin/xcrun");
+        let program = PathBuf::from(said(xcrun, &["-f", "sourcekit-lsp"])?.trim());
+        (program, said(xcrun, &["swift", "--version"])?)
+    } else {
+        (on_the_computer("sourcekit-lsp")?, said(&on_the_computer("swift")?, &["--version"])?)
+    };
+    let version = said.split_once("Swift version ")?.1.split_whitespace().next()?.to_string();
+    program.is_file().then_some((program, version))
+}
+
+/// Whether a file is part of something that the tool understands. It would call most of the others wrong.
+pub fn is_covered(tool: Tool, root: &Path, path: &str) -> bool {
+    let file = root.join(path);
+    let above = || file.ancestors().skip(1).take_while(|d| d.starts_with(root));
+    tool.needs().is_none_or(|n| above().any(|d| d.join(n).is_file()))
 }
 
 fn on_the_computer(name: &str) -> Option<PathBuf> {
@@ -151,6 +232,8 @@ pub fn without_packages(tool: Tool, root: &Path, main: &Path, path: &str) -> boo
             let needs = ["require", "require-dev"].iter().filter_map(|k| v[k].as_object()).flatten().any(|(n, _)| n.contains('/'));
             needs && !own.join("vendor/composer").is_dir()
         }
+        // Go says so itself, and Swift gets them.
+        Tool::Go | Tool::Swift => false,
         Tool::Python => {
             let set = |k: &str| env::var_os(k).is_some_and(|v| !v.is_empty());
             !set("VIRTUAL_ENV") && !set("CONDA_PREFIX") && [root, main].into_iter().flat_map(folders).all(|d| environments(&d).is_empty())
@@ -229,6 +312,20 @@ mod tests {
         d.put(&format!(".venv/{lib}/ty-1.4.2.dist-info/METADATA"), "");
         let f = find(Tool::Python, &d.0, &d.0, true, None).unwrap();
         assert_eq!((f.program, f.version.as_str(), f.whose), (program, "1.4.2", Whose::Project));
+    }
+
+    #[test]
+    fn go_and_swift_need_a_file_that_says_what_belongs_together() {
+        assert_eq!(go_version("go version go1.27.5 darwin/arm64\n"), Some((1, 27)));
+        assert_eq!(go_version("go version go1.28rc1 linux/amd64"), Some((1, 28)));
+        assert_eq!(go_version("a game called go"), None);
+        let d = Folder::new("covered");
+        d.put("api/go.mod", "module x");
+        d.put("Package.swift", "");
+        let covered = |t: Tool, p: &str| is_covered(t, &d.0, p);
+        assert!(covered(Tool::Go, "api/cmd/a.go") && !covered(Tool::Go, "a.go") && !covered(Tool::Go, "web/a.go"));
+        assert!(covered(Tool::Swift, "Sources/A/a.swift") && covered(Tool::Python, "a.py"));
+        assert!(!is_covered(Tool::Swift, &d.0.join("api"), "a.swift"), "only what is in the project counts");
     }
 
     #[test]

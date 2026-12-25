@@ -129,7 +129,7 @@ Hexcomb marks what breaks the rules of a language while you type, and in everyth
 - **What was in the last commit already is only marked in grey.** Committed code works, so Hexcomb is most likely the one who doesn't know something.
 - **C, C++, HTML and Markdown get no marks.** Macros and templates make correct files look wrong there. In CSS and Swift, only forgotten brackets are marked.
 
-### Exact answers for TypeScript, Python and PHP
+### Exact answers for TypeScript, Python, PHP, Go and Swift
 
 ![Wrong types, marked in the code](images/types.png)
 
@@ -143,6 +143,13 @@ What Hexcomb does by itself goes by names. The languages' own tools also know ty
 - **It takes memory only while you work.** A tool starts with the first file that needs it. It stops after 15 minutes without a key, and comes back with the next one.
 
 In Python and PHP, only what is almost certainly wrong counts as an error, such as an unknown name. Types that don't fit are warnings. If the project has settings for `ty` or PHPantom, those count instead.
+
+**Go and Swift** are a little different, because their tools need the language itself:
+
+- **Go** must be installed. Your own Go downloads the tool and builds it, about 37 MB. If your Go is older than 1.27, it first gets a newer one for this, another 69 MB. The project needs a `go.mod`.
+- **Swift's** tool comes with Swift, so on a Mac with Apple's developer tools there is nothing to download. It works for packages, which have a `Package.swift`, and not for apps made with Xcode. The first time, it builds the package, which can take minutes. It does that in a folder of Hexcomb's own, so nothing appears in your project.
+- **While they read the project,** the word at the top says so. Until they are done, usages are found by name.
+- **Both download what the project depends on,** as Go and Swift always do.
 
 ## What is loading
 

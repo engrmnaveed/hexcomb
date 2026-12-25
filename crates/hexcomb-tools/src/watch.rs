@@ -59,12 +59,14 @@ impl Watch {
     }
     fn matters(&self, p: &str) -> bool {
         // Settings such as tsconfig.json and pyproject.toml change what a tool says.
-        let settings = match self.tool {
-            Tool::TypeScript => ".json",
-            Tool::Python => ".toml",
-            Tool::Php => "composer.json",
+        let settings: &[&str] = match self.tool {
+            Tool::TypeScript => &[".json"],
+            Tool::Python => &[".toml"],
+            Tool::Php => &["composer.json"],
+            Tool::Go => &["go.mod", "go.sum", "go.work"],
+            Tool::Swift => &["Package.resolved"],
         };
-        Language::of(p).and_then(Tool::of) == Some(self.tool) || p.ends_with(settings)
+        Language::of(p).and_then(Tool::of) == Some(self.tool) || settings.iter().any(|s| p.ends_with(s))
     }
     /// Files and folders that change when packages are installed.
     fn places(&self) -> Vec<PathBuf> {
@@ -78,6 +80,8 @@ impl Watch {
                     out.push(m)
                 }
                 Tool::Php => out.push(d.join("vendor/composer/installed.json")),
+                // They get packages by themselves.
+                Tool::Go | Tool::Swift => {}
                 Tool::Python => {
                     for v in [".venv", "venv"].map(|v| d.join(v)) {
                         let lib = fs::read_dir(v.join("lib")).into_iter().flatten().flatten().map(|e| e.path().join("site-packages"));

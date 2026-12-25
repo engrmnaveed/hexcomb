@@ -10,7 +10,7 @@ use hexcomb_app::{
     git::{Repo, real},
     jobs::{Event, Job, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
-    langs::{Found, Problem, Tool, Weight, Whose},
+    langs::{Found, Problem, Tool, Weight, Whose, find, go},
 };
 use hexcomb_tui::draw;
 use ratatui::{Terminal as Screen, backend::TestBackend, style::Color};
@@ -76,9 +76,12 @@ const FILES: [(&str, &str); 10] = [
 ];
 impl Desk {
     fn open(makers: Makers, work: bool) -> Desk {
+        Desk::with(&FILES, makers, work)
+    }
+    fn with(files: &[(&str, &str)], makers: Makers, work: bool) -> Desk {
         static N: AtomicU32 = AtomicU32::new(0);
         let top = std::env::temp_dir().join(format!("hexcomb-tools-{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-        for (p, t) in FILES {
+        for (p, t) in files {
             let p = top.join("project").join(p);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, t).unwrap()
@@ -103,7 +106,7 @@ impl Desk {
     fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let t = Instant::now();
         while !done(&self.app) {
-            if t.elapsed() > Duration::from_secs(90) {
+            if t.elapsed() > Duration::from_secs(300) {
                 let screen = self.screen();
                 panic!("waited too long for {what}: {:?}\n{screen}", self.app.tools)
             }
@@ -163,7 +166,7 @@ impl Desk {
     }
 }
 fn there(version: &str) -> Option<Found> {
-    Some(Found { program: "tool".into(), version: version.into(), whose: Whose::Computer, settings: vec![] })
+    Some(Found { program: "tool".into(), version: version.into(), whose: Whose::Computer, settings: vec![], args: vec![] })
 }
 fn problem(line: usize, at: std::ops::Range<usize>, weight: Weight, what: &str) -> Problem {
     Problem { line, at, weight, what: what.into(), code: "1".into() }
@@ -190,6 +193,8 @@ fn only_languages_that_matter_get_an_offer() {
     assert_eq!(Toolbox::wanted(&names(&all)), [], "one file with settings is no reason");
     assert_eq!(Toolbox::wanted(&names(&["a.py", "b.rs", "README.md"])), [Tool::Python]);
     assert_eq!(Toolbox::wanted(&names(&["a.tsx", "b.py"])), [Tool::TypeScript, Tool::Python]);
+    assert_eq!(Toolbox::wanted(&names(&["a.go", "b.swift"])), [], "nothing says what belongs together");
+    assert_eq!(Toolbox::wanted(&names(&["api/go.mod", "api/a.go", "Package.swift"])), [Tool::Go, Tool::Swift]);
 }
 
 #[test]
@@ -262,6 +267,7 @@ fn say(d: &mut Desk, problems: Vec<Problem>) {
         problems: Some(problems),
         without_packages: false,
         memory: 48 << 20,
+        busy: false,
     })))
 }
 
@@ -290,7 +296,8 @@ fn what_a_tool_says_is_shown_in_three_strengths() {
     assert_eq!(line(&d), 4);
     assert!(matches!(&d.orders()[..], [Order::Check(c)] if c.text.starts_with('\n')), "every change is checked");
     let id = d.app.tab().unwrap().id;
-    let late = Checked { tool: Tool::TypeScript, about: (id, old), problems: Some(vec![]), without_packages: false, memory: 1 };
+    let late =
+        Checked { tool: Tool::TypeScript, about: (id, old), problems: Some(vec![]), without_packages: false, memory: 1, busy: false };
     d.app.take(Event::Checked(Box::new(late)));
     assert_eq!(line(&d), 4);
     // Without errors, F2 goes to warnings. Without a tool, only syntax errors are left.
@@ -328,7 +335,7 @@ fn a_tool_that_fails_or_takes_too_much_is_left_alone() {
     assert_eq!(*d.state(Tool::TypeScript), Doings::Ready);
     // Half of the memory of this computer is too much.
     let id = (d.app.tab().unwrap().id, 0);
-    let c = Checked { tool: Tool::TypeScript, about: id, problems: Some(vec![]), without_packages: false, memory: 9 << 30 };
+    let c = Checked { tool: Tool::TypeScript, about: id, problems: Some(vec![]), without_packages: false, memory: 9 << 30, busy: false };
     d.app.take(Event::Checked(Box::new(c)));
     assert!(d.note().contains("more than half of this computer's memory"), "{}", d.note());
     assert!(d.orders().iter().any(|o| matches!(o, Order::Stop(_))));
@@ -434,7 +441,9 @@ fn a_wrong_or_missing_download_is_never_used() {
 
 /// From the first look at a project to exact answers, with the tools that their makers publish.
 fn whole_way(tool: Tool, main: &str, tree: &str, wrong: usize, call: (usize, usize), grown: &str) {
-    let mut d = Desk::open(Makers::ours(), true);
+    go_through(Desk::open(Makers::ours(), true), tool, main, tree, wrong, call, grown)
+}
+fn go_through(mut d: Desk, tool: Tool, main: &str, tree: &str, wrong: usize, call: (usize, usize), grown: &str) {
     d.trust();
     d.until("the offer", |a| a.offering());
     d.app.run(Cmd::Tools);
@@ -442,6 +451,7 @@ fn whole_way(tool: Tool, main: &str, tree: &str, wrong: usize, call: (usize, usi
     d.app.open_file(main, None);
     d.until("the first errors", |a| a.tab().unwrap().file().unwrap().problems.is_some());
     let name = tool.name();
+    d.until("it to know the whole project", move |a| !a.tool(tool).unwrap().reads());
     assert!(d.top_line().contains(&format!("{name} ✓ ")), "{}", d.top_line());
     let errors = |a: &App| {
         let p = a.tab().unwrap().file().unwrap().problems.as_ref();
@@ -458,9 +468,19 @@ fn whole_way(tool: Tool, main: &str, tree: &str, wrong: usize, call: (usize, usi
     d.app.run(Cmd::Definition);
     let there = tree.to_string();
     d.until("the definition", move |a| a.tab().unwrap().path == there);
-    go(&mut d, call.0, call.1);
-    d.app.run(Cmd::Usages);
-    d.until("the usages", |a| matches!(a.mode, Mode::Leads) && !a.leads.busy);
+    // Go and Swift don't know every place before they have read the whole project. Until then, names have to do.
+    let t = Instant::now();
+    loop {
+        go(&mut d, call.0, call.1);
+        d.app.run(Cmd::Usages);
+        d.until("the usages", |a| matches!(a.mode, Mode::Leads) && !a.leads.busy);
+        if d.app.leads.exact || t.elapsed() > Duration::from_secs(120) {
+            break;
+        }
+        assert!(tool.needs().is_some(), "{tool:?} knows at once");
+        d.keys("Esc");
+        thread::sleep(Duration::from_millis(300))
+    }
     assert!(d.app.leads.exact && d.app.leads.places.len() == 3, "{:?}", d.app.leads.places);
     assert!(d.app.leads.places[0].defines.is_some() && d.screen().contains("3 places in 2 files ─"), "{}", d.screen());
     d.keys("Esc");
@@ -527,6 +547,73 @@ fn php_the_whole_way() {
     d.until("the new error", move |a| errors(a).len() == 2);
 }
 
+#[test]
+#[ignore = "lets Go download and build the tool"]
+fn go_the_whole_way() {
+    if go().is_none() {
+        return println!("Go isn't installed here");
+    }
+    let files = [
+        ("go.mod", "module example.com/orchard\n\ngo 1.24\n"),
+        (
+            "cmd/main.go",
+            "package main\n\nimport \"example.com/orchard/trees\"\n\nfunc main() {\n\tt := trees.Plant(\"apple\")\n\tvar n int = trees.Plant(\"pear\")\n\tprintln(t, n, trees.Gone)\n}\n",
+        ),
+        ("trees/tree.go", "package trees\n\nfunc Plant(kind string) string { return kind }\n"),
+    ];
+    let grown = "package trees\n\nfunc Plant(kind string) int { return len(kind) }\n\nconst Gone = 1\n";
+    let d = Desk::with(&files, Makers::ours(), true);
+    let tools = d.top.join("notes/tools");
+    go_through(d, Tool::Go, "cmd/main.go", "trees/tree.go", 6, (5, 17), grown);
+    assert!(!tools.exists());
+}
+
+#[test]
+#[ignore = "builds a package with Swift's own tool"]
+fn swift_the_whole_way() {
+    let files = [
+        (
+            "Package.swift",
+            "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Orchard\", targets: [.executableTarget(name: \"Orchard\")])\n",
+        ),
+        ("Sources/Orchard/main.swift", "let t = plant(\"apple\")\nlet n: Int = plant(\"pear\")\nprint(t, n, gone)\n"),
+        ("Sources/Orchard/Tree.swift", "func plant(_ kind: String) -> String { kind }\n"),
+    ];
+    let d = Desk::with(&files, Makers::ours(), true);
+    let home = d.top.join("project");
+    if find(Tool::Swift, &home, &home, true, None).is_none() {
+        return println!("Swift isn't installed here");
+    }
+    let grown = "func plant(_ kind: String) -> Int { kind.count }\nlet gone = 1\n";
+    let top = d.top.clone();
+    // While it works, nothing new may appear in the project.
+    let (over, dirty) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+    let (stop, seen) = (over.clone(), dirty.clone());
+    let look = thread::spawn(move || {
+        while stop.load(Relaxed) == 0 {
+            seen.fetch_max(u32::from(top.join("project/.build").exists()), Relaxed);
+            thread::sleep(Duration::from_millis(50))
+        }
+    });
+    go_through(d, Tool::Swift, "Sources/Orchard/main.swift", "Sources/Orchard/Tree.swift", 1, (0, 10), grown);
+    over.store(1, Relaxed);
+    look.join().unwrap();
+    assert_eq!(dirty.load(Relaxed), 0, "the project stays as it is")
+}
+
+#[test]
+fn a_tool_that_still_reads_says_so() {
+    let mut d = running();
+    let t = d.app.tab().unwrap();
+    let about = (t.id, t.file().unwrap().buffer.version);
+    assert!(d.top_line().contains("TypeScript tool: reading the project"), "{}", d.top_line());
+    for (busy, says) in [(true, "TypeScript tool: reading the project"), (false, "TypeScript ✓ 5 MB")] {
+        let c = Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 5 << 20, busy };
+        d.app.take(Event::Checked(Box::new(c)));
+        assert!(d.top_line().contains(says), "{}", d.top_line());
+    }
+}
+
 // ---- Found in a review --------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -561,7 +648,7 @@ fn a_check_brings_unsaved_text_from_other_tabs() {
     d.orders();
     let t = d.app.tab().unwrap();
     let about = (t.id, t.file().unwrap().buffer.version);
-    let c = Checked { tool: Tool::TypeScript, about: (0, 0), problems: None, without_packages: false, memory: 1 };
+    let c = Checked { tool: Tool::TypeScript, about: (0, 0), problems: None, without_packages: false, memory: 1, busy: false };
     d.app.take(Event::Checked(Box::new(Checked { about, ..c })));
     d.app.open_file("src/main.ts", None);
     d.keys("Down");
@@ -576,6 +663,13 @@ fn no_answer_is_not_the_same_as_no_errors() {
     let mut d = running();
     let t = d.app.tab().unwrap();
     let about = (t.id, t.file().unwrap().buffer.version);
-    d.app.take(Event::Checked(Box::new(Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 1 })));
+    d.app.take(Event::Checked(Box::new(Checked {
+        tool: Tool::TypeScript,
+        about,
+        problems: None,
+        without_packages: false,
+        memory: 1,
+        busy: false,
+    })));
     assert!(d.app.tab().unwrap().file().unwrap().problems.is_none(), "syntax errors still count");
 }

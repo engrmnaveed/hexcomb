@@ -90,7 +90,21 @@ pub struct Makers(HashMap<String, Made>);
 #[derive(Clone, Debug, Deserialize)]
 struct Made {
     version: String,
+    #[serde(default)]
     files: HashMap<String, Archive>,
+    /// For a tool that is published only as source code: how the user's own Go builds it.
+    module: Option<Module>,
+}
+#[derive(Clone, Debug, Deserialize)]
+struct Module {
+    path: String,
+    /// The checksum of its source code, as Go writes it. The program that comes out names it too.
+    sum: String,
+    /// How much Go downloads for it.
+    size: u64,
+    /// The oldest Go that can build it. An older one gets this one first, which is another download of about `newer` bytes.
+    go: (u32, u32),
+    newer: u64,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct Archive {
@@ -113,7 +127,18 @@ impl Makers {
     }
     /// How large the download for this computer is, if there is one.
     pub fn size(&self, t: Tool) -> Option<u64> {
+        if let Some(m) = self.module(t) {
+            let old = hexcomb_tools::go()?.version < m.go;
+            return Some(m.size + if old { m.newer } else { 0 });
+        }
         self.archive(t).map(|a| a.size)
+    }
+    fn module(&self, t: Tool) -> Option<&Module> {
+        self.0.get(t.id())?.module.as_ref()
+    }
+    /// Whether it is built on this computer after the download.
+    pub fn builds(&self, t: Tool) -> bool {
+        self.module(t).is_some()
     }
     pub fn version(&self, t: Tool) -> &str {
         self.0.get(t.id()).map_or("", |m| &m.version)
@@ -133,6 +158,9 @@ impl Makers {
 
     /// Downloads a tool, checks it, and unpacks it into the folder for all of them.
     pub fn fetch(&self, t: Tool, folder: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
+        if let Some(m) = self.module(t) {
+            return self.build(t, m, folder, stop, so_far);
+        }
         let a = self.archive(t).ok_or("there is none for this kind of computer")?;
         let trouble = |e: io::Error| format!("it could not be saved: {e}");
         fs::create_dir_all(folder).map_err(trouble)?;
@@ -162,12 +190,70 @@ impl Makers {
             let said = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("").to_string();
             return Err(format!("it could not be unpacked: {said}"));
         }
+        self.settle(t, folder, &open)
+    }
+
+    /// Lets the user's own Go download a tool and build it. Go compares everything with its public list of checksums, and the tool
+    /// itself is compared with ours once more. What Go needs only for this is thrown away afterwards.
+    fn build(&self, t: Tool, m: &Module, folder: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
+        let go = hexcomb_tools::go().ok_or("Go isn't installed on this computer")?;
+        let trouble = |e: io::Error| format!("it could not be saved: {e}");
+        let work = folder.join(format!(".{}-{}", t.id(), std::process::id()));
+        let _clean = Remove(&work);
+        let _ = fs::remove_dir_all(&work);
+        let open = work.join("bin");
+        fs::create_dir_all(&open).map_err(trouble)?;
+        let said = work.join("said");
+        let mut c = quiet(&go.program.to_string_lossy());
+        c.arg("install").arg(format!("{}@v{}", m.path, self.version(t))).current_dir(&work);
+        c.env("GOBIN", &open).env("GOPATH", work.join("path")).env("GOCACHE", work.join("cache"));
+        // Its folders must be removable again, and nothing here should depend on a compiler for C.
+        c.env("GOFLAGS", "-modcacherw").env("GOWORK", "off").env("GO111MODULE", "on").env("CGO_ENABLED", "0");
+        for other in ["GOOS", "GOARCH", "GOMODCACHE"] {
+            c.env_remove(other);
+        }
+        c.stderr(fs::File::create(&said).map_err(trouble)?);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        let mut c = c.spawn().map_err(|e| format!("Go could not be started: {e}"))?;
+        let arrives = work.join("path/pkg/mod/cache/download");
+        let size = self.size(t).unwrap_or(m.size);
+        let status = loop {
+            if stop.load(Relaxed) {
+                end_all(&mut c);
+                return Err("stopped".into());
+            }
+            match c.try_wait() {
+                Ok(None) => {}
+                Ok(Some(s)) => break s,
+                Err(e) => return Err(e.to_string()),
+            }
+            so_far(weigh(&arrives).min(size));
+            thread::sleep(Duration::from_millis(500))
+        };
+        if !status.success() {
+            let said = fs::read_to_string(&said).unwrap_or_default();
+            let why = said.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with("go: downloading")).unwrap_or("it gave no reason");
+            return Err(format!("Go could not build it: {}", why.trim_start_matches("go: ")));
+        }
+        let o = quiet(&go.program.to_string_lossy()).args(["version", "-m"]).arg(open.join(t.inside())).stdout(Stdio::piped()).output();
+        let said = o.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let right = |l: &str| l.split_whitespace().eq(["mod", &m.path, &format!("v{}", self.version(t)), &m.sum]);
+        if !said.lines().any(right) {
+            return Err("what arrived is not what its makers published, so it was thrown away".into());
+        }
+        self.settle(t, folder, &open)
+    }
+
+    /// Puts a finished tool from its first folder into its place, and removes older versions.
+    fn settle(&self, t: Tool, folder: &Path, open: &Path) -> Result<(), String> {
+        let trouble = |e: io::Error| format!("it could not be saved: {e}");
         let home = self.home(t, folder);
         // Something may have taken the program away and left the rest.
         if self.program(t, folder).is_none() {
             let _ = fs::remove_dir_all(&home);
         }
-        match fs::rename(&open, &home) {
+        match fs::rename(open, &home) {
             // Another window was quicker.
             Err(_) if self.program(t, folder).is_some() => {}
             r => r.map_err(trouble)?,
@@ -192,6 +278,22 @@ fn forget_older(folder: &Path) {
     for d in all.flatten().map(|d| d.path()).filter(|d| number(d).is_some_and(|n| n < now)) {
         let _ = fs::remove_dir_all(d);
     }
+}
+
+/// How many bytes the files in a folder have.
+fn weigh(d: &Path) -> u64 {
+    let all = fs::read_dir(d).into_iter().flatten().flatten();
+    all.map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { weigh(&e.path()) } else { e.metadata().map_or(0, |m| m.len()) }).sum()
+}
+/// Ends a program and those that it has started.
+fn end_all(c: &mut Child) {
+    let id = c.id();
+    #[cfg(unix)]
+    let _ = quiet("kill").args(["-KILL", "--", &format!("-{id}")]).output();
+    #[cfg(windows)]
+    let _ = quiet(r"C:\Windows\System32\taskkill.exe").args(["/T", "/F", "/PID", &id.to_string()]).output();
+    let _ = c.kill();
+    let _ = c.wait();
 }
 
 struct Remove<'a>(&'a Path);

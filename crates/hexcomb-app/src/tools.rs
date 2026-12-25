@@ -13,7 +13,8 @@ use hexcomb_code::{Answer, Grammars, Place};
 use hexcomb_search::Names;
 use hexcomb_text::{Language, clean};
 use hexcomb_tools::{
-    Client, Found, Problem, Spot, Tool, Watch, Weight, Whose, find, is_settings, judge, of_this_computer, old_settings, own_rules,
+    Client, Found, Problem, Spot, Tool, Watch, Weight, Whose, find, is_covered, is_settings, judge, of_this_computer, old_settings,
+    own_rules,
 };
 use std::{
     collections::HashMap,
@@ -77,6 +78,8 @@ pub struct Checked {
     pub without_packages: bool,
     /// The memory the tool takes, in bytes.
     pub memory: u64,
+    /// It is still reading the project.
+    pub busy: bool,
 }
 
 impl Toolbox {
@@ -93,7 +96,9 @@ impl Toolbox {
                 *n.entry(t).or_default() += 1
             }
         }
-        Tool::ALL.into_iter().filter(|t| n.get(t).is_some_and(|n| *n >= 10 || *n * 5 >= all)).collect()
+        let has = |file: &str| names.iter().any(|p| p.rsplit('/').next() == Some(file));
+        let many = |t: &Tool| n.get(t).is_some_and(|n| *n >= 10 || *n * 5 >= all);
+        Tool::ALL.into_iter().filter(|t| many(t) && t.needs().is_none_or(has)).collect()
     }
     fn ours(&self, t: Tool) -> Option<(PathBuf, String)> {
         self.makers.program(t, self.folder.as_ref()?)
@@ -113,7 +118,10 @@ impl Toolbox {
     }
     fn start(&self, t: Tool, root: &Path, stop: &AtomicBool) -> Result<Found, String> {
         self.stop(t);
-        let f = self.find(t, root).ok_or("it isn't on this computer any more")?;
+        let mut f = self.find(t, root).ok_or("it isn't on this computer any more")?;
+        if let (Tool::Swift, Some(d)) = (t, &self.folder) {
+            f.args = vec!["--scratch-path".into(), build_folder(&d.join("builds"), root).to_string_lossy().into_owned()]
+        }
         // What changes from now on is what it has to be told.
         let w = Watch::new(t, root, stop);
         let c = Client::start(t, &f, root, stop)?;
@@ -162,8 +170,13 @@ impl Toolbox {
                 }
                 client.keep_only(&c.edited.iter().map(|e| e.0.as_str()).chain([c.path.as_str()]).collect::<Vec<_>>());
                 c.edited.iter().for_each(|(p, l, t)| client.show(p, *l, t));
-                client.show(&c.path, c.language, &c.text);
-                let answer = client.problems(&c.path, &c.text, stop);
+                let covered = is_covered(c.tool, &c.root, &c.path);
+                let answer = if covered {
+                    client.show(&c.path, c.language, &c.text);
+                    client.problems(&c.path, &c.text, stop)
+                } else {
+                    Err("it belongs to nothing that the tool knows".into())
+                };
                 if stop.load(Relaxed) {
                     return;
                 }
@@ -175,9 +188,16 @@ impl Toolbox {
                 };
                 let own = self.own_rules.lock().unwrap().get(&c.tool).copied().unwrap_or(false);
                 let judged = problems.map(|p| judge(c.tool, &c.root, &self.main, &c.path, own, p));
-                let (problems, without) = judged.map_or((None, false), |(p, w)| (Some(p), w));
+                let (problems, without) = judged.unwrap_or((None, false));
                 let memory = client.memory().unwrap_or(0);
-                send(Event::Checked(Box::new(Checked { tool: c.tool, about: c.about, problems, without_packages: without, memory })))
+                send(Event::Checked(Box::new(Checked {
+                    tool: c.tool,
+                    about: c.about,
+                    problems,
+                    without_packages: without,
+                    memory,
+                    busy: client.busy(),
+                })))
             }
         }
     }
@@ -203,10 +223,14 @@ pub(crate) fn exact(client: &Client, a: &crate::Ask, name: &str) -> Option<Answe
 }
 /// Every place where a name is used, from the tool.
 pub(crate) fn exact_usages(client: &Client, a: &crate::Ask, g: &Grammars, name: &str) -> Option<Vec<Place>> {
+    // A list with half of the places would be worse than one found by name.
+    if client.busy() {
+        return None;
+    }
     client.show(&a.path, a.language, &a.text);
     let spots = client.usages(&a.path, &a.text, a.line, a.at, SOON * 5, &a.stop).ok()?;
     let all = places(a, &spots, Some(g), name);
-    (!all.is_empty()).then_some(all)
+    (!all.is_empty() && !client.busy()).then_some(all)
 }
 
 /// The most files that are read to say what each place is. More than that takes too long.
@@ -283,9 +307,24 @@ pub struct ToolView {
     /// The text it was asked about last, and when.
     asked: Option<(u64, u64)>,
     waiting: bool,
+    /// It had not read the whole project when it answered last.
+    busy: bool,
     /// How often it ended by itself since it last gave an answer.
     tries: u32,
     stop: Arc<AtomicBool>,
+}
+
+/// The folder where Swift builds a project, so that nothing changes in the project itself. Those that nobody used for a month go.
+fn build_folder(all: &Path, root: &Path) -> PathBuf {
+    let name = |p: &Path| hexcomb_review::Print::of(&p.to_string_lossy(), &[]).short();
+    let mine = all.join(format!("{:016x}", name(root)));
+    let month = Duration::from_secs(30 * 24 * 3600);
+    let old = |p: &Path| fs::metadata(p.join("used")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > month));
+    for d in fs::read_dir(all).into_iter().flatten().flatten().map(|d| d.path()).filter(|d| *d != mine && old(d)) {
+        let _ = fs::remove_dir_all(d);
+    }
+    let _ = fs::create_dir_all(&mine).and_then(|()| fs::write(mine.join("used"), root.to_string_lossy().as_bytes()));
+    mine
 }
 
 /// Without a key or a click for this long, tools give their memory back.
@@ -310,6 +349,7 @@ impl App {
                     root: PathBuf::new(),
                     asked: None,
                     waiting: false,
+                    busy: false,
                     tries: 0,
                     stop: Arc::default(),
                 })
@@ -354,7 +394,7 @@ impl App {
             return;
         }
         if self.tools.is_empty() {
-            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python and PHP");
+            self.say("Hexcomb has no tool for the languages of this project yet. So far there are TypeScript, JavaScript, Python, PHP, Go and Swift");
             return;
         }
         // The one that needs attention comes first.
@@ -582,7 +622,7 @@ impl App {
         if v.now != Doings::Ready {
             return;
         }
-        (v.waiting, v.memory, v.without_packages, v.tries) = (false, c.memory, c.without_packages, 0);
+        (v.waiting, v.busy, v.memory, v.without_packages, v.tries) = (false, c.busy, c.memory, c.without_packages, 0);
         if c.memory > most {
             return self.tool_failed(c.tool, "this project needs more than half of this computer's memory".into());
         }
@@ -660,6 +700,7 @@ impl App {
                     Doings::Off => format!("{name} tool: on"),
                     Doings::Getting => format!("{name} tool: on its way"),
                     Doings::Starting => format!("{name} tool: starting"),
+                    Doings::Ready if v.reads() => format!("{name} tool: reading the project"),
                     Doings::Ready => format!("{name} ✓ {} MB", v.memory >> 20),
                     Doings::Resting => format!("{name} tool: resting"),
                     Doings::Failed(_) => format!("{name} tool: failed"),
@@ -680,6 +721,10 @@ impl App {
 }
 
 impl ToolView {
+    /// Whether it is still reading the project, so it may know less than it will.
+    pub fn reads(&self) -> bool {
+        self.now == Doings::Ready && (self.busy || self.waiting && self.memory == 0)
+    }
     /// Where it comes from, in words.
     pub fn from(&self, makers: &Makers) -> String {
         let (program, maker) = self.tool.made();
@@ -693,7 +738,8 @@ impl ToolView {
                 format!("{program} {} by {maker}, {whose}", f.version)
             }
             None => {
-                let size = makers.size(self.tool).map_or(String::new(), |s| format!(", {:.1} MB to download", s as f64 / 1e6));
+                let then = if makers.builds(self.tool) { ", then built here with your Go" } else { "" };
+                let size = makers.size(self.tool).map_or(String::new(), |s| format!(", {:.1} MB to download{then}", s as f64 / 1e6));
                 format!("{program} {} by {maker}{size}", makers.version(self.tool))
             }
         }
@@ -734,7 +780,7 @@ mod tests {
         fs::write(d.join("a.py"), "x = 1\n").unwrap();
         let mut a = App::new(d.clone(), None, None, Terminal::default(), Keymap::default());
         let orders = |a: &mut App| a.jobs.drain(..).filter_map(|j| if let Job::Tool(o) = j { Some(o) } else { None }).collect::<Vec<_>>();
-        let found = Found { program: "ty".into(), version: "1".into(), whose: Whose::Computer, settings: vec![] };
+        let found = Found { program: "ty".into(), version: "1".into(), whose: Whose::Computer, settings: vec![], args: vec![] };
         a.tools_wanted(vec![Tool::Python]);
         a.take(Event::Sought(vec![(Tool::Python, Some(found.clone()))], None));
         a.set_tool(Tool::Python, true);

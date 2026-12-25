@@ -1,6 +1,6 @@
 # Code intelligence: the plan
 
-*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python and PHP are built, and come with the version after it. Go and Swift are next.*
+*December 25, 2026. The built-in level and the grammars that download by themselves are part of 0.4.0. The tools for TypeScript, Python, PHP, Go and Swift are built, and come with the version after it. Rust is next.*
 
 ## What it is for
 
@@ -133,7 +133,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 | Language | Tool | What it needs | What we know |
 |---|---|---|---|
 | **PHP** | PHPantom 1.1 | About 20 MB to download, 61 MB on disk, one file, no PHP needed | Free (MIT). On the Mac it took 38 MB for a small project, 91 MB for Monolog and 498 MB for Laravel's own code. An answer takes 0.5 to 1 s |
-| **Swift** | sourcekit-lsp | Nothing on a Mac with Apple's developer tools. Elsewhere all of Swift, a download of about 1.1 GB | Up to 336 MB of memory, then 67 MB. Ready in 51 s the first time, because it builds the package, and in 0.8 s later. It leaves its build files in the project's folder. App projects made with Xcode are not tried yet |
+| **Swift** | sourcekit-lsp | Nothing on a Mac with Apple's developer tools. Elsewhere all of Swift, a download of about 1.1 GB | Up to 336 MB of memory, then 67 MB. Ready in 51 s the first time, because it builds the package, and in 0.8 s later. Its build files would land in the project, so Hexcomb gives it a folder elsewhere. In Apple's own argument parser, 34,700 lines, it had no false error and took 95 MB. App projects made with Xcode don't work this way |
 | **Kotlin** | JetBrains' own Kotlin server | About 380 MB to download | Free (Apache-2.0), but its makers still call it alpha. Memory unknown |
 | **Scala** | Metals | Java and a build tool | Free (Apache-2.0). Memory unknown |
 
@@ -145,7 +145,7 @@ The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C
 2. **Grammars that arrive when needed,** with the line that shows what is loading. Built.
 3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds. Built.
 4. **PHP**, for the same reason. Measured and built.
-5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.
+5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed. Measured and built.
 6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project.
 7. **C and C++.**
 8. **Kotlin**'s own tool, when JetBrains calls its tool stable. Java and Scala only if people ask for them.

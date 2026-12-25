@@ -3,7 +3,7 @@ use crate::{Found, Tool, id_of};
 use hexcomb_text::Language;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, BufReader, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
@@ -56,6 +56,10 @@ const PATIENCE: Duration = Duration::from_secs(120);
 struct State {
     /// Answers that have come, by the number of their question. Only expected ones are kept.
     answers: HashMap<i64, Option<Value>>,
+    /// What it does right now that takes a while, such as reading the project.
+    busy: HashSet<String>,
+    /// Whether it was done with that at least once.
+    was_done: bool,
     gone: bool,
 }
 #[derive(Default)]
@@ -72,6 +76,7 @@ pub struct Client {
     to: Sender<Value>,
     shared: Arc<Shared>,
     next: AtomicI64,
+    started: Instant,
     /// Files whose text the tool has from us and not from the disk: how often they changed, and the text.
     open: Mutex<HashMap<String, (i64, String)>>,
     /// Settings files that it should read in another way than they are on the disk.
@@ -84,7 +89,7 @@ impl Client {
     /// Starts a tool for a folder and waits until it can be asked.
     pub fn start(tool: Tool, found: &Found, root: &Path, stop: &AtomicBool) -> Result<Client, String> {
         let mut c = Command::new(&found.program);
-        c.args(tool.args()).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.args(tool.args()).args(&found.args).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         for (k, v) in &found.settings {
             c.env(k, v);
         }
@@ -121,6 +126,7 @@ impl Client {
             to,
             shared,
             next: AtomicI64::new(1),
+            started: Instant::now(),
             open: Mutex::default(),
             settings: Mutex::default(),
             bytes: false,
@@ -139,10 +145,13 @@ impl Client {
                         "synchronization": {},
                         "definition": { "linkSupport": true },
                         "references": {},
-                        "diagnostic": { "tagSupport": { "valueSet": [1] } },
+                        "diagnostic": { "dynamicRegistration": tool == Tool::Swift, "tagSupport": { "valueSet": [1] } },
                         "publishDiagnostics": { "tagSupport": { "valueSet": [1] } },
                     },
+                    "window": { "workDoneProgress": tool.tells_progress() },
                 },
+                // Without this, gopls only sends errors when it wants to.
+                "initializationOptions": if tool == Tool::Go { json!({ "pullDiagnostics": true }) } else { Value::Null },
             }),
             PATIENCE,
             stop,
@@ -150,7 +159,9 @@ impl Client {
         let can = &r["capabilities"];
         c.bytes = can["positionEncoding"] == "utf-8";
         for (what, key) in [("errors", "diagnosticProvider"), ("definitions", "definitionProvider"), ("usages", "referencesProvider")] {
-            if matches!(can[key], Value::Null | Value::Bool(false)) {
+            // Swift's tool says that it knows errors only after a file is open.
+            let later = tool == Tool::Swift && what == "errors";
+            if matches!(can[key], Value::Null | Value::Bool(false)) && !later {
                 return Err(format!("this version can't be asked for {what}"));
             }
         }
@@ -158,6 +169,15 @@ impl Client {
         Ok(c)
     }
 
+    /// Whether it is still reading the project, so it doesn't know every place where a name is used.
+    pub fn busy(&self) -> bool {
+        !self.shared.state.lock().unwrap().busy.is_empty() || self.is_new()
+    }
+    /// Whether it has yet to read the project for the first time. If it says nothing about that for a while, there was nothing to read.
+    fn is_new(&self) -> bool {
+        let s = self.shared.state.lock().unwrap();
+        self.tool.tells_progress() && !s.was_done && (!s.busy.is_empty() || self.started.elapsed() < Duration::from_secs(20))
+    }
     pub fn gone(&self) -> bool {
         self.shared.state.lock().unwrap().gone
     }
@@ -262,15 +282,24 @@ impl Client {
         for d in r["items"].as_array().into_iter().flatten() {
             let unused = d["tags"].as_array().is_some_and(|t| t.iter().any(|t| *t == 1));
             let weight = match d["severity"].as_u64().unwrap_or(1) {
+                // In Go, a variable that nobody uses is an error like any other.
+                1 if self.tool == Tool::Go => Weight::Error,
                 _ if unused => Weight::Unused,
                 1 => Weight::Error,
                 2 => Weight::Warning,
                 _ => continue,
             };
-            let (line, at) = self.range(&d["range"], &lines);
+            let (line, mut at) = self.range(&d["range"], &lines);
+            if at.is_empty() {
+                at.end = word_end(lines.get(line).copied().unwrap_or(""), at.start)
+            }
             let what = d["message"].as_str().unwrap_or("").to_string();
             let code = d["code"].as_str().map_or_else(|| d["code"].to_string(), String::from);
             out.push(Problem { line, at, weight, what, code })
+        }
+        // Swift's tool finds nothing wrong before it knows the project.
+        if out.is_empty() && self.tool == Tool::Swift && self.is_new() {
+            return Err("it is still reading the project".into());
         }
         out.sort_by_key(|p| (p.line, p.at.start, p.weight));
         Ok(out)
@@ -341,8 +370,7 @@ impl Client {
             let (line, mut at) = self.range(range, &lines);
             // Some tools only say where the name begins.
             if at.is_empty() {
-                let rest = &lines[row][at.start..];
-                at.end = at.start + rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())
+                at.end = word_end(lines[row], at.start)
             }
             out.push(Spot { path, file, line, at })
         }
@@ -423,9 +451,27 @@ fn listen(mut from: impl BufRead, shared: &Shared, back: &Sender<Value>) {
                     shared.came.notify_all()
                 }
             }
+            (Some("$/progress"), None) => {
+                let what = m["params"]["token"].to_string();
+                let mut s = shared.state.lock().unwrap();
+                match m["params"]["value"]["kind"].as_str() {
+                    Some("begin") => drop(s.busy.insert(what)),
+                    Some("end") => {
+                        s.busy.remove(&what);
+                        s.was_done |= s.busy.is_empty()
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// Where the word ends that begins at a byte.
+fn word_end(line: &str, from: usize) -> usize {
+    let rest = &line[from..];
+    from + rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())
 }
 
 fn from_utf16(line: &str, units: usize) -> usize {

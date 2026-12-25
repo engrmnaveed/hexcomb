@@ -105,5 +105,18 @@
         "sum": "sha256:9b5b93400171881517a36dc34ac330db733399a6faaec7e88eec18d3189d11bd"
       }
     }
+  },
+  "go": {
+    "version": "0.25.0",
+    "module": {
+      "path": "golang.org/x/tools/gopls",
+      "sum": "h1:BF5h3/yaq+++w+mMRlp1Iggdt7sgCRrCIXoWAcgises=",
+      "size": 36748293,
+      "go": [
+        1,
+        27
+      ],
+      "newer": 68557798
+    }
   }
 }
