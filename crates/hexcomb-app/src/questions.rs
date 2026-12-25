@@ -180,7 +180,7 @@ impl App {
 
     pub(crate) fn ask_quit(&mut self) {
         let unsaved: Vec<String> = self.tabs.iter().filter(|t| t.dirty()).map(|t| format!("  {}", t.path)).collect();
-        if let Some(b) = &self.busy {
+        if let Some(b) = self.doing(crate::Doing::Act).map(|t| &t.name) {
             let b = b.clone();
             self.dialog = Some(
                 Dialog::new("Quit now?", format!("Git is still working: {b}"), vec![("Quit", Then::Quit), ("Wait", Then::Close)]).careful(),

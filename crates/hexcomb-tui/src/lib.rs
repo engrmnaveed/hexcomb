@@ -92,11 +92,13 @@ pub fn translate(k: KeyEvent, every_key: bool) -> Option<Press> {
 
 /// Turns a terminal's mouse event into ours.
 pub fn point(m: MouseEvent) -> Option<Mouse> {
-    // On a Mac, Ctrl with a click means the right button.
-    let right = m.modifiers.contains(M::CONTROL);
+    // On a Mac, Ctrl with a click means the right button. Elsewhere it follows a name, as Alt does everywhere.
+    let ctrl = m.modifiers.contains(M::CONTROL);
+    let right = ctrl && cfg!(target_os = "macos");
     let side = m.modifiers.contains(M::SHIFT);
     Some(match m.kind {
         MouseEventKind::Down(MouseButton::Left) if right => Mouse::Menu,
+        MouseEventKind::Down(MouseButton::Left) if ctrl || m.modifiers.contains(M::ALT) => Mouse::Follow,
         MouseEventKind::Down(MouseButton::Left) => Mouse::Press,
         MouseEventKind::Down(MouseButton::Right) => Mouse::Menu,
         MouseEventKind::Down(MouseButton::Middle) => Mouse::Middle,
@@ -216,6 +218,7 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
         every_key,
         mac: cfg!(target_os = "macos"),
         zellij: std::env::var_os("ZELLIJ").is_some(),
+        tmux: std::env::var_os("TMUX").is_some(),
         windows_terminal: std::env::var_os("WT_SESSION").is_some(),
     };
     let mut app = App::new(root.clone(), repo.clone(), state_folder(), terminal, keymap);
@@ -313,7 +316,7 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
         };
         for (n, m) in first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())).take(500).enumerate() {
             // A click means what the user saw, so anything that came before it is drawn first.
-            if n > 0 && matches!(m, Msg::Mouse(Mouse::Press | Mouse::Menu | Mouse::Middle, ..)) {
+            if n > 0 && matches!(m, Msg::Mouse(Mouse::Press | Mouse::Follow | Mouse::Menu | Mouse::Middle, ..)) {
                 later = Some(m);
                 break;
             }
@@ -366,7 +369,7 @@ mod tests {
     }
     #[test]
     fn every_symbol_that_consolas_lacks_has_a_stand_in() {
-        for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "⟳"] {
+        for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "✗", "⟳"] {
             let p = draw::plainer(s).unwrap_or_else(|| panic!("{s} has no stand-in"));
             assert_eq!((p.chars().count(), draw::plainer(p)), (1, None));
         }

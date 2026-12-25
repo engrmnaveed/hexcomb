@@ -12,7 +12,7 @@ One short command: with curl or wget on macOS and every Linux, and with PowerShe
 | Short address for Windows, `16xlabs.com/hexcomb.ps1` | The same kind of redirect, to `https://github.com/engrmnaveed/hexcomb/releases/latest/download/install.ps1` |
 | Installers | [`scripts/install.sh`](../scripts/install.sh) and [`scripts/install.ps1`](../scripts/install.ps1), published with every release |
 | Programs | Six per release: macOS, Linux and Windows, each for Intel or AMD and for ARM |
-| Rust packages | All eight crates on [crates.io](https://crates.io), once a token is set up |
+| Rust packages | All nine crates on [crates.io](https://crates.io), once a token is set up |
 
 The redirects always lead to the latest release, so they never need changing. **Check them before you share a command.** The site answers unknown addresses with its home page, and a shell can't run that. This must show `#!/bin/sh`:
 
@@ -41,9 +41,7 @@ The tag builds and tests everything again, then publishes on GitHub and on crate
 2. Under **Account Settings › API Tokens**, make a token that may publish new crates and updates, limited to `hexcomb*`.
 3. In the GitHub repository, under **Settings › Environments**, make an environment called `release` and add the token to it as the secret `CARGO_REGISTRY_TOKEN`.
 
-Without the token, a release skips this step and says so. crates.io lets new packages in slowly, so the first release takes about half an hour there.
-
-Afterwards, change the Cargo command in [installing.md](installing.md) and in the installer to `cargo install --locked hexcomb`.
+This was done for 0.3.0. Without the token, a release skips this step and says so.
 
 ## Not now, and why
 

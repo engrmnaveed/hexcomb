@@ -1504,12 +1504,22 @@ name = "hexcomb-app"
 version = "0.3.0"
 dependencies = [
  "chrono",
+ "hexcomb-code",
  "hexcomb-diff",
  "hexcomb-git",
  "hexcomb-review",
  "hexcomb-search",
  "hexcomb-text",
  "serde_json",
+]
+
+[[package]]
+name = "hexcomb-code"
+version = "0.3.0"
+dependencies = [
+ "hexcomb-search",
+ "hexcomb-text",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -1548,6 +1558,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
+ "memchr",
  "nucleo-matcher",
 ]
 

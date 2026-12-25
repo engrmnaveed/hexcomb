@@ -4,6 +4,7 @@ use crate::{
     disk::{self, Content, Stamp, Unsaved},
     jobs::{Compared, Job, Source},
 };
+use hexcomb_code::{Item, Mistake};
 use hexcomb_diff::{Row, side_by_side, unified};
 use hexcomb_git::FileChange;
 use hexcomb_text::{Buffer, Colours, Language, clean};
@@ -36,6 +37,12 @@ pub struct FileView {
     pub clash: bool,
     painting: Option<u64>,
     painted: u64,
+    /// What the file contains, for its outline.
+    pub items: Vec<Item>,
+    /// Syntax errors, and whether they were in the last commit already.
+    pub mistakes: Vec<(Mistake, bool)>,
+    /// The version of the text that these two belong to.
+    pub(crate) read: Option<u64>,
 }
 
 pub struct DiffView {
@@ -48,6 +55,13 @@ pub struct DiffView {
     pub ready: bool,
     pub old_colours: Colours,
     pub new_colours: Colours,
+    /// Syntax errors that the old version didn't have.
+    pub mistakes: Vec<Mistake>,
+    /// The word that was clicked last: its line on screen, whether it is in the old version, and its byte.
+    pub word: Option<(usize, bool, usize)>,
+    /// The line to go to as soon as there is something to show: on screen, or in the new version.
+    pub(crate) wants: Option<usize>,
+    pub(crate) wants_new: Option<usize>,
 }
 /// One line of a comparison on screen: code, or part of a comment under it.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +81,20 @@ impl DiffView {
                 _ => None,
             })
             .flatten()
+    }
+    /// Goes to the line that someone asked for before it was there.
+    fn settle(&mut self) {
+        if self.lines.is_empty() {
+            return;
+        }
+        if let Some(k) = self.wants.take() {
+            self.sel = k.min(self.lines.len() - 1)
+        }
+        if let Some(n) = self.wants_new.take()
+            && let Some(k) = self.lines.iter().position(|l| matches!(l, DiffLine::Code(r) if r.new == Some(n)))
+        {
+            self.sel = k
+        }
     }
     /// The first line of a change.
     pub fn start(&self, change: usize) -> Option<usize> {
@@ -170,6 +198,9 @@ impl App {
                 clash: false,
                 painting: None,
                 painted: u64::MAX,
+                items: vec![],
+                mistakes: vec![],
+                read: None,
             };
             let i = self.add_tab(path, name(path), Body::File(Box::new(v)));
             self.paint(i);
@@ -198,10 +229,12 @@ impl App {
 
     /// Asks for fresh colours if the text has changed since the last ones. Only one request per file is under way at a time.
     pub(crate) fn paint(&mut self, i: usize) {
+        let Some(path) = self.tabs.get(i).map(|t| t.path.clone()) else { return };
+        let (_, path, tip) = self.home_of(&path);
         let Some(Tab { id, body: Body::File(f), .. }) = self.tabs.get_mut(i) else { return };
         if let (Some(language), None, true) = (f.language, f.painting, f.painted != f.buffer.version) {
             f.painting = Some(f.buffer.version);
-            let job = Job::Colour { tab: *id, version: f.buffer.version, text: f.buffer.plain(), language };
+            let job = Job::Colour { tab: *id, version: f.buffer.version, text: f.buffer.plain(), language, path, tip };
             self.jobs.push(job)
         }
     }
@@ -215,6 +248,14 @@ impl App {
             }
         }
         self.paint(i)
+    }
+
+    pub(crate) fn file_read(&mut self, tab: u64, version: u64, items: Vec<Item>, mistakes: Vec<(Mistake, bool)>) {
+        if let Some(Tab { body: Body::File(f), .. }) = self.tabs.iter_mut().find(|t| t.id == tab)
+            && f.buffer.version == version
+        {
+            (f.items, f.mistakes, f.read) = (items, mistakes, Some(version))
+        }
     }
 
     /// Runs an edit on the open file and keeps its colours lined up.
@@ -353,6 +394,10 @@ impl App {
 
     /// Opens a comparison. The answer fills it in a moment later.
     pub(crate) fn compare(&mut self, source: Source, file: FileChange) {
+        self.compare_at(source, file, None)
+    }
+    /// The same, at a line of the new version.
+    pub(crate) fn compare_at(&mut self, source: Source, file: FileChange, line: Option<usize>) {
         let at = self.tabs.iter().position(|t| t.diff().is_some_and(|d| d.source == source && d.file.path == file.path));
         if let Some(i) = at {
             self.tab = i
@@ -381,13 +426,22 @@ impl App {
                 ready: false,
                 old_colours: Colours::default(),
                 new_colours: Colours::default(),
+                mistakes: vec![],
+                word: None,
+                wants: None,
+                wants_new: None,
             };
             if self.tabs.is_empty() {
                 self.tab = 0
             }
             self.add_tab(&file.path, title, Body::Diff(Box::new(v)));
         }
+        if let Some(d) = self.diff_mut() {
+            d.wants_new = line;
+            d.settle()
+        }
         self.go(Pane::Editor);
+        self.centre();
         self.jobs.push(Job::Compare { source, file })
     }
 
@@ -402,13 +456,16 @@ impl App {
         let same = again && d.data.old == data.old && d.data.new == data.new;
         if !same {
             d.old_colours = Colours::default();
-            d.new_colours = Colours::default()
+            d.new_colours = Colours::default();
+            d.mistakes = vec![];
+            d.word = None
         }
         (d.data, d.file, d.ready) = (data, file, true);
         self.line_up(i);
         let Body::Diff(d) = &mut self.tabs[i].body else { return };
         if !again {
             d.sel = d.start(first).unwrap_or(0);
+            d.settle();
             self.tabs[i].top = 0;
             if i == self.tab {
                 self.centre()
@@ -418,13 +475,14 @@ impl App {
         }
     }
 
-    pub(crate) fn painted(&mut self, source: Source, path: String, old: Option<Colours>, new: Option<Colours>) {
+    pub(crate) fn painted(&mut self, source: Source, path: String, old: Option<Colours>, new: Option<Colours>, wrong: Vec<Mistake>) {
         for t in &mut self.tabs {
             if let Body::Diff(d) = &mut t.body
                 && d.source == source
                 && d.file.path == path
             {
-                (d.old_colours, d.new_colours) = (old.clone().unwrap_or_default(), new.clone().unwrap_or_default())
+                (d.old_colours, d.new_colours) = (old.clone().unwrap_or_default(), new.clone().unwrap_or_default());
+                d.mistakes = wrong.clone()
             }
         }
     }

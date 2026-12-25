@@ -47,7 +47,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **Platforms:** macOS, Linux and Windows, on Intel, AMD and ARM.
 
-**What it leaves out:** language servers, debugging, a plugin system, a built-in AI agent and database tools. Hexcomb works beside any agent and doesn't replace it.
+**What it leaves out:** a plugin system and a built-in AI agent. Hexcomb works beside any agent and doesn't replace it. Building, running and debugging stay out for good, because agents do that work, and those tools are most of what makes an IDE heavy.
 
 Until language intelligence arrives, we won't call Hexcomb a full IDE in public. We'll describe what it does today, and present the IDE as where it is heading.
 
@@ -58,7 +58,8 @@ Until language intelligence arrives, we won't call Hexcomb a full IDE in public.
 | **1. Review and history** | The first version above, on macOS and Linux | We review all of Hexcomb's own changes in Hexcomb, and ten developers outside 16xBrains have used it for a week and want to keep it |
 | **2. Windows** | Hexcomb in PowerShell, Command Prompt and Windows Terminal, with an installer of its own | All tests pass on Windows, and the whole path from review to merge has been used there by hand |
 | **3. Landing** | Three-way conflict resolution, rebase, live agent status, Eclipse keymap | Multi-agent work can be finished without leaving Hexcomb. Conflict resolution is built, because people who run several agents need it first |
-| **4. Code intelligence** | Go to definition, find usages and errors for the first languages, started only when needed | Memory limits still hold with language support on |
+| **4. Code intelligence** | Two levels: definitions, usages, outlines and syntax errors for every project at once, and a language's own tool for those who want exact answers. [The plan](code-intelligence.md) | Memory limits still hold with language support on. The first level is built, because it helps with reviewing |
+| **5. More kinds of files** | Looking into SQLite databases, spreadsheets, documents and PDFs, above all to see what an agent changed in them | To be decided |
 
 Getting people to try stage 1 doesn't have to wait for Windows, or the other way round. Both can go on at once.
 
@@ -69,6 +70,10 @@ These are stages, not dates.
 We dropped the plan for one on December 24, 2026. The terminal app works with a mouse, runs on a server as well as on a laptop, and needs far less memory and maintenance than a second app would. Once it runs on Windows too, it covers every system we care about.
 
 The price is that Hexcomb is limited to what terminals can show. Text has one size, and Markdown preview will be formatted text rather than a real page.
+
+### Databases
+
+Hexcomb will only look into SQLite databases, because those are files in the project like any other. Connecting to database servers is a different job with its own needs, so it would be a separate product.
 
 ## What we promise
 

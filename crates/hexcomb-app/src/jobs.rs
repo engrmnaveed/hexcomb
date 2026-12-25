@@ -1,5 +1,9 @@
 //! Slow work, done away from the screen. A small, fixed number of threads each take one kind of job.
-use crate::disk;
+use crate::{
+    disk,
+    leads::{self, Ask},
+};
+use hexcomb_code::{Answer, Item, Mistake, Place};
 use hexcomb_diff::{Change, Merge, changes};
 use hexcomb_git::{
     FileChange, Filter, Graph, Head, History, Id, Kind, Ref, RefKind, Repo, Stage, Stages, Status, Track, Unfinished, Worktree,
@@ -62,7 +66,12 @@ pub enum Job {
         version: u64,
         text: String,
         language: Language,
+        /// The file within its folder, and the commit that is checked out there if it isn't the project's own.
+        path: String,
+        tip: Option<Id>,
     },
+    /// Follows a name to where it is defined or used.
+    Ask(Box<Ask>),
     Act(Act),
 }
 
@@ -176,6 +185,8 @@ pub struct Work {
     /// Files with changes that are not committed yet.
     pub loose: usize,
     pub files: Vec<(FileChange, Vec<Print>)>,
+    /// Files with new syntax errors, and how many.
+    pub broken: HashMap<String, usize>,
     pub problem: Option<String>,
 }
 
@@ -224,8 +235,8 @@ pub enum Event {
     Ignored(Vec<String>),
     Details(Id, Result<Vec<FileChange>, String>),
     Compared(Source, FileChange, Box<Compared>),
-    /// Colours for the old and new side of a comparison.
-    Painted(Source, String, Option<Colours>, Option<Colours>),
+    /// Colours for the old and new side of a comparison, and the syntax errors that are new.
+    Painted(Source, String, Option<Colours>, Option<Colours>, Vec<Mistake>),
     Hits(u64, Vec<Hit>),
     Searched(u64, Result<Total, String>),
     Coloured {
@@ -233,6 +244,19 @@ pub enum Event {
         version: u64,
         colours: Colours,
     },
+    /// What a file contains, and its syntax errors. Those marked `true` were there in the last commit already.
+    Read {
+        tab: u64,
+        version: u64,
+        items: Vec<Item>,
+        mistakes: Vec<(Mistake, bool)>,
+    },
+    /// Where a name leads.
+    Answered(u64, String, Answer),
+    /// Places where a name is used, as they are found.
+    Uses(u64, String, Vec<Place>),
+    /// That was all, or, if `true`, there are more than anyone wants to see.
+    Used(u64, bool),
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
 }
@@ -250,8 +274,10 @@ pub struct Bench {
     pub root: PathBuf,
     pub repo: Option<Repo>,
     /// Fingerprints of files that have not changed since the last look.
-    known: HashMap<(PathBuf, String), (u64, Vec<Print>)>,
+    known: Known,
 }
+
+type Known = HashMap<(PathBuf, String), (u64, Vec<Print>, usize)>;
 
 fn words<T>(r: hexcomb_git::Result<T>) -> Result<T, String> {
     r.map_err(|e| e.0)
@@ -281,12 +307,24 @@ impl Bench {
                 }
                 return;
             }
-            Job::Colour { tab, version, text, language } => {
-                if let Some(colours) = colour(&text, language, None) {
-                    send(Event::Coloured { tab, version, colours })
+            Job::Colour { tab, version, text, language, path, tip } => {
+                // Colours come first, because they are what people see.
+                let colours = colour(&text, language, None).unwrap_or_default();
+                send(Event::Coloured { tab, version, colours });
+                if let Some(r) = hexcomb_code::read(&text, language) {
+                    let before = || {
+                        let r = self.repo.as_ref()?.reader();
+                        let id = r.file_at(tip.or(r.head().commit)?, &path).ok()??;
+                        String::from_utf8(r.blob(id).ok()?).ok()
+                    };
+                    let old = if r.mistakes.is_empty() { None } else { before() };
+                    let new = leads::fresh(old.as_deref(), &text, language, r.mistakes.clone());
+                    let mistakes = r.mistakes.into_iter().map(|m| (!new.contains(&m), m)).map(|(old, m)| (m, old)).collect();
+                    send(Event::Read { tab, version, items: r.items, mistakes })
                 }
                 return;
             }
+            Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), send),
             _ => {}
         }
         let Some(repo) = self.repo.clone() else { return };
@@ -340,8 +378,9 @@ impl Bench {
                 let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
                 send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
                 if let Some(l) = Language::of(&file.path) {
+                    let wrong = new_mistakes(&sides[0], &sides[1], l);
                     let [a, b] = sides.map(|t| colour(&t, l, None));
-                    send(Event::Painted(source, file.path, a, b))
+                    send(Event::Painted(source, file.path, a, b, wrong))
                 }
             }
             Job::Merge { path, stages } => {
@@ -358,7 +397,7 @@ impl Bench {
                     send(Event::Done(act, r))
                 }
             }
-            Job::Files | Job::Find { .. } | Job::Colour { .. } => {}
+            Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Ask(_) => {}
         }
     }
 
@@ -400,7 +439,7 @@ impl Bench {
         tip: Option<Id>,
         target: Option<Id>,
         into: &Option<String>,
-        used: &mut HashMap<(PathBuf, String), (u64, Vec<Print>)>,
+        used: &mut Known,
     ) -> Work {
         let folder = tree.map(|t| t.path.clone());
         let home = branch.is_some() && branch == *into;
@@ -417,6 +456,7 @@ impl Bench {
             commits: 0,
             loose: 0,
             files: vec![],
+            broken: HashMap::new(),
             problem: None,
         };
         let Some(base) = base else { return w };
@@ -439,14 +479,19 @@ impl Bench {
                     )
                         .hash(&mut h);
                     let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
-                    let p = match self.known.get(&key) {
-                        Some((k, p)) if *k == now => p.clone(),
+                    let (p, wrong) = match self.known.get(&key) {
+                        Some((k, p, wrong)) if *k == now => (p.clone(), *wrong),
                         _ => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
-                            compare(repo, &source, &f).prints
+                            let c = compare(repo, &source, &f);
+                            let wrong = Language::of(&f.path).map_or(0, |l| new_mistakes(c.old.raw(), c.new.raw(), l).len());
+                            (c.prints, wrong)
                         }
                     };
-                    used.insert(key, (now, p.clone()));
+                    if wrong > 0 {
+                        w.broken.insert(f.path.clone(), wrong);
+                    }
+                    used.insert(key, (now, p.clone(), wrong));
                     w.files.push((f, p));
                 }
             }
@@ -489,6 +534,12 @@ fn history(repo: &Repo, stop: &AtomicBool, send: &(dyn Fn(Event) + Sync)) -> Res
         send(pack(h))
     }
     Ok(())
+}
+
+/// The syntax errors in the new version that the old one didn't have.
+fn new_mistakes(old: &str, new: &str, language: Language) -> Vec<Mistake> {
+    let m = hexcomb_code::mistakes(new, language);
+    if m.is_empty() { m } else { leads::fresh(Some(old), new, language, m) }
 }
 
 /// Puts the two versions of a file side by side.
@@ -735,7 +786,7 @@ pub struct Runner {
     lanes: Vec<Arc<Lane>>,
 }
 
-const LANES: usize = 6;
+const LANES: usize = 7;
 
 fn lane(j: &Job) -> usize {
     match j {
@@ -745,6 +796,7 @@ fn lane(j: &Job) -> usize {
         Job::Find { .. } | Job::Files => 3,
         Job::Colour { .. } => 4,
         Job::Act(_) => 5,
+        Job::Ask(_) => 6,
     }
 }
 /// Jobs with the same number replace each other. The rest all run.
@@ -758,6 +810,7 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Files => Some(5),
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
+        Job::Ask(_) => Some(8),
         Job::Ignored | Job::Colour { .. } | Job::Act(_) => None,
     }
 }

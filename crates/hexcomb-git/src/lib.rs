@@ -8,7 +8,7 @@ mod history;
 mod run;
 mod work;
 
-pub use graph::{Cell, Graph};
+pub use graph::{Cell, Graph, LONG};
 pub use history::{CUT, History, NONE};
 pub use work::{FileChange, Filter, Kind, Stage, Stages, Status, Track, Unfinished, What, Worktree};
 

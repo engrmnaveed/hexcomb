@@ -1,7 +1,7 @@
 //! The app itself: what is open, what each key does, and what arrives from background work.
 use crate::{
-    Area, Body, CommitWindow, Dialog, Field, Finder, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root, Spot, Tab, Then,
-    TreeRow, count, edit,
+    Area, Body, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root,
+    Spot, Tab, Task, Then, TreeRow, count, edit,
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
     menu::{self, Item},
@@ -70,6 +70,8 @@ pub struct LogWindow {
     pub(crate) seen: u64,
     pub(crate) whole: Option<Graph>,
     pub(crate) seek: Option<Id>,
+    /// Where jumps along the lines started, for going back.
+    pub(crate) back: Vec<Id>,
 }
 
 pub struct App {
@@ -87,7 +89,8 @@ pub struct App {
     pub dialog: Option<Dialog>,
     pub quit: bool,
     pub note: Option<String>,
-    pub busy: Option<String>,
+    /// What goes on in the background.
+    pub tasks: Vec<Task>,
     pub jobs: Vec<Job>,
     pub effects: Vec<Effect>,
     pub(crate) clipboard: String,
@@ -111,10 +114,16 @@ pub struct App {
     pub tab: usize,
     pub recent: Vec<String>,
     pub unified: bool,
-    pub names: Names,
+    pub names: Arc<Names>,
     pub names_ready: bool,
     pub(crate) ranker: Ranker,
     pub finder: Finder,
+    pub leads: Leads,
+    /// The names to choose from on a line of a comparison.
+    pub(crate) named: Vec<crate::Named>,
+    /// Places to go back to, and those left by going back.
+    pub(crate) trail: Vec<crate::leads::Step>,
+    pub(crate) ahead: Vec<crate::leads::Step>,
     pub log: LogWindow,
     pub(crate) commits: RefCell<HashMap<Id, Rc<Commit>>>,
     pub branch_rows: Vec<BranchRow>,
@@ -180,7 +189,7 @@ impl App {
             dialog: None,
             quit: false,
             note: None,
-            busy: None,
+            tasks: vec![],
             jobs: vec![],
             effects: vec![],
             clipboard: String::new(),
@@ -202,10 +211,14 @@ impl App {
             tab: 0,
             recent: vec![],
             unified: false,
-            names: Names::default(),
+            names: Arc::default(),
             names_ready: false,
             ranker: Ranker::default(),
             finder: Finder::default(),
+            leads: Leads::default(),
+            named: vec![],
+            trail: vec![],
+            ahead: vec![],
             log: LogWindow::default(),
             commits: RefCell::default(),
             branch_rows: vec![],
@@ -228,13 +241,15 @@ impl App {
         };
         a.read_settings();
         a.tree = a.children("", 0);
-        a.jobs.push(Job::Files);
+        a.read_names();
         if a.repo.is_none() {
             a.show_git = false;
             a.log.loaded = true
         } else {
             a.focus = Pane::Log;
-            a.jobs.extend([Job::History, Job::Ignored, Job::Pulse { seen: 0, status: true, review: true }]);
+            a.read_history();
+            a.begin(Doing::Review, "Looking for work to review", None);
+            a.jobs.extend([Job::Ignored, Job::Pulse { seen: 0, status: true, review: true }]);
             a.looking = true;
             if !a.notes.trusted() {
                 a.ask_trust()
@@ -266,13 +281,21 @@ impl App {
         }
         let doing = a.doing();
         if !doing.is_empty() {
-            if let Some(b) = &self.busy {
-                let b = b.clone();
-                return self.say(format!("Please wait. {b}"));
+            if let Some(t) = self.doing(Doing::Act) {
+                let t = format!("Please wait. {}", t.name);
+                return self.say(t);
             }
-            self.busy = Some(doing)
+            self.begin(Doing::Act, doing, None)
         }
         self.jobs.push(Job::Act(a))
+    }
+    pub(crate) fn read_names(&mut self) {
+        self.begin(Doing::Files, "Reading the names of all files", None);
+        self.jobs.push(Job::Files)
+    }
+    pub(crate) fn read_history(&mut self) {
+        self.begin(Doing::History, "Reading the history", None);
+        self.jobs.push(Job::History)
     }
     pub(crate) fn ask_trust(&mut self) {
         // Someone who chose to look around safely must not give trust away with a quick Enter later.
@@ -318,6 +341,10 @@ impl App {
     pub fn press(&mut self, p: Press) {
         self.note = None;
         self.pointer.let_go();
+        // Someone who goes on doesn't want to be taken elsewhere a moment later.
+        if matches!(self.mode, Mode::Work) {
+            self.drop_question()
+        }
         if self.dialog.is_some() {
             return self.dialog_key(p);
         }
@@ -339,6 +366,8 @@ impl App {
             Mode::Menu { root, path } => self.menu_key(root, path, p.key),
             Mode::Pick { what, field, sel, hits } => self.pick_key(what, field, sel, hits, p),
             Mode::Find => self.finder_key(p),
+            Mode::Leads => self.leads_key(p),
+            Mode::Tasks { sel } => self.tasks_key(sel, p),
             Mode::Help { top } => match p.key {
                 Key::Down => self.mode = Mode::Help { top: top + 1 },
                 Key::Up => self.mode = Mode::Help { top: top.saturating_sub(1) },
@@ -371,6 +400,7 @@ impl App {
                 self.finder.field.paste(s);
                 self.search()
             }
+            Mode::Leads => self.leads_paste(s),
             Mode::Work => match self.focus {
                 Pane::Editor => self.change(|b| b.insert(s)),
                 Pane::Message if self.commit.spot == Spot::Text => self.commit.message.insert(s),
@@ -407,6 +437,8 @@ impl App {
                 'f' => self.run(Cmd::FindInFiles),
                 'a' => self.run(Cmd::FindAction),
                 'r' => self.run(Cmd::Recent),
+                's' => self.run(Cmd::Structure),
+                't' => self.run(Cmd::Tasks),
                 '?' | 'h' => self.run(Cmd::Help),
                 'q' => self.run(Cmd::Quit),
                 '.' => {
@@ -530,7 +562,11 @@ impl App {
             | Cmd::DeleteLine
             | Cmd::Comment
             | Cmd::Save => no(!file && self.focus != Pane::Message, "Open a file first"),
-            Cmd::GoToLine | Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::CloseTab => no(self.tabs.is_empty(), "Open a file first"),
+            Cmd::GoToLine | Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::CloseTab | Cmd::Definition | Cmd::Usages => {
+                no(self.tabs.is_empty(), "Open a file first")
+            }
+            Cmd::NextError | Cmd::PrevError => no(!file && diff.is_none(), "Open a file first"),
+            Cmd::Structure => no(!file, "Open a file first"),
             Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified if merge => None,
             Cmd::TakeYours | Cmd::TakeTheirs | Cmd::TakeBoth | Cmd::WritePart => no(!merge, "Open a file with conflicts first"),
             Cmd::FileYours | Cmd::FileTheirs => no(self.conflicts().next().is_none(), "There are no conflicts to resolve"),
@@ -566,6 +602,10 @@ impl App {
             | Cmd::CurrentBranch
             | Cmd::ChangedFiles
             | Cmd::FullMessage
+            | Cmd::ParentCommit
+            | Cmd::ChildCommit
+            | Cmd::MergedCommit
+            | Cmd::JumpBack
             | Cmd::CopyId
             | Cmd::FilterText
             | Cmd::FilterUser
@@ -610,6 +650,13 @@ impl App {
             if let Some(c) = c {
                 return self.run(c);
             }
+        }
+        // While searching, Backspace belongs to the search.
+        if self.focus == Pane::Log
+            && (self.find.is_empty() || p.key != Key::Backspace)
+            && let Some(c) = self.keymap.find(Scope::Log, p)
+        {
+            return self.run(c);
         }
         if let Some(c) = self.keymap.find(Scope::Work, p) {
             return self.run(c);
@@ -918,6 +965,14 @@ impl App {
                 self.dialog =
                     Some(Dialog::new("Go to line", "", vec![("Go", Then::GoToLine), ("Cancel", Then::Close)]).field(Field::new("")))
             }
+            Cmd::Definition => self.lead(false),
+            Cmd::Usages => self.lead(true),
+            Cmd::Structure => self.structure(),
+            Cmd::Back => self.go_back(true),
+            Cmd::Forward => self.go_back(false),
+            Cmd::NextError => self.next_error(true),
+            Cmd::PrevError => self.next_error(false),
+            Cmd::Tasks => self.mode = Mode::Tasks { sel: 0 },
             Cmd::NextDiff => self.next_diff(true),
             Cmd::PrevDiff => self.next_diff(false),
             Cmd::EditSource => self.edit_source(),
@@ -990,6 +1045,10 @@ impl App {
             },
             Cmd::ChangedFiles => self.go(Pane::Files),
             Cmd::FullMessage => self.go(Pane::Details),
+            Cmd::ParentCommit => self.go_to_parent(0),
+            Cmd::MergedCommit => self.go_to_parent(1),
+            Cmd::ChildCommit => self.go_to_child(),
+            Cmd::JumpBack => self.jump_back(),
             Cmd::CopyId => {
                 if let Some(c) = self.selected_commit() {
                     self.effects.push(Effect::Copy(c.id.to_string()));
@@ -1072,7 +1131,7 @@ impl App {
         }
     }
 
-    pub(crate) fn find_text(&mut self, t: &str, down: bool, again: bool) {
+    pub fn find_text(&mut self, t: &str, down: bool, again: bool) {
         self.last_find = t.into();
         let from = t.to_lowercase();
         let mut hit = false;
@@ -1274,13 +1333,19 @@ impl App {
     // ---- Answers from background work ---------------------------------------------------------------------------
     pub fn take(&mut self, e: Event) {
         match e {
-            Event::History(Ok(l)) => self.loaded(l),
+            Event::History(Ok(l)) => {
+                if l.history.complete {
+                    self.end(Doing::History)
+                }
+                self.loaded(l)
+            }
             Event::History(Err(e)) => {
+                self.end(Doing::History);
                 self.log.loaded = true;
                 self.log.problem = Some(clean(&e))
             }
             Event::Tracking(t) => self.tracking = t,
-            Event::Moved => self.jobs.push(Job::History),
+            Event::Moved => self.read_history(),
             Event::Unfinished(u) => self.unfinished = u,
             Event::Status(s) => {
                 self.status(s);
@@ -1288,7 +1353,10 @@ impl App {
             }
             Event::Merge(p, s, r) => self.merge_came(p, s, *r),
             Event::MergePainted(p, s, c) => self.merge_painted(&p, s, *c),
-            Event::Review(r) => self.review_came(r),
+            Event::Review(r) => {
+                self.end(Doing::Review);
+                self.review_came(r)
+            }
             Event::Pulsed { millis } => {
                 self.looking = false;
                 self.next_look = Instant::now() + LOOK.max(Duration::from_millis(millis * 20))
@@ -1306,7 +1374,8 @@ impl App {
                 }
             }
             Event::Files(n) => {
-                self.names = n;
+                self.end(Doing::Files);
+                self.names = Arc::new(n);
                 self.names_ready = true;
                 if let Mode::Pick { what: Picking::File, field, .. } = &self.mode {
                     let q = field.value();
@@ -1334,8 +1403,12 @@ impl App {
                 self.details.insert(id, r);
             }
             Event::Compared(s, f, d) => self.compared(s, f, *d),
-            Event::Painted(s, p, a, b) => self.painted(s, p, a, b),
+            Event::Painted(s, p, a, b, m) => self.painted(s, p, a, b, m),
             Event::Coloured { tab, version, colours } => self.coloured(tab, version, colours),
+            Event::Read { tab, version, items, mistakes } => self.file_read(tab, version, items, mistakes),
+            Event::Answered(run, name, a) => self.answered(run, name, a),
+            Event::Uses(run, name, p) => self.uses(run, name, p),
+            Event::Used(run, more) => self.used(run, more),
             Event::Hits(run, h) => {
                 if run == self.finder.run {
                     self.finder.hits.extend(h)
@@ -1377,7 +1450,7 @@ impl App {
 
     pub(crate) fn done(&mut self, a: Act, r: Result<String, String>) {
         if !a.doing().is_empty() {
-            self.busy = None
+            self.end(Doing::Act)
         }
         match (&a, r) {
             (Act::Commit { .. }, Ok(t)) => {
@@ -1438,7 +1511,7 @@ impl App {
         self.check_files();
         self.look_soon();
         if !matches!(a, Act::Stage { .. } | Act::StageText { .. }) {
-            self.jobs.push(Job::History)
+            self.read_history()
         }
         if matches!(
             a,
@@ -1451,16 +1524,17 @@ impl App {
                 | Act::CancelMerge { .. }
         ) {
             self.reload_tree();
-            self.jobs.push(Job::Files)
+            self.read_names()
         }
     }
 
     pub(crate) fn reload(&mut self) {
         self.check_files();
         self.reload_tree();
-        self.jobs.push(Job::Files);
+        self.read_names();
         if self.repo.is_some() {
-            self.jobs.extend([Job::History, Job::Ignored]);
+            self.read_history();
+            self.jobs.push(Job::Ignored);
             self.look_soon()
         }
     }
@@ -1472,7 +1546,8 @@ impl App {
     }
     /// When `tick` next has something to do.
     pub fn next_tick(&self) -> Instant {
-        if self.looking { Instant::now() + LOOK } else { self.next_look }
+        let look = if self.looking { Instant::now() + LOOK } else { self.next_look };
+        self.next_reveal().map_or(look, |t| t.min(look))
     }
     /// Looks for changes made by agents or other programs. The interface calls this when `next_tick` comes round.
     pub fn tick(&mut self) {

@@ -1,0 +1,16 @@
+[package]
+name = "hexcomb-code"
+description = "Outlines, definitions, usages and syntax errors for Hexcomb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hexcomb-search = { version = "0.3.0", path = "../hexcomb-search" }
+hexcomb-text = { version = "0.3.0", path = "../hexcomb-text" }
+tree-sitter = "0.27.3"

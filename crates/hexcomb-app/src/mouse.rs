@@ -25,8 +25,12 @@ pub enum Target {
     Fold(Pane, usize),
     /// A line of text, and how far it is scrolled to the right. `NONE` stands for its line number.
     Text(Pane, usize, usize),
+    /// A line of code in a comparison: the line on screen, whether it is the old version, and how far it is scrolled.
+    Code(usize, bool, usize),
     /// The mark beside a changed line in a comparison.
     Mark(usize),
+    /// An arrow in the graph: the place where its line starts, and the one it leads to.
+    Jump(usize, u32),
     /// The arrow that takes one side of a part into the result of a merge.
     Take(usize, Side),
     Tab(usize),
@@ -63,6 +67,8 @@ pub enum Edge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mouse {
     Press,
+    /// A click with Ctrl or Alt held, to follow a name.
+    Follow,
     /// The right button.
     Menu,
     Middle,
@@ -134,6 +140,15 @@ impl App {
         self.pointer.used = true;
         match m {
             Mouse::Press => self.click(x, y, shift),
+            Mouse::Follow => {
+                self.click(x, y, false);
+                self.pointer.drag = None;
+                if self.uncovered() && matches!(self.pointer.under(x, y), Some((_, Target::Text(Pane::Editor, _, s))) if s != NONE)
+                    || self.uncovered() && matches!(self.pointer.under(x, y), Some((_, Target::Code(..))))
+                {
+                    self.run(Cmd::Definition)
+                }
+            }
             Mouse::Menu => self.right_click(x, y),
             Mouse::Middle => {
                 if let (Some((_, Target::Tab(i) | Target::CloseTab(i))), true) = (self.pointer.under(x, y), self.uncovered())
@@ -198,7 +213,7 @@ impl App {
         // Going to a window can resize the others, which moves something else under the pointer. The second half of a
         // double click still belongs to what the first half hit.
         if let Some(l) = last.filter(|l| l.times == 1 && l.place == (x, y) && self.uncovered())
-            && matches!(l.hit.1, Target::Title(_) | Target::Row(..) | Target::Fold(..) | Target::Text(..))
+            && matches!(l.hit.1, Target::Title(_) | Target::Row(..) | Target::Fold(..) | Target::Text(..) | Target::Code(..))
         {
             hit = Some(l.hit)
         }
@@ -255,6 +270,25 @@ impl App {
                     _ => self.mode = Mode::Work,
                 };
             }
+            Mode::Leads => {
+                return match target {
+                    Some(Target::Choice(i)) if i < self.leads.shown.len() => {
+                        self.leads.sel = i;
+                        self.press(Key::Enter.into())
+                    }
+                    Some(Target::Popup | Target::Choice(_)) => {}
+                    _ => self.press(Key::Esc.into()),
+                };
+            }
+            Mode::Tasks { sel } => {
+                return match target {
+                    // The first click chooses, and one on the cross stops.
+                    Some(Target::Choice(i)) => *sel = i,
+                    Some(Target::Button(i)) => self.stop_task(i),
+                    Some(Target::Popup) => {}
+                    _ => self.mode = Mode::Work,
+                };
+            }
             Mode::Help { .. } => {
                 if target != Some(Target::Popup) {
                     self.mode = Mode::Work
@@ -288,6 +322,11 @@ impl App {
                 }
             }
             Target::Text(p, line, side) => self.click_text(p, line, column(side, x, r.x), times, shift),
+            Target::Code(i, old, side) => {
+                self.enter_pane(Pane::Editor);
+                self.select(i);
+                self.point_at_word(i, old, column(side, x, r.x))
+            }
             Target::Mark(i) => {
                 self.enter_pane(Pane::Editor);
                 self.select(i);
@@ -297,6 +336,10 @@ impl App {
                     Some(Source::Work) => self.tick_change(),
                     _ => {}
                 }
+            }
+            Target::Jump(from, to) => {
+                self.enter_pane(Pane::Log);
+                self.along(from, to)
             }
             Target::Take(chunk, side) => {
                 self.enter_pane(Pane::Editor);
@@ -365,6 +408,12 @@ impl App {
                 self.select(i);
                 Pane::Editor
             }
+            Target::Code(i, old, side) if i < self.rows(Pane::Editor) => {
+                self.enter_pane(Pane::Editor);
+                self.select(i);
+                self.point_at_word(i, old, column(side, x, r.x));
+                Pane::Editor
+            }
             Target::Text(p, line, side) => {
                 self.enter_pane(p);
                 // A selection stays, because the user most likely wants to do something with it.
@@ -414,6 +463,24 @@ impl App {
         }
         self.pointer.drag = Some(Drag::Text(p, from))
     }
+    /// Remembers the word under the pointer in a comparison, so it can be followed.
+    fn point_at_word(&mut self, k: usize, old: bool, col: usize) {
+        let Some(d) = self.diff_mut() else { return };
+        let line = match d.lines.get(k) {
+            Some(crate::DiffLine::Code(r)) if old => r.old.map(|n| d.data.old.line(n)),
+            Some(crate::DiffLine::Code(r)) => r.new.map(|n| d.data.new.line(n)),
+            _ => None,
+        };
+        let part = |c: char| c.is_alphanumeric() || c == '_';
+        d.word = line
+            .and_then(|l| {
+                let at = hexcomb_text::byte_at(l, col);
+                l[at..]
+                    .starts_with(part)
+                    .then(|| l[..at].rfind(|c| !part(c)).map_or(0, |i| i + l[i..].chars().next().map_or(1, char::len_utf8)))
+            })
+            .map(|at| (k, old, at))
+    }
     /// Selects up to the pointer. Beyond the window's edge, the text scrolls along.
     fn stretch_selection(&mut self, p: Pane, from: Pos, x: u16, y: u16) {
         let lines: Vec<(Rect, usize, usize)> = self
@@ -449,7 +516,7 @@ impl App {
         let key = if by > 0 { Key::Down } else { Key::Up };
         match &mut self.mode {
             Mode::Menu { .. } => return,
-            Mode::Pick { .. } | Mode::Find => {
+            Mode::Pick { .. } | Mode::Find | Mode::Leads | Mode::Tasks { .. } => {
                 let note = self.note.take();
                 (0..by.abs()).for_each(|_| self.press(key.into()));
                 self.note = note;

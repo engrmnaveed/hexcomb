@@ -1,0 +1,178 @@
+# Code intelligence: the plan
+
+*December 25, 2026. The built-in level is built, for the languages inside Hexcomb. Grammars that download by themselves come next, then the languages' own tools.*
+
+## What it is for
+
+In Hexcomb, people mostly read code that an agent wrote, and change a little of it themselves. So code intelligence has two jobs:
+
+- **Finding your way.** Where is this defined? Who else uses it? That is the main question when an agent changed a function.
+- **Seeing mistakes early,** above all in the small changes you make yourself, because no agent checks those.
+
+Building, running and debugging stay out for good. Agents do that work, and those tools are most of what makes an IDE heavy. Completion while typing stays out for now.
+
+## Two levels
+
+| | Built in, always on | The language's own tool, by choice |
+|---|---|---|
+| **Gives you** | Syntax errors, an outline of each file, going to a definition and finding usages by name | Exact answers, wrong types, unknown names, missing imports, unused code |
+| **Needs** | A grammar for each language. The common ones are inside Hexcomb, and it gets the others by itself | A tool for each language. Hexcomb offers it by itself, and downloads it only after you say yes |
+| **Works on** | Any branch, even one that isn't checked out | The files in one folder |
+| **In a project you don't trust** | Works, because it only reads | Never starts |
+
+You never wait for the second level. The first one answers at once, and the answers become exact when the tool is ready.
+
+## The built-in level
+
+**It has no index.** Hexcomb reads only the files that contain a name, at the moment you ask. Our first trial read every file when a project was opened. That took up to 22 seconds and 131 MB, each time, and it was out of date as soon as an agent changed a file.
+
+| | What it costs |
+|---|---|
+| **Disk** | The program grew by 0.35 MB |
+| **When a project is opened** | Nothing |
+| **Memory** | Nothing until you ask. In a test project, a list of 5,000 usages took 4 MB |
+| **An answer in a small project** | 10 to 40 milliseconds in Hexcomb's own code |
+| **An answer in a very large one** | About 2 seconds among 44,000 Rust files with 16 million lines. Very common names take longer there |
+
+### How often it is right
+
+TypeScript itself was the referee. We took 6,000 names at random from a private web app and compared our answers with TypeScript's:
+
+| The name leads to | Right at once | First in a list | Further down in the list | Wrong place |
+|---|---|---|---|---|
+| **Another file** (1,188 names) | 76% | 5% | 17% | 2% |
+| **The same file** (3,124 names) | 94% | 2% | under 1% | 0.1% |
+
+- Variables inside functions were right in all 2,131 cases.
+- **For 95% of the names that belong to a library** or to the browser, Hexcomb says so. For 5% it offers something of the project instead.
+- About 3% of the names in the same file are missing in the table. They are mostly keys and attributes that lead nowhere else.
+- This was one project in one language. The other languages have tests of their own, but no referee yet.
+
+**What it can't do:** see wrong types, or follow a name through a type it doesn't know. Only the second level can.
+
+### Syntax errors
+
+A mark on correct code would be worse than no mark. So each grammar was tried on files that are known to work, 42,000 in all:
+
+| | Files with a false error | Our choice |
+|---|---|---|
+| **TOML, YAML, JavaScript, JSON** | under 0.1% | Every error is marked |
+| **TypeScript, Rust, Shell, Python** | 0.6% to 2.3%, mostly very new syntax | Every error is marked |
+| **Java, Go, PHP** | None, but we had only 23 files | Every error is marked |
+| **CSS, Swift** | 24% and 11% | Only forgotten brackets, which gave no false error |
+| **C, C++** | 67%, because of macros | No marks |
+| **HTML** | 8%, because of templates | No marks |
+
+The number for Rust leaves out one generated library, whose style the grammar doesn't know.
+
+**What the last commit already contained is marked in grey,** and never counted as new. That removes most of what is left.
+
+We also took one bracket out of correct files, 15,000 times. Hexcomb noticed it in more than 90% of the cases in every language with enough samples, usually near the right line, because it looks at the indentation as people do.
+
+## Which languages
+
+**Inside Hexcomb, as today:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP, Bash and the usual web, data and text files. The program doesn't grow.
+
+**Downloaded when a project needs them:** Hexcomb knows these languages, but not their grammars. When a project has such files, it gets the grammar in the background.
+
+| Grammar | For | Download |
+|---|---|---|
+| **Kotlin** | `.kt`, `.kts` | 1.2 MB |
+| **Scala** | `.scala`, `.sc` | about 1.4 MB |
+| **C#** | `.cs` | about 1.2 MB |
+| **Ruby** | `.rb` | about 1 MB |
+| **Dart** | `.dart` | about 1 MB |
+| **Database queries** | SQL, Cypher, GraphQL and Prisma files | about 1.8 MB |
+
+Kotlin and SQL were built and measured. The others are worked out from the size of their grammars.
+
+**What we know about their quality:**
+
+- **Kotlin:** there are two good grammars. We take `tree-sitter-kotlin-sg`: it read all 57 real files we had without a false error, and the other one failed on 4.
+- **Scala:** it read our samples of Scala 2 and Scala 3. It hasn't been tried on a real project.
+- **SQL:** one grammar serves all dialects. In our samples it coloured 95% of the keywords for SQLite, PostgreSQL and MySQL, and 71% for SQL Server. It also reports errors in correct code, because it can't know the dialect. So SQL files get colours, but no error marks.
+- **MongoDB** scripts are JavaScript, so they have colours already. We found no usable grammar for Redis or Cassandra files.
+
+## How a grammar arrives
+
+- **You never wait for it.** The file opens at once as plain text, and the colours appear when the grammar is ready.
+- **Hexcomb doesn't ask, but it always tells you.** The bottom line shows `Getting Kotlin, 1.2 MB`, and says when it is done.
+- **Once is enough.** A grammar is kept in Hexcomb's own folder, for all projects. Uninstalling Hexcomb removes it.
+- **Without internet,** such files stay plain. Hexcomb says so once and tries again the next time you start it.
+- **You can turn it off** in the settings, for computers that must not download anything.
+- **It is as safe as Hexcomb itself.** We build each grammar from its makers' code and publish it with our releases. Hexcomb contains the address and checksum of each one. Nothing in a project can change them.
+
+**This changes a promise.** Our README says that Hexcomb never uses the network unless you fetch, update or push. When this is built, it must say: *It uses the network only when you fetch, update or push, and to get the grammar for a language it doesn't have yet. It tells you when it does, and you can turn that off.*
+
+**How it works inside.** A grammar is compiled code, and there are three ways to add it later:
+
+| Way | Result |
+|---|---|
+| Load it as a library | Not possible on Linux: our program is one file for every distribution, and such files can't load libraries |
+| Run it as WebAssembly | Works everywhere, but its engine adds about 7.5 MB to everyone's program, needed or not |
+| **A small helper program for each grammar** | Should work everywhere, and adds almost nothing to Hexcomb. **We take this one** |
+
+The helper uses the same code as Hexcomb. For 57 Kotlin files it gave exactly the same colours as a grammar inside the program. The first colours came after 45 milliseconds, and a file of 554 lines took 2 milliseconds, as fast as inside the program. It used 15 MB of memory, and it ends when Hexcomb ends. If a grammar crashes, Hexcomb keeps running. This was tried on a Mac only. Linux and Windows come first when we build it.
+
+## What the languages' own tools cost
+
+| Language | Tool | On disk | Memory, small to large project | Ready the first time | Ready later | Error shown after an edit |
+|---|---|---|---|---|---|---|
+| **TypeScript, JavaScript** | TypeScript 7 | 29 MB | 160 to 390 MB | 0.6 to 4 s | 0.1 to 0.7 s | 0.02 s |
+| **Python** | ty and ruff | 52 MB | 200 to 280 MB | 0.3 to 1.5 s | 0.1 s | under 0.01 s |
+| **Go** | gopls | 43 MB, and Go itself | 0.2 to 1.2 GB, the first time up to 3.3 GB | 5 to 36 s | 0.2 to 4 s | 0.01 s |
+| **C, C++** | clangd | about 213 MB | 400 MB | 8 s | 0.3 s | 0.06 s |
+| **Rust** | rust-analyzer | 130 MB, Rust itself, and 120 to 390 MB of notes | 0.9 to 1.9 GB in its lightest form | 20 to 56 s in its normal form | about 10 s | 0.03 to 0.08 s |
+| **Java** | jdtls | 290 MB, and 160 MB of notes | 1.1 GB for only 50 files | 56 s | 17 to 73 s | 1 to 2 s |
+
+The large projects are TypeORM, Django, Hugo and rust-analyzer's own code. For C and Java we tried one project each. **VS Code's own code was too much:** with 4 GB of memory, both TypeScript tools we tried crashed in every run with normal settings.
+
+**Swift, PHP, Kotlin and Scala** were looked at later, and not in the same way. Only Swift's tool was run, on a Mac with a made-up package of 60 files. The other numbers come from the makers.
+
+| Language | Tool | What it needs | What we know |
+|---|---|---|---|
+| **PHP** | PHPantom 1.1 | About 20 MB to download, one file, no PHP needed | Free (MIT). Its makers report 578 MB of memory and 2 s for a Laravel project of 389,000 lines |
+| **Swift** | sourcekit-lsp | Nothing on a Mac with Apple's developer tools. Elsewhere all of Swift, a download of about 1.1 GB | Up to 336 MB of memory, then 67 MB. Ready in 51 s the first time, because it builds the package, and in 0.8 s later. It leaves its build files in the project's folder. App projects made with Xcode are not tried yet |
+| **Kotlin** | JetBrains' own Kotlin server | About 380 MB to download | Free (Apache-2.0), but its makers still call it alpha. Memory unknown |
+| **Scala** | Metals | Java and a build tool | Free (Apache-2.0). Memory unknown |
+
+**With 4 GB and a browser open,** TypeScript, Python and C fit well, Go fits after its first run, Rust fits only with small projects, and Java hardly at all.
+
+## The order we suggest
+
+1. **The built-in level, for all programming languages inside Hexcomb.** Built.
+2. **Grammars that arrive when needed,** with the line that shows what is loading. Kotlin and SQL first, then Scala, C#, Ruby and Dart.
+3. **The tools for TypeScript and Python.** The best value by far: one small file each, no other program needed, ready in seconds.
+4. **PHP**, for the same reason, once we have measured it ourselves.
+5. **Go**, with a memory limit for its first run, and **Swift** where it is already installed.
+6. **Rust**, in its lightest form. The full check by its compiler stays a separate choice, because the first one took 210 seconds and 1.2 GB in a large project.
+7. **C and C++.**
+8. **Kotlin**'s own tool, when JetBrains calls its tool stable. Java and Scala only if people ask for them.
+
+## How Hexcomb offers a tool
+
+You never have to know that a tool exists, or look for it.
+
+- **Hexcomb notices the languages by itself,** from the names of the files, and only after the project is on the screen.
+- **It makes one offer for the whole project,** not one for each language. The offer says what you get, how large the download is, who makes it and how much memory to expect. If the tool is already on the computer, it says that no download is needed. If the computer is probably too small for it, it says that too.
+- **The offer never blocks you.** You can go on reading and answer later.
+- **If you say no, it doesn't ask again in that project.** A short entry stays in the bottom line, always in view, such as `Python tool: off`. One key or one click brings the offer back.
+- **The same entry then shows what the tool is doing:** off, loading, ready, or stopped to save memory.
+- **In a project you don't trust, there is no offer.** The entry says that the project must be trusted first.
+
+## Rules for the second level
+
+- **Hexcomb suggests, you decide.** Nothing is downloaded or started before you say yes. Hexcomb remembers your answer for each project in its own notes, never in the project.
+- **It uses what is there.** First the project's own version, then the one installed on the computer. Only then does it offer a download.
+- **Downloads come from the tool's own makers.** Hexcomb has a list with the exact version and checksum of each. Uninstalling Hexcomb removes them too.
+- **One tool per language,** for the folder you are looking at, not for every agent's folder.
+- **Its memory is always visible.** It stops when idle, and before the computer runs out.
+- **Everything slow happens in the background.** One line shows what is loading, also when it is several things. A list shows each of them, with its progress and a way to stop it.
+
+## How the languages' own tools were measured
+
+On December 25, 2026, in a virtual machine with Debian 13, 4 GB of memory and two processors, on a Mac with an M5 Pro. **The times are too good for an old computer,** because the processor and the disk were fast. Memory and disk space should be about the same everywhere. Most rows are the middle of four runs. The Mac was also doing other work, so times varied.
+
+Versions: TypeScript 7.1.2, ty 1.5.0, ruff 0.17.8, gopls 0.25.0, clangd 19.1.7, rust-analyzer 1.101.0, jdtls 1.65.0.
+
+The grammars were measured on the Mac, with the same settings as a release. The numbers for Swift are from single runs of version 6.4.4.
