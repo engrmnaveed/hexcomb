@@ -68,8 +68,10 @@ fn settings(tool: Tool, root: &Path, main: &Path) -> Vec<(String, String)> {
             vec![("GOMEMLIMIT".into(), (all / 4).clamp(512 << 20, 3 << 30).to_string())]
         }
         // An agent's folder rarely has an environment of its own.
+        // It looks for one only right in the folder it is started in, and not in a part of the project.
         Tool::Python if env::var_os("VIRTUAL_ENV").is_none() && environments(root).is_empty() => {
-            environments(main).first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
+            let all: Vec<PathBuf> = [root, main].into_iter().flat_map(folders).flat_map(|d| environments(&d)).collect();
+            all.first().map(|v| ("VIRTUAL_ENV".into(), v.to_string_lossy().into_owned())).into_iter().collect()
         }
         Tool::Python | Tool::Php => vec![],
     }
@@ -264,5 +266,9 @@ mod tests {
         assert_eq!(settings(Tool::Python, &main, &main), []);
         let v = main.join(".venv").to_string_lossy().into_owned();
         assert_eq!(settings(Tool::Python, &agent, &main), [("VIRTUAL_ENV".to_string(), v)]);
+        d.put("mono/backend/.venv/pyvenv.cfg", "");
+        let mono = d.0.join("mono");
+        let v = mono.join("backend/.venv").to_string_lossy().into_owned();
+        assert_eq!(settings(Tool::Python, &mono, &mono), [("VIRTUAL_ENV".to_string(), v)], "also in a part of the project");
     }
 }

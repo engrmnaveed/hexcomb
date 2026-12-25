@@ -256,7 +256,13 @@ fn running() -> Desk {
 fn say(d: &mut Desk, problems: Vec<Problem>) {
     let t = d.app.tab().unwrap();
     let about = (t.id, t.file().unwrap().buffer.version);
-    d.app.take(Event::Checked(Box::new(Checked { tool: Tool::TypeScript, about, problems, without_packages: false, memory: 48 << 20 })))
+    d.app.take(Event::Checked(Box::new(Checked {
+        tool: Tool::TypeScript,
+        about,
+        problems: Some(problems),
+        without_packages: false,
+        memory: 48 << 20,
+    })))
 }
 
 #[test]
@@ -284,7 +290,7 @@ fn what_a_tool_says_is_shown_in_three_strengths() {
     assert_eq!(line(&d), 4);
     assert!(matches!(&d.orders()[..], [Order::Check(c)] if c.text.starts_with('\n')), "every change is checked");
     let id = d.app.tab().unwrap().id;
-    let late = Checked { tool: Tool::TypeScript, about: (id, old), problems: vec![], without_packages: false, memory: 1 };
+    let late = Checked { tool: Tool::TypeScript, about: (id, old), problems: Some(vec![]), without_packages: false, memory: 1 };
     d.app.take(Event::Checked(Box::new(late)));
     assert_eq!(line(&d), 4);
     // Without errors, F2 goes to warnings. Without a tool, only syntax errors are left.
@@ -322,7 +328,7 @@ fn a_tool_that_fails_or_takes_too_much_is_left_alone() {
     assert_eq!(*d.state(Tool::TypeScript), Doings::Ready);
     // Half of the memory of this computer is too much.
     let id = (d.app.tab().unwrap().id, 0);
-    let c = Checked { tool: Tool::TypeScript, about: id, problems: vec![], without_packages: false, memory: 9 << 30 };
+    let c = Checked { tool: Tool::TypeScript, about: id, problems: Some(vec![]), without_packages: false, memory: 9 << 30 };
     d.app.take(Event::Checked(Box::new(c)));
     assert!(d.note().contains("more than half of this computer's memory"), "{}", d.note());
     assert!(d.orders().iter().any(|o| matches!(o, Order::Stop(_))));
@@ -385,6 +391,8 @@ fn a_tool_is_downloaded_after_a_yes_and_unpacked() {
     assert!(d.screen().contains("ty 9.9.9 by Astral, 0.0 MB to download"), "{}", d.screen());
     assert_eq!(s.asked.load(Relaxed), 0);
     fs::create_dir_all(d.top.join("notes/tools/python-1.0.0")).unwrap();
+    // What is left of an earlier download, without the program.
+    fs::create_dir_all(d.top.join("notes/tools/python-9.9.9/rest")).unwrap();
     d.app.run(Cmd::Tools);
     d.keys("y Esc");
     d.until("the tool", is_settled);
@@ -517,4 +525,57 @@ fn php_the_whole_way() {
     go(&mut d, 6, 18);
     " echo $other;".chars().for_each(|c| d.app.press(Key::Char(c).into()));
     d.until("the new error", move |a| errors(a).len() == 2);
+}
+
+// ---- Found in a review --------------------------------------------------------------------------------------------------------
+
+#[test]
+fn off_means_off_also_for_a_download_or_a_question_under_way() {
+    let mut d = Desk::open(makers(&Server::start(), archive(), None), false);
+    d.trust();
+    d.app.take(Event::Files(Default::default(), vec![], vec![Tool::Python]));
+    d.app.take(Event::Sought(vec![(Tool::Python, None)], None));
+    d.app.run(Cmd::Tools);
+    d.keys("Enter");
+    d.app.take(Event::Sought(vec![(Tool::Python, None)], None));
+    let get = d.orders().into_iter().find_map(|o| if let Order::Get(_, stop) = o { Some(stop) } else { None }).unwrap();
+    d.keys("Enter");
+    assert!(get.load(Relaxed) && *d.state(Tool::Python) == Doings::Off);
+
+    let mut d = running();
+    say(&mut d, vec![]);
+    d.keys("End");
+    d.app.press(Key::Char('x').into());
+    let check = d.orders().into_iter().find_map(|o| if let Order::Check(c) = o { Some(c.stop.clone()) } else { None }).unwrap();
+    assert!(!check.load(Relaxed));
+    d.keys("Ctrl+N l Up Enter");
+    assert!(check.load(Relaxed));
+}
+
+#[test]
+fn a_check_brings_unsaved_text_from_other_tabs() {
+    let mut d = running();
+    say(&mut d, vec![]);
+    d.app.open_file("src/tree.ts", None);
+    d.app.press(Key::Char('x').into());
+    d.orders();
+    let t = d.app.tab().unwrap();
+    let about = (t.id, t.file().unwrap().buffer.version);
+    let c = Checked { tool: Tool::TypeScript, about: (0, 0), problems: None, without_packages: false, memory: 1 };
+    d.app.take(Event::Checked(Box::new(Checked { about, ..c })));
+    d.app.open_file("src/main.ts", None);
+    d.keys("Down");
+    let orders = d.orders();
+    let [Order::Check(c)] = &orders[..] else { panic!("{orders:?}") };
+    assert_eq!((c.path.as_str(), c.edited.len()), ("src/main.ts", 1));
+    assert!(c.edited[0].0 == "src/tree.ts" && c.edited[0].2.starts_with('x'));
+}
+
+#[test]
+fn no_answer_is_not_the_same_as_no_errors() {
+    let mut d = running();
+    let t = d.app.tab().unwrap();
+    let about = (t.id, t.file().unwrap().buffer.version);
+    d.app.take(Event::Checked(Box::new(Checked { tool: Tool::TypeScript, about, problems: None, without_packages: false, memory: 1 })));
+    assert!(d.app.tab().unwrap().file().unwrap().problems.is_none(), "syntax errors still count");
 }

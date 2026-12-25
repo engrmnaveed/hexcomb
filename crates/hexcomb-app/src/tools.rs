@@ -62,15 +62,17 @@ pub struct Check {
     pub text: Arc<String>,
     /// Which tab and which version of its text this is about.
     pub about: (u64, u64),
-    /// The files of this folder whose text is newer here than on the disk, and this one.
-    pub open: Vec<String>,
+    /// Other files of this folder whose text is newer here than on the disk.
+    pub edited: Vec<(String, Language, String)>,
+    pub stop: Arc<AtomicBool>,
 }
 /// What a tool said about a file.
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub tool: Tool,
     pub about: (u64, u64),
-    pub problems: Vec<Problem>,
+    /// `None` if it had no answer.
+    pub problems: Option<Vec<Problem>>,
     /// Packages that the file needs aren't installed in its folder, so most errors were left out.
     pub without_packages: bool,
     /// The memory the tool takes, in bytes.
@@ -144,8 +146,8 @@ impl Toolbox {
             Order::Stop(t) => self.stop(t),
             Order::Check(c) => {
                 let Some(client) = self.running(c.tool, &c.root) else { return send(Event::Lost(c.tool, "it ended by itself".into())) };
-                let no = AtomicBool::new(false);
-                let (changes, packages) = self.watches.lock().unwrap().get_mut(&c.tool).map_or((vec![], false), |w| w.look(&no));
+                let stop = &*c.stop;
+                let (changes, packages) = self.watches.lock().unwrap().get_mut(&c.tool).map_or((vec![], false), |w| w.look(stop));
                 if packages {
                     // It only reads installed packages when it starts.
                     drop(client);
@@ -153,20 +155,27 @@ impl Toolbox {
                 }
                 client.changed(&changes);
                 if changes.iter().any(|c| is_settings(&c.0) || c.0.ends_with("package.json")) && c.tool == Tool::TypeScript {
-                    client.use_settings(&old_settings(&c.root, &self.main, &no))
+                    client.use_settings(&old_settings(&c.root, &self.main, stop))
                 }
                 if changes.iter().any(|c| c.0.ends_with(".toml")) {
                     self.own_rules.lock().unwrap().insert(c.tool, own_rules(c.tool, &c.root));
                 }
-                client.keep_only(&c.open.iter().map(String::as_str).collect::<Vec<_>>());
+                client.keep_only(&c.edited.iter().map(|e| e.0.as_str()).chain([c.path.as_str()]).collect::<Vec<_>>());
+                c.edited.iter().for_each(|(p, l, t)| client.show(p, *l, t));
                 client.show(&c.path, c.language, &c.text);
-                let problems = match client.problems(&c.path, &c.text, &no) {
-                    Ok(p) => p,
+                let answer = client.problems(&c.path, &c.text, stop);
+                if stop.load(Relaxed) {
+                    return;
+                }
+                let problems = match answer {
+                    Ok(p) => Some(p),
                     Err(_) if client.gone() => return send(Event::Lost(c.tool, "it ended by itself".into())),
-                    Err(_) => vec![],
+                    // No answer is not the same as nothing wrong.
+                    Err(_) => None,
                 };
                 let own = self.own_rules.lock().unwrap().get(&c.tool).copied().unwrap_or(false);
-                let (problems, without) = judge(c.tool, &c.root, &self.main, &c.path, own, problems);
+                let judged = problems.map(|p| judge(c.tool, &c.root, &self.main, &c.path, own, p));
+                let (problems, without) = judged.map_or((None, false), |(p, w)| (Some(p), w));
                 let memory = client.memory().unwrap_or(0);
                 send(Event::Checked(Box::new(Checked { tool: c.tool, about: c.about, problems, without_packages: without, memory })))
             }
@@ -174,10 +183,14 @@ impl Toolbox {
     }
 }
 
+/// Nobody waits longer than this for the right definition, because names alone lead somewhere at once. All usages may take five
+/// times as long.
+const SOON: Duration = Duration::from_secs(1);
+
 /// Asks the tool where a name leads. `None` if it doesn't know, so names have to do.
 pub(crate) fn exact(client: &Client, a: &crate::Ask, name: &str) -> Option<Answer> {
     client.show(&a.path, a.language, &a.text);
-    let spots = client.definition(&a.path, &a.text, a.line, a.at, &a.stop).ok()?;
+    let spots = client.definition(&a.path, &a.text, a.line, a.at, SOON, &a.stop).ok()?;
     let inside: Vec<Place> = places(a, &spots, None, name);
     match inside.len() {
         0 => {
@@ -191,7 +204,7 @@ pub(crate) fn exact(client: &Client, a: &crate::Ask, name: &str) -> Option<Answe
 /// Every place where a name is used, from the tool.
 pub(crate) fn exact_usages(client: &Client, a: &crate::Ask, g: &Grammars, name: &str) -> Option<Vec<Place>> {
     client.show(&a.path, a.language, &a.text);
-    let spots = client.usages(&a.path, &a.text, a.line, a.at, &a.stop).ok()?;
+    let spots = client.usages(&a.path, &a.text, a.line, a.at, SOON * 5, &a.stop).ok()?;
     let all = places(a, &spots, Some(g), name);
     (!all.is_empty()).then_some(all)
 }
@@ -451,7 +464,7 @@ impl App {
         let tool = Tool::of(language)?;
         let (root, path, _) = self.home_of(&path);
         // The text is added only when it is really asked about.
-        Some(Check { tool, root, path, language, text: Arc::default(), about: (t.id, version), open: vec![] })
+        Some(Check { tool, root, path, language, text: Arc::default(), about: (t.id, version), edited: vec![], stop: Arc::default() })
     }
     /// Does what the tools need next: getting one, starting one, or asking about the open file. This is called after every key and
     /// every answer, so it is quick when there is nothing to do.
@@ -478,6 +491,7 @@ impl App {
             Doings::Ready if v.root != c.root => self.start_tool(t, c.root),
             Doings::Ready if !v.waiting && v.asked != Some(c.about) => {
                 (v.asked, v.waiting) = (Some(c.about), true);
+                c.stop = v.stop.clone();
                 c.text = Arc::new(match self.tab().map(|t| &t.body) {
                     Some(Body::File(f)) => f.buffer.plain(),
                     Some(Body::Diff(d)) => d.data.new.raw().to_string(),
@@ -485,8 +499,12 @@ impl App {
                 });
                 let home = |p: &str| Some(self.home_of(p)).filter(|h| h.0 == c.root).map(|h| h.1);
                 // Someone else may change files that are open here too. Only what isn't saved yet is newer than the disk.
-                let edited = self.tabs.iter().filter(|t| t.file().is_some_and(|f| f.buffer.dirty()));
-                c.open = edited.filter_map(|t| home(&t.path)).chain([c.path.clone()]).collect();
+                let edited = self.tabs.iter().filter(|t| t.id != c.about.0).filter_map(|t| Some((&t.path, t.file()?)));
+                let edited = edited.filter(|(_, f)| f.buffer.dirty());
+                c.edited = edited
+                    .filter_map(|(p, f)| Some((home(p)?, f.language?, f.buffer.plain())))
+                    .filter(|e| Tool::of(e.1) == Some(t) && e.0 != c.path)
+                    .collect();
                 self.jobs.push(Job::Tool(Order::Check(Box::new(c))))
             }
             _ => {}
@@ -498,7 +516,7 @@ impl App {
         self.begin(Doing::Tool(t), format!("Getting the {} tool", t.name()), Some(stop.clone()));
         self.progress(Doing::Tool(t), 0, size);
         if let Some(v) = self.tool_mut(t) {
-            v.now = Doings::Getting
+            (v.now, v.stop) = (Doings::Getting, stop.clone())
         }
         self.jobs.push(Job::Tool(Order::Get(t, stop)))
     }
@@ -506,6 +524,8 @@ impl App {
         let stop: Arc<AtomicBool> = Arc::default();
         self.begin(Doing::Tool(t), format!("Starting the {} tool", t.name()), Some(stop.clone()));
         let Some(v) = self.tool_mut(t) else { return };
+        // A question to the one that runs now needn't be answered any more.
+        v.stop.store(true, Relaxed);
         v.stop = stop.clone();
         (v.now, v.root, v.asked, v.waiting) = (Doings::Starting, root.clone(), None, false);
         self.jobs.push(Job::Tool(Order::Start(t, root, stop)))
@@ -569,8 +589,8 @@ impl App {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
             match &mut t.body {
                 // An answer about an older text is of no use. The next one is on its way.
-                Body::File(f) if f.buffer.version == version => f.problems = Some(c.problems),
-                Body::Diff(d) => d.problems = Some(c.problems),
+                Body::File(f) if f.buffer.version == version => f.problems = c.problems,
+                Body::Diff(d) => d.problems = c.problems,
                 _ => {}
             }
         }

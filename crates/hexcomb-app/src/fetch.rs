@@ -163,6 +163,10 @@ impl Makers {
             return Err(format!("it could not be unpacked: {said}"));
         }
         let home = self.home(t, folder);
+        // Something may have taken the program away and left the rest.
+        if self.program(t, folder).is_none() {
+            let _ = fs::remove_dir_all(&home);
+        }
         match fs::rename(&open, &home) {
             // Another window was quicker.
             Err(_) if self.program(t, folder).is_some() => {}

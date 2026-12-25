@@ -144,6 +144,7 @@ impl Client {
                     },
                 },
             }),
+            PATIENCE,
             stop,
         )?;
         let can = &r["capabilities"];
@@ -168,9 +169,9 @@ impl Client {
     fn tell(&self, method: &str, about: Value) {
         let _ = self.to.send(json!({ "jsonrpc": "2.0", "method": method, "params": about }));
     }
-    fn ask(&self, method: &str, about: Value, stop: &AtomicBool) -> Result<Value, String> {
+    fn ask(&self, method: &str, about: Value, most: Duration, stop: &AtomicBool) -> Result<Value, String> {
         for _ in 0..5 {
-            let mut a = self.ask_once(method, about.clone(), stop)?;
+            let mut a = self.ask_once(method, about.clone(), most, stop)?;
             let Some(e) = a.get_mut("error").map(Value::take).filter(|e| !e.is_null()) else { return Ok(a["result"].take()) };
             // The project changed while the tool was thinking. It wants to be asked again.
             if !matches!(e["code"].as_i64(), Some(-32801 | -32802)) {
@@ -179,7 +180,7 @@ impl Client {
         }
         Err("the project changes too quickly".into())
     }
-    fn ask_once(&self, method: &str, about: Value, stop: &AtomicBool) -> Result<Value, String> {
+    fn ask_once(&self, method: &str, about: Value, most: Duration, stop: &AtomicBool) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Relaxed);
         self.shared.state.lock().unwrap().answers.insert(id, None);
         let _ = self.to.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": about }));
@@ -195,7 +196,7 @@ impl Client {
             if stop.load(Relaxed) {
                 break "stopped";
             }
-            if started.elapsed() > PATIENCE {
+            if started.elapsed() > most {
                 break "it doesn't answer";
             }
             // Whoever wants to stop this can't wake it up, so it looks now and then.
@@ -255,7 +256,7 @@ impl Client {
     // ---- Questions ------------------------------------------------------------------------------------------------------
     /// Everything that is wrong in a file, from the top.
     pub fn problems(&self, path: &str, text: &str, stop: &AtomicBool) -> Result<Vec<Problem>, String> {
-        let r = self.ask("textDocument/diagnostic", json!({ "textDocument": { "uri": self.uri(path) } }), stop)?;
+        let r = self.ask("textDocument/diagnostic", json!({ "textDocument": { "uri": self.uri(path) } }), PATIENCE, stop)?;
         let lines: Vec<&str> = text.split('\n').collect();
         let mut out: Vec<Problem> = vec![];
         for d in r["items"].as_array().into_iter().flatten() {
@@ -275,15 +276,23 @@ impl Client {
         Ok(out)
     }
     /// Where the name at a place is defined. Several answers are all right.
-    pub fn definition(&self, path: &str, text: &str, line: usize, at: usize, stop: &AtomicBool) -> Result<Vec<Spot>, String> {
-        let r = self.ask("textDocument/definition", self.place(path, text, line, at), stop)?;
+    pub fn definition(
+        &self,
+        path: &str,
+        text: &str,
+        line: usize,
+        at: usize,
+        most: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Vec<Spot>, String> {
+        let r = self.ask("textDocument/definition", self.place(path, text, line, at), most, stop)?;
         Ok(self.spots(&r))
     }
     /// Every place where the name at a place is used or defined.
-    pub fn usages(&self, path: &str, text: &str, line: usize, at: usize, stop: &AtomicBool) -> Result<Vec<Spot>, String> {
+    pub fn usages(&self, path: &str, text: &str, line: usize, at: usize, most: Duration, stop: &AtomicBool) -> Result<Vec<Spot>, String> {
         let mut about = self.place(path, text, line, at);
         about["context"] = json!({ "includeDeclaration": true });
-        let r = self.ask("textDocument/references", about, stop)?;
+        let r = self.ask("textDocument/references", about, most, stop)?;
         Ok(self.spots(&r))
     }
 

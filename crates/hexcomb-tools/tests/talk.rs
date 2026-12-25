@@ -140,11 +140,11 @@ fn questions_and_answers() {
     assert!(p[0].what.contains("new.py") && p[0].what.contains("\"type\":1"), "{}", p[0].what);
     assert_eq!((p[1].what.as_str(), p[1].code.as_str()), (text, "7"));
     // The place that is asked about comes back as it was.
-    let s = c.definition("a b.py", text, 0, 9, &NO).unwrap();
+    let s = c.definition("a b.py", text, 0, 9, Duration::from_secs(60), &NO).unwrap();
     let here = s.iter().find(|s| s.path.is_some()).unwrap();
     assert_eq!((here.path.as_deref(), here.line, here.at.clone()), (Some("a b.py"), 0, 9..10));
     assert!(s.iter().any(|s| s.path.is_none() && s.file.ends_with("x.pyi")));
-    assert_eq!(c.usages("a b.py", text, 0, 0, &NO).unwrap(), []);
+    assert_eq!(c.usages("a b.py", text, 0, 0, Duration::from_secs(60), &NO).unwrap(), []);
     c.show("a b.py", Language::Python, "other");
     assert_eq!(c.problems("a b.py", "other", &NO).unwrap()[1].what, "other");
     c.keep_only(&[]);
@@ -214,11 +214,11 @@ fn check(tool: Tool, l: Language, main: (&str, &str), other: (&str, &str), error
     assert_eq!(words(text), expected);
     let (line, l0) = text.lines().enumerate().find(|l| l.1.contains("= plant(")).unwrap();
     let at = l0.find("plant(").unwrap();
-    let spots = c.definition(path, text, line, at + 1, &NO).unwrap();
+    let spots = c.definition(path, text, line, at + 1, Duration::from_secs(60), &NO).unwrap();
     let first = other.1.lines().position(|l| l.contains("plant(")).unwrap();
     assert_eq!((spots.len(), spots[0].path.as_deref(), spots[0].line), (1, Some(other.0), first));
     assert_eq!(other.1.lines().nth(first).unwrap()[spots[0].at.clone()], *"plant");
-    let u = c.usages(path, text, line, at + 1, &NO).unwrap();
+    let u = c.usages(path, text, line, at + 1, Duration::from_secs(60), &NO).unwrap();
     assert_eq!(u.len(), 3, "the definition, the import and the call: {u:?}");
     // Someone changes the other file on the disk.
     fs::write(d.0.join(other.0), format!("{}{fix}", other.1)).unwrap();
