@@ -3,12 +3,12 @@
 //! The tool is TypeScript 7. Many projects still use an older version, which had other defaults and some settings that are gone now.
 //! Without help, the tool would find errors in code that is fine for the project's own compiler. So it is given such settings files as
 //! if they were open in an editor, with the old meaning written out. The files on the disk stay as they are.
-use crate::watch::folders;
+use crate::{cpp::tidy, watch::folders};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
@@ -67,18 +67,6 @@ fn extended(dir: &Path, name: &str) -> Option<PathBuf> {
     dir.ancestors().find_map(|d| file(d.join("node_modules").join(name)))
 }
 
-/// A path without `.` and `..`, as the tool writes it.
-fn tidy(p: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in p.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => drop(out.pop()),
-            part => out.push(part),
-        }
-    }
-    out
-}
 fn slashes(p: &Path) -> String {
     let p = p.to_string_lossy();
     if cfg!(windows) { p.trim_start_matches(r"\\?\").replace('\\', "/") } else { p.into_owned() }

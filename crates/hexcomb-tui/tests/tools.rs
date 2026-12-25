@@ -521,7 +521,7 @@ fn go_through(mut d: Desk, tool: Tool, main: &str, tree: &str, wrong: usize, cal
         if d.app.leads.exact || !lists || t.elapsed() > Duration::from_secs(120) {
             break;
         }
-        assert!(tool.needs().is_some(), "{tool:?} knows at once");
+        assert!(tool.needs().is_some() || tool == Tool::Cpp, "{tool:?} knows at once");
         d.keys("Esc");
         thread::sleep(Duration::from_millis(300))
     }
@@ -724,6 +724,41 @@ fn rust_the_whole_way() {
     look.join().unwrap();
     assert_eq!(dirty.load(Relaxed), 0, "the project stays as it is");
     assert_eq!(Rust::of(&std::env::temp_dir()), before, "and so does the user's Rust");
+}
+
+#[test]
+#[ignore = "downloads the tool from its makers, unless it is here already"]
+fn cpp_the_whole_way() {
+    let files = [
+        (".gitignore", "/build/\n"),
+        ("src/tree.h", "#pragma once\ninline const char* plant(const char* kind) { return kind; }\n"),
+        (
+            "src/main.cpp",
+            "#include \"tree.h\"\nint main() {\n    auto t = plant(\"apple\");\n    int n = plant(\"pear\");\n    return t ? n : gone;\n}\n",
+        ),
+    ];
+    let d = Desk::with(&files, Makers::ours(), true);
+    let home = d.top.join("project");
+    let list = serde_json::json!([{ "directory": home.join("build"), "file": home.join("src/main.cpp"),
+        "arguments": ["c++", "-c", home.join("src/main.cpp")] }]);
+    fs::create_dir_all(home.join("build")).unwrap();
+    fs::write(home.join("build/compile_commands.json"), list.to_string()).unwrap();
+    if find(Tool::Cpp, &home, &home, true, None).is_none() && Makers::ours().size(Tool::Cpp).is_none() {
+        return println!("clangd isn't installed here, and there is none for this system");
+    }
+    let (over, dirty) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+    let (stop, seen) = (over.clone(), dirty.clone());
+    let look = thread::spawn(move || {
+        while stop.load(Relaxed) == 0 {
+            seen.fetch_max(u32::from(home.join(".cache").exists() || home.join("build/.cache").exists()), Relaxed);
+            thread::sleep(Duration::from_millis(50))
+        }
+    });
+    let grown = "#pragma once\ninline int plant(const char* kind) { return kind[0]; }\nconst int gone = 1;\n";
+    go_through(d, Tool::Cpp, "src/main.cpp", "src/tree.h", 3, (2, 15), grown);
+    over.store(1, Relaxed);
+    look.join().unwrap();
+    assert_eq!(dirty.load(Relaxed), 0, "the project stays as it is");
 }
 
 // ---- Found in a review --------------------------------------------------------------------------------------------------------

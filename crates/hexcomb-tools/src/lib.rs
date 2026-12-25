@@ -4,6 +4,7 @@
 //! Each tool is a program that Hexcomb starts only after the user has said yes. It is asked through pipes, in the language that
 //! all such tools share (the Language Server Protocol). Hexcomb asks and waits for the answer. It never lets a tool change files.
 mod client;
+mod cpp;
 mod find;
 mod judge;
 mod memory;
@@ -12,6 +13,7 @@ mod settings;
 mod watch;
 
 pub use client::{Change, Client, Problem, Spot, Weight};
+pub use cpp::{build_lists, gather, is_header};
 pub use find::{Found, Whose, find, go, is_covered, without_packages};
 pub use judge::{judge, own_rules};
 pub use memory::{memory_of, of_this_computer};
@@ -30,9 +32,11 @@ pub enum Tool {
     Go,
     Swift,
     Rust,
+    /// For C as well.
+    Cpp,
 }
 impl Tool {
-    pub const ALL: [Tool; 6] = [Tool::TypeScript, Tool::Python, Tool::Php, Tool::Go, Tool::Swift, Tool::Rust];
+    pub const ALL: [Tool; 7] = [Tool::TypeScript, Tool::Python, Tool::Php, Tool::Go, Tool::Swift, Tool::Rust, Tool::Cpp];
     pub fn of(l: Language) -> Option<Tool> {
         match l {
             Language::TypeScript | Language::Tsx | Language::JavaScript => Some(Tool::TypeScript),
@@ -41,6 +45,7 @@ impl Tool {
             Language::Go => Some(Tool::Go),
             Language::Swift => Some(Tool::Swift),
             Language::Rust => Some(Tool::Rust),
+            Language::C | Language::Cpp => Some(Tool::Cpp),
             _ => None,
         }
     }
@@ -53,6 +58,7 @@ impl Tool {
             Tool::Go => "go",
             Tool::Swift => "swift",
             Tool::Rust => "rust",
+            Tool::Cpp => "cpp",
         }
     }
     /// The language it is for.
@@ -64,6 +70,7 @@ impl Tool {
             Tool::Go => "Go",
             Tool::Swift => "Swift",
             Tool::Rust => "Rust",
+            Tool::Cpp => "C/C++",
         }
     }
     /// What the program itself is called, and who makes it.
@@ -75,6 +82,7 @@ impl Tool {
             Tool::Go => ("gopls", "the Go team"),
             Tool::Swift => ("sourcekit-lsp", "Apple"),
             Tool::Rust => ("rust-analyzer", "the Rust project"),
+            Tool::Cpp => ("clangd", "the LLVM project"),
         }
     }
     /// How much memory it took in our measurements, in megabytes, from a small to a large project.
@@ -86,6 +94,7 @@ impl Tool {
             Tool::Go => (200, 1200),
             Tool::Swift => (40, 340),
             Tool::Rust => (620, 1900),
+            Tool::Cpp => (200, 1100),
         }
     }
     /// What it does beyond reading the project, which people should know before they say yes.
@@ -112,7 +121,7 @@ impl Tool {
     }
     /// Whether it says when it is reading the project. Until it is done, it doesn't know every place where a name is used.
     pub(crate) fn tells_progress(self) -> bool {
-        matches!(self, Tool::Go | Tool::Swift)
+        matches!(self, Tool::Go | Tool::Swift | Tool::Cpp)
     }
     /// Where the program is in what its makers publish.
     pub fn inside(self) -> &'static str {
@@ -129,6 +138,8 @@ impl Tool {
             (Tool::Swift, _) => "sourcekit-lsp",
             (Tool::Rust, false) => "rust-analyzer",
             (Tool::Rust, true) => "rust-analyzer.exe",
+            (Tool::Cpp, false) => "bin/clangd",
+            (Tool::Cpp, true) => "bin/clangd.exe",
         }
     }
     pub(crate) fn args(self) -> &'static [&'static str] {
@@ -137,6 +148,8 @@ impl Tool {
             Tool::Python => &["server"],
             Tool::Php => &["--stdio"],
             Tool::Go | Tool::Swift | Tool::Rust => &[],
+            // Its own opinions about style are left out, and it lists every usage.
+            Tool::Cpp => &["--background-index", "--clang-tidy=0", "--header-insertion=never", "--limit-references=0", "--log=error"],
         }
     }
 }
@@ -152,6 +165,8 @@ fn id_of(l: Language) -> &'static str {
         Language::Go => "go",
         Language::Swift => "swift",
         Language::Rust => "rust",
+        Language::C => "c",
+        Language::Cpp => "cpp",
         Language::Json => "jsonc",
         _ => "plaintext",
     }

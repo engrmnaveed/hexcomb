@@ -105,11 +105,25 @@ def rust():
     return {"version": release["tag_name"], "files": files, "source": source}
 
 
+def cpp():
+    """Macs have it with Apple's developer tools, which they need for C++ anyway. There is no build for ARM."""
+    release = json.load(ask("https://api.github.com/repos/clangd/clangd/releases/latest"))
+    assets = {a["name"]: a for a in release["assets"]}
+    files = {}
+    for ours, theirs in {"linux-x86_64": "linux", "windows-x86_64": "windows"}.items():
+        a = assets[f"clangd-{theirs}-{release['tag_name']}.zip"]
+        files[ours] = {"url": a["browser_download_url"], "size": a["size"], "sum": a["digest"]}
+        if theirs == "linux":
+            files[ours]["needs"] = LINKER[ours]
+    return {"version": release["tag_name"], "files": files}
+
+
 lists = {
     "typescript": typescript(),
     "python": github("astral-sh/ty", "ty"),
     "php": github("PHPantom-dev/phpantom_lsp", "phpantom_lsp"),
     "go": go(),
     "rust": rust(),
+    "cpp": cpp(),
 }
 print(json.dumps(lists, indent=2))

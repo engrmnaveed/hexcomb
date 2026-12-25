@@ -16,7 +16,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-hexcomb-tui = { version = "0.6.1", path = "../hexcomb-tui" }
+hexcomb-tui = { version = "0.7.0", path = "../hexcomb-tui" }
 
 [dev-dependencies]
 hexcomb-app = { path = "../hexcomb-app" }

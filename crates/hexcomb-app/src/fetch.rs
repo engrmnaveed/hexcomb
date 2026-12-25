@@ -87,6 +87,53 @@ fn write_program(to: &Path, whole: &[u8]) -> io::Result<()> {
     fs::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     Ok(())
 }
+/// Unpacks an archive. The system's `tar` can do that, except for ZIP files on Linux.
+fn unpack(folder: &Path, archive: &Path, packed: &[u8], to: &str) -> Result<(), String> {
+    if cfg!(target_os = "linux") && archive.extension().is_some_and(|e| e == "zip") {
+        return unzip(packed, &folder.join(to)).ok_or("it could not be unpacked".into());
+    }
+    untar(folder, archive, to, None)
+}
+/// Unpacks a ZIP file. `None` if anything about it is odd.
+fn unzip(b: &[u8], to: &Path) -> Option<()> {
+    let n = |at: usize, len: usize| b.get(at..at + len).map(|b| b.iter().rev().fold(0usize, |n, b| n << 8 | *b as usize));
+    // The list of files is at the end, behind it a short record that says where the list begins.
+    let end = (0..b.len().saturating_sub(21)).rev().take(66_000).find(|i| b[*i..].starts_with(b"PK\x05\x06"))?;
+    let (count, mut at) = (n(end + 10, 2)?, n(end + 16, 4)?);
+    for _ in 0..count {
+        if !b.get(at..)?.starts_with(b"PK\x01\x02") {
+            return None;
+        }
+        let (how, small, large) = (n(at + 10, 2)?, n(at + 20, 4)?, n(at + 24, 4)?);
+        let (name, more, remark, mode, start) = (n(at + 28, 2)?, n(at + 30, 2)?, n(at + 32, 2)?, n(at + 40, 2)?, n(at + 42, 4)?);
+        let path = std::str::from_utf8(b.get(at + 46..at + 46 + name)?).ok()?;
+        at += 46 + name + more + remark;
+        // Nothing may land outside the folder.
+        if !Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_))) || path.contains('\\') || large > 1 << 30 {
+            return None;
+        }
+        let file = to.join(path);
+        if path.ends_with('/') {
+            fs::create_dir_all(file).ok()?;
+            continue;
+        }
+        let data = start + 30 + n(start + 26, 2)? + n(start + 28, 2)?;
+        let packed = b.get(data..data + small)?;
+        let whole = match how {
+            0 => packed.to_vec(),
+            8 => {
+                let mut whole = vec![0; large];
+                let (got, code) = zlib_rs::decompress_slice(&mut whole, packed, zlib_rs::InflateConfig { window_bits: -15 });
+                (code == zlib_rs::ReturnCode::Ok && got.len() == large).then_some(())?;
+                whole
+            }
+            _ => return None,
+        };
+        fs::create_dir_all(file.parent()?).ok()?;
+        if mode & 0o111 != 0 { write_program(&file, &whole).ok()? } else { fs::write(&file, &whole).ok()? }
+    }
+    Some(())
+}
 /// Unpacks an archive, or only one folder of it.
 fn untar(folder: &Path, archive: &Path, to: &str, only: Option<&str>) -> Result<(), String> {
     // Every system has this program. On Windows, it can open ZIP files too.
@@ -221,7 +268,7 @@ impl Makers {
             let whole = gunzip(&packed).ok_or("what arrived could not be unpacked")?;
             write_program(&open.join(t.inside()), &whole).map_err(trouble)?
         } else {
-            untar(folder, &part, &mine, None)?
+            unpack(folder, &part, &packed, &mine)?
         }
         self.settle(t, folder, &open)
     }
@@ -428,4 +475,50 @@ fn load(address: &str, to: &Path, size: u64, stop: &AtomicBool, so_far: &dyn Fn(
         Some(22) => "it isn't there. A newer Hexcomb may know where it is now".into(),
         _ => said.lines().last().map_or("the download stopped".into(), |l| l.trim_start_matches("curl: ").to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ZIP file as other programs write it, with files that are only stored.
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let le = |n: usize, len: usize| n.to_le_bytes()[..len].to_vec();
+        let (mut out, mut list) = (vec![], vec![]);
+        for (name, data) in files {
+            let start = out.len();
+            let sizes = [vec![0; 10], le(0, 4), le(data.len(), 4), le(data.len(), 4), le(name.len(), 2)].concat();
+            out.extend([&b"PK\x03\x04"[..], &le(20, 2), &sizes[2..], &le(0, 2), name.as_bytes(), data].concat());
+            let mode = if name.starts_with("bin/") { 0o100755 } else { 0o100644 };
+            list.extend(
+                [&b"PK\x01\x02"[..], &le(20, 2), &le(20, 2), &sizes[2..], &le(0, 8), &le(0, 2), &le(mode, 2), &le(start, 4)].concat(),
+            );
+            list.extend(name.as_bytes())
+        }
+        let at = out.len();
+        let n = le(files.len(), 2);
+        let end = [&b"PK\x05\x06"[..], &le(0, 4), &n, &n, &le(list.len(), 4), &le(at, 4), &le(0, 2)].concat();
+        [out, list, end].concat()
+    }
+
+    #[test]
+    fn zip_files_are_unpacked_with_care() {
+        let d = std::env::temp_dir().join(format!("hexcomb-zip-{}", std::process::id()));
+        let z = zip(&[("bin/", b""), ("bin/tool", b"run me"), ("lib/deep/a.h", b"text")]);
+        assert!(unzip(&z, &d).is_some());
+        assert_eq!(fs::read(d.join("bin/tool")).unwrap(), b"run me");
+        assert_eq!(fs::read(d.join("lib/deep/a.h")).unwrap(), b"text");
+        #[cfg(unix)]
+        {
+            let mode = |p: &str| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(d.join(p)).unwrap().permissions()) & 0o111;
+            assert!(mode("bin/tool") != 0 && mode("lib/deep/a.h") == 0);
+        }
+        for bad in ["../out", "/tmp/out", "a/../../out", "a\\b"] {
+            assert!(unzip(&zip(&[(bad, b"x")]), &d).is_none(), "{bad}");
+        }
+        for cut in [0, 10, z.len() / 2, z.len() - 1] {
+            assert!(unzip(&z[..cut], &d).is_none());
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

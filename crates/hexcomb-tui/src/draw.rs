@@ -1816,6 +1816,7 @@ fn tools(b: &mut Buffer, a: &App, full: R, sel: usize) {
         if v.without_packages {
             let missing = match v.tool {
                 Tool::Swift => "This file uses modules that aren't on this computer, so only syntax errors are shown.",
+                Tool::Cpp => "This file needs headers that aren't there yet, or that it doesn't name itself, so no errors are shown.",
                 _ => "The packages that this file needs aren't installed in its folder, so only certain errors are shown.",
             };
             notes.push((missing.into(), HONEY))

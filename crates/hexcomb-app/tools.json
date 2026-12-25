@@ -166,5 +166,21 @@
       "size": 9641102,
       "folder": "rust-src-{}/rust-src/lib/rustlib/src/rust/library"
     }
+  },
+  "cpp": {
+    "version": "23.1.0",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-linux-23.1.0.zip",
+        "size": 117949007,
+        "sum": "sha256:e53b1a96196095faedb7642cf64964f7fb9ad4a0c1f00dd2c172a3d9dcbafdfd",
+        "needs": "/lib64/ld-linux-x86-64.so.2"
+      },
+      "windows-x86_64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip",
+        "size": 29690805,
+        "sum": "sha256:23412a240756a162e7b98a282f36aa2a23a88db5ce16a0cbc4fef7253768c810"
+      }
+    }
   }
 }
