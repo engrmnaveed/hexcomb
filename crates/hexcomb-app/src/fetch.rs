@@ -153,8 +153,11 @@ impl Makers {
         serde_json::from_str(include_str!("../tools.json")).unwrap_or_default()
     }
     fn archive(&self, t: Tool) -> Option<&Archive> {
-        let a = self.0.get(t.id())?.files.get(&format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))?;
-        a.needs.as_ref().is_none_or(|n| n.exists()).then_some(a)
+        let files = &self.0.get(t.id())?.files;
+        let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        // Some makers have one more for Alpine and others like it. What a program needs tells which one runs here.
+        let all = [files.get(&system), files.get(&format!("{system}-musl"))];
+        all.into_iter().flatten().find(|a| a.needs.as_ref().is_none_or(|n| n.exists()))
     }
     /// How large the download for this computer is, if there is one.
     pub fn size(&self, t: Tool) -> Option<u64> {

@@ -411,6 +411,21 @@ fn is_settled(a: &App) -> bool {
 }
 
 #[test]
+fn the_download_is_one_that_runs_on_this_system() {
+    let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let here = std::env::current_exe().unwrap();
+    let list = |usual: &Path, other: &Path| -> Makers {
+        let file = |size: u32, needs: &Path| serde_json::json!({ "url": "x", "size": size, "sum": "", "needs": needs });
+        let files = serde_json::json!({ &system: file(1, usual), format!("{system}-musl"): file(2, other) });
+        serde_json::from_value(serde_json::json!({ "rust": { "version": "1", "files": files } })).unwrap()
+    };
+    let gone = Path::new("/no/such/loader");
+    assert_eq!(list(&here, &here).size(Tool::Rust), Some(1));
+    assert_eq!(list(gone, &here).size(Tool::Rust), Some(2));
+    assert_eq!(list(gone, gone).size(Tool::Rust), None);
+}
+
+#[test]
 fn a_tool_is_downloaded_after_a_yes_and_unpacked() {
     let s = Server::start();
     let mut d = Desk::open(makers(&s, archive(), None), true);

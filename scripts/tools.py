@@ -88,10 +88,15 @@ def rust():
     files = {}
     for ours, (_, theirs) in SYSTEMS.items():
         name = "rust-analyzer-" + theirs.replace(".tar.gz", ".gz")
-        a = assets.get(name) or assets[name.replace("-musl", "-gnu")]
-        files[ours] = {"url": a["browser_download_url"], "size": a["size"], "sum": a["digest"]}
-        if "-linux-gnu" in a["name"]:
-            files[ours]["needs"] = LINKER[ours]
+        # Unlike those of other makers, the one for musl needs Alpine or a system like it.
+        for system, a, linker in [
+            (ours, assets.get(name.replace("-musl", "-gnu")), LINKER.get(ours)),
+            (ours + "-musl", assets.get(name) if "-musl" in name else None, f"/lib/ld-musl-{ours.split('-')[1]}.so.1"),
+        ]:
+            if a:
+                files[system] = {"url": a["browser_download_url"], "size": a["size"], "sum": a["digest"]}
+                if linker:
+                    files[system]["needs"] = linker
     stable = ask("https://static.rust-lang.org/dist/channel-rust-stable.toml").read().decode()
     version = stable.split("[pkg.rustc]")[1].split('version = "')[1].split()[0]
     url = "https://static.rust-lang.org/dist/rust-src-{}.tar.gz"
