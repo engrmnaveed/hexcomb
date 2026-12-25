@@ -4,7 +4,7 @@ Hexcomb is not an agent and has no chat. It is where you check what an agent did
 
 ## Claude Code
 
-You need Hexcomb 0.8.1 or newer on the same computer ([how to install it](installing.md)), and this plugin.
+You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin.
 
 In the desktop app, click **+** next to the prompt, then **Plugins** and **Add marketplace**. Enter `engrmnaveed/hexcomb` and add the plugin **hexcomb**.
 
@@ -56,7 +56,7 @@ claude plugin uninstall hexcomb
 
 ## Codex
 
-You need Hexcomb 0.8.1 or newer on the same computer ([how to install it](installing.md)), and this plugin:
+You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin:
 
 ```bash
 codex plugin marketplace add engrmnaveed/hexcomb

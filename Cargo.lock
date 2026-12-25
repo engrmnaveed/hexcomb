@@ -1595,7 +1595,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hexcomb"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-app",
  "hexcomb-tui",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-app"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "chrono",
  "hexcomb-code",
@@ -1625,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-code"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-search",
  "hexcomb-text",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-diff"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-text",
  "imara-diff",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-git"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "gix",
  "libc",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-grammar"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-code",
  "hexcomb-text",
@@ -1662,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-reader"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "calamine",
  "cap",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-review"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-diff",
  "hexcomb-text",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-search"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -1702,14 +1702,14 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-tables"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "hexcomb-text"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
  "tree-sitter",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-tools"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-search",
  "hexcomb-text",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "hexcomb-tui"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hexcomb-app",
  "ratatui",

@@ -8,7 +8,7 @@ import type { Status } from '../types'
 
 const COMMAND = 'hexcomb'
 const INSTALL = [
-  'Hexcomb isn’t installed on this computer, or it is older than 0.8.1. It is free and open source.',
+  'Hexcomb isn’t installed on this computer, or it is older than 0.8.2. It is free and open source.',
   'macOS and Linux: curl -fsSL https://16xlabs.com/hexcomb | sh',
   'Windows, in PowerShell: irm https://16xlabs.com/hexcomb.ps1 | iex',
 ].join('\n')

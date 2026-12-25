@@ -11,6 +11,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-hexcomb-text = { version = "0.8.1", path = "../hexcomb-text" }
+hexcomb-text = { version = "0.8.2", path = "../hexcomb-text" }
 imara-diff = "0.2.0"
 unicode-segmentation = "1.14.0"

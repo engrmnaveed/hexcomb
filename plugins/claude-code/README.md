@@ -6,7 +6,7 @@ Review what Claude changed in [Hexcomb](https://github.com/engrmnaveed/hexcomb),
 claude plugin install hexcomb --marketplace engrmnaveed/hexcomb
 ```
 
-You need Hexcomb 0.8.1 or newer on the same computer. [How it works, and what it does on your computer](https://github.com/engrmnaveed/hexcomb/blob/main/docs/beside-your-agent.md)
+You need Hexcomb 0.8.2 or newer on the same computer. [How it works, and what it does on your computer](https://github.com/engrmnaveed/hexcomb/blob/main/docs/beside-your-agent.md)
 
 To work on it, load it from its folder and run its tests:
 
