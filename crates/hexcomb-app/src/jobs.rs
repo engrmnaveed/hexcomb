@@ -478,6 +478,17 @@ impl Bench {
         }
     }
 
+    /// Only what changed in this folder.
+    pub(crate) fn work_here(&mut self, repo: &Repo) -> Result<Work, String> {
+        let trees = words(repo.worktrees())?;
+        let here = trees.iter().find(|t| t.path == repo.root()).ok_or("This folder isn't a worktree")?;
+        let into = repo.default_branch();
+        let refs = words(repo.reader().refs())?;
+        let target = into.as_ref().and_then(|b| refs.iter().find(|r| r.kind == RefKind::Local && r.name == *b)).map(|r| r.target);
+        let never = AtomicBool::new(false);
+        Ok(self.work(repo, Some(here), here.head.branch.clone(), here.head.commit, target, &into, &mut HashMap::new(), &never))
+    }
+
     /// Everything that might need a look: worktrees first, then recent branches that have none.
     fn review(&mut self, repo: &Repo, stop: &AtomicBool) -> Result<(Option<String>, Vec<Work>), String> {
         let trees = words(repo.worktrees())?;

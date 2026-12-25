@@ -647,7 +647,7 @@ impl App {
         for r in rows {
             d.lines.push(DiffLine::Code(r));
             for (_, _, c) in notes.iter().filter(|(old, l, _)| if *old { r.old == Some(*l) } else { r.new == Some(*l) }) {
-                let parts = wrap(&c.text, 90);
+                let parts = wrap(&format!("{}{}", c.text.trim_end(), if c.sent { "  ✓ sent" } else { "" }), 90);
                 let last = parts.len() - 1;
                 d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
             }

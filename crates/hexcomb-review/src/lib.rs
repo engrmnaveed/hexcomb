@@ -11,6 +11,7 @@ use std::{
     fmt::Write as _,
     io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// The fingerprint of one change.
@@ -73,6 +74,9 @@ pub struct Comment {
     pub row: String,
     pub text: String,
     pub time: i64,
+    /// An agent has it already, so it isn't offered again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
 }
 
 impl Comment {
@@ -91,7 +95,7 @@ impl Comment {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     /// Which project this is, so a person can recognise the file.
     #[serde(default)]
@@ -116,6 +120,8 @@ struct Saved {
 pub struct Notes {
     file: PathBuf,
     saved: Saved,
+    /// When the file was last written, as far as this window knows.
+    seen: Option<SystemTime>,
 }
 
 /// Marks this old are dropped, so the file can't grow for ever.
@@ -141,7 +147,7 @@ impl Notes {
     pub fn open(folder: &Path, project: &Path) -> Self {
         let name = project.to_string_lossy();
         let file = folder.join(format!("{}.json", Print::of(&name, &[]).hex()));
-        let mut n = Notes { saved: read(&file).unwrap_or_default(), file };
+        let mut n = Notes { seen: written(&file), saved: read(&file).unwrap_or_default(), file };
         n.saved.project = name.into_owned();
         n
     }
@@ -154,9 +160,28 @@ impl Notes {
         change(&mut self.saved);
         let folder = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
         std::fs::create_dir_all(folder)?;
-        save(&self.file, serde_json::to_string_pretty(&self.saved)?.as_bytes())
+        save(&self.file, serde_json::to_string_pretty(&self.saved)?.as_bytes())?;
+        self.seen = written(&self.file);
+        Ok(())
+    }
+    /// Reads the notes again if another window or program has written them. Says whether anything is different now.
+    pub fn look_again(&mut self) -> bool {
+        let now = written(&self.file);
+        if now.is_none() || now == self.seen {
+            return false;
+        }
+        self.seen = now;
+        let Some(s) = read(&self.file) else { return false };
+        let s = Saved { project: std::mem::take(&mut self.saved.project), ..s };
+        let other = s != self.saved;
+        self.saved = s;
+        other
     }
 
+    /// Where all of this is kept, if there is a place for it.
+    pub fn file(&self) -> Option<&Path> {
+        (!self.file.as_os_str().is_empty()).then_some(self.file.as_path())
+    }
     pub fn trusted(&self) -> bool {
         self.saved.trusted
     }
@@ -224,9 +249,15 @@ impl Notes {
         if self.saved.draft == text { Ok(()) } else { self.update(|s| s.draft = text.into()) }
     }
 
-    /// All comments on a branch, written so that a coding agent can act on them.
-    pub fn for_agent(&self, branch: &str) -> Option<String> {
-        let mut all: Vec<&Comment> = self.saved.comments.iter().filter(|c| c.branch == branch).collect();
+    /// Remembers that an agent has some comments now.
+    pub fn sent(&mut self, ids: &[u64]) -> io::Result<()> {
+        self.update(|s| s.comments.iter_mut().filter(|c| ids.contains(&c.id)).for_each(|c| c.sent = true))
+    }
+
+    /// The comments on a branch, written so that a coding agent can act on them, and which ones they are. `new` leaves out those that
+    /// an agent has already.
+    pub fn for_agent(&self, branch: &str, new: bool) -> Option<(Vec<u64>, String)> {
+        let mut all: Vec<&Comment> = self.saved.comments.iter().filter(|c| c.branch == branch && !(new && c.sent)).collect();
         all.sort_by_key(|c| (&c.path, c.line));
         if all.is_empty() {
             return None;
@@ -241,10 +272,13 @@ impl Notes {
             let gone = if c.row.is_empty() { gone } else { &gone.replace("line", "row") };
             let _ = write!(out, "\n{}. {}, {at}{gone}\n\n{fence}\n{code}\n{fence}\n\n{}\n", i + 1, c.path, c.text.trim());
         }
-        Some(out)
+        Some((all.iter().map(|c| c.id).collect(), out))
     }
 }
 
+fn written(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).ok()?.modified().ok()
+}
 fn read(file: &Path) -> Option<Saved> {
     let text = std::fs::read(file).ok()?;
     match serde_json::from_slice(&text) {
@@ -349,13 +383,19 @@ mod tests {
             row: String::new(),
             text: text.into(),
             time: 0,
+            sent: false,
         };
         n.comment(c(9, "let b = 2;", "Why two?")).unwrap();
         n.comment(c(2, "let ``` = 1;", "Rename this")).unwrap();
         assert_eq!(n.comments().iter().map(|c| c.id).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(n.comments()[0].place(&Text::new("let b = 2;\n\n\nlet b = 2;\n")), Some(3), "the nearest of two");
         assert_eq!(n.comments()[1].place(&Text::new("gone\n")), None);
-        let t = n.for_agent("x").unwrap();
+        let (ids, t) = n.for_agent("x", false).unwrap();
+        assert_eq!(ids, [2, 1], "in the order of the file");
+        n.sent(&[1]).unwrap();
+        let (ids, new) = n.for_agent("x", true).unwrap();
+        assert!(ids == [2] && new.contains("Rename this") && !new.contains("Why two?"));
+        assert_eq!(n.for_agent("x", false).unwrap().1, t);
         assert!(t.find("Rename this").unwrap() < t.find("Why two?").unwrap());
         assert!(t.contains("1. a.rs, line 2\n\n````\nlet ``` = 1;\n````"));
         n.comment(Comment { text: " ".into(), ..n.comments()[0].clone() }).unwrap();
@@ -363,8 +403,8 @@ mod tests {
         let row = Comment { path: "a.db".into(), row: "trees, row 7".into(), ..c(9, "  7 │ plum │ 5", "Too tall") };
         assert_eq!(row.place(&Text::new("  7 │ plum     │ 6\n  7 │ plum     │ 5\n")), Some(1), "however wide the columns are");
         n.comment(row).unwrap();
-        assert!(n.for_agent("x").unwrap().contains("a.db, trees, row 7\n\n```\n7 │ plum │ 5\n```\n\nToo tall"));
+        assert!(n.for_agent("x", false).unwrap().1.contains("a.db, trees, row 7\n\n```\n7 │ plum │ 5\n```\n\nToo tall"));
         n.clear_comments("x").unwrap();
-        assert_eq!(n.for_agent("x"), None);
+        assert_eq!(n.for_agent("x", false), None);
     }
 }

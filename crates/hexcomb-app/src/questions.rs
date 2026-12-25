@@ -124,7 +124,7 @@ impl App {
             Then::LoadAgain(id) => self.load_again(id),
             Then::SaveMerge(id) => self.save_merge(id),
             Then::OwnPart { tab, chunk } => self.wrote_part(tab, chunk, typed),
-            Then::Comment(c) => self.save_comment(hexcomb_review::Comment { text: typed, ..c }),
+            Then::Comment(c) => self.save_comment(hexcomb_review::Comment { text: typed, sent: false, ..c }),
             Then::ClearComments(b) => {
                 if let Err(e) = self.notes.clear_comments(&b) {
                     self.say(e.to_string())

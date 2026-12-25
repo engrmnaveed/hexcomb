@@ -1,6 +1,7 @@
 //! Whole pieces of work, from keys and clicks to results, in real Git repositories.
 use hexcomb_app::{
     App, Area, Body, DiffLine, Edge, Effect, Left, MergeLine, MergeView, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
+    beside,
     diff::Side,
     git::Repo,
     jobs::{Bench, Event, Runner},
@@ -93,6 +94,18 @@ impl Desk {
     }
     fn agent(&self, name: &str) -> PathBuf {
         self.top.join(name)
+    }
+    /// Hexcomb started by an agent's program, in that agent's folder. It shares the notes, but the project stays `of`'s to remove.
+    fn beside(of: &Desk, name: &str, who: Option<&str>) -> Desk {
+        let mut d = Desk::open(of.top.clone(), of.agent(name), true);
+        let (home, repo) = (d.home.clone(), Repo::open(&d.home).unwrap());
+        d.app =
+            App::new(home, Some(repo), Some(of.top.join("notes")), Terminal { every_key: true, ..Terminal::default() }, Keymap::default());
+        d.app.size = (200, 56);
+        d.app.start_with_review(who);
+        d.settle();
+        d.top = of.top.join("nothing to remove");
+        d
     }
     fn settle(&mut self) {
         loop {
@@ -743,6 +756,55 @@ fn comments_stay_with_their_line_and_reach_the_agent() {
     d.app.run(Cmd::ClearComments);
     d.keys("Left Enter");
     assert!(notes(&d).is_empty());
+}
+
+/// How a plugin for a coding agent asks Hexcomb, in the first agent's folder.
+fn status(d: &Desk) -> beside::Status {
+    beside::status(&d.agent("a"), Some(d.top.join("notes"))).unwrap()
+}
+
+#[test]
+fn a_program_beside_hexcomb_learns_what_waits_and_takes_the_comments_once() {
+    let mut d = Desk::new();
+    let s = status(&d);
+    assert_eq!((s.branch.as_str(), s.files, s.changes, s.to_review), ("agent/a", 2, 3, 3), "{s:?}");
+    assert!(s.comments.is_empty() && s.text.is_empty());
+    d.choose_work("agent/a");
+    d.keys("Right Down Down Enter Space");
+    let marked = status(&d);
+    assert_eq!((marked.changes, marked.to_review, &marked.print), (3, 2, &s.print), "a mark is no new change");
+    d.keys("c");
+    d.write("Why ten?");
+    d.keys("Enter");
+    let s = status(&d);
+    assert!(s.comments.len() == 1 && s.text.contains("Why ten?"), "{s:?}");
+    // The agent takes it, and the window that is open notices.
+    beside::sent(&d.agent("a"), Some(d.top.join("notes")), &s.comments).unwrap();
+    assert!(status(&d).text.is_empty(), "nothing is offered twice");
+    d.look();
+    assert!(d.screen().contains("Why ten?  ✓ sent"), "{}", d.screen());
+    assert_eq!(status(&d).to_review, marked.to_review, "marks stay");
+    // Who changes a comment wants to say something new.
+    d.app.run(Cmd::NextDiff);
+    put(&d.agent("a"), "src/new.rs", "fn newer() {}\n");
+    let now = status(&d);
+    assert_ne!(now.print, s.print, "another change is news");
+    assert!(beside::status(&d.top, None).is_err(), "no Git project, no answer");
+}
+
+#[test]
+fn opening_beside_an_agent_starts_with_its_first_change() {
+    let d = Desk::new();
+    let mut a = Desk::beside(&d, "a", Some("Claude"));
+    assert!(a.note().contains("a comment for Claude"), "{}", a.note());
+    let at = a.app.tab().and_then(|t| t.diff()).map(|d| d.file.path.clone());
+    assert!(at.is_some_and(|p| p.starts_with("src/")) && a.app.focus == Pane::Editor, "{}", a.screen());
+    assert_eq!(a.app.review.open.iter().next().map(String::as_str), Some("agent/a"));
+    // Once everything is reviewed, only the window opens.
+    a.app.run(Cmd::MarkAll);
+    a.keys("Left Enter");
+    let b = Desk::beside(&d, "a", None);
+    assert!(b.app.tab().is_none() && b.app.focus == Pane::Review, "{:?}", b.app.focus);
 }
 
 #[test]

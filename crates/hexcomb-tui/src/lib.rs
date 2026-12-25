@@ -4,13 +4,13 @@ mod draw;
 
 pub use draw::draw;
 pub use hexcomb_app::git::real;
+pub use hexcomb_app::{beside, notes::state_folder};
 
 use hexcomb_app::{
     App, Effect, Mouse,
     git::Repo,
     jobs::{Event as Answer, Runner},
     keys::{Key, Keymap, Press, Terminal},
-    notes::state_folder,
 };
 use ratatui::crossterm::{
     event::{
@@ -180,8 +180,17 @@ pub fn project(folder: &Path) -> PathBuf {
     Repo::open(folder).map_or_else(|_| folder.to_path_buf(), |r| r.root().to_path_buf())
 }
 
+/// What to show first.
+pub enum Start {
+    Project,
+    /// A file, and a line in it.
+    File(String, Option<usize>),
+    /// What changed in this folder. The name is that of the program which the user came from.
+    Review(Option<String>),
+}
+
 /// Opens a project and runs until the user quits.
-pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), String> {
+pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     let (repo, problem) = match Repo::open(folder) {
         Ok(r) => (Some(r), None),
         // No repository at all is fine. One that can't be opened deserves an explanation.
@@ -228,8 +237,10 @@ pub fn run(folder: &Path, open: Option<(String, Option<usize>)>) -> Result<(), S
     if let Some(p) = problem {
         app.say(p)
     }
-    if let Some((f, l)) = open {
-        app.open_file(&f, l)
+    match start {
+        Start::Project => {}
+        Start::File(f, l) => app.open_file(&f, l),
+        Start::Review(who) => app.start_with_review(who.as_deref()),
     }
     let (tx, rx) = channel();
     let sink = tx.clone();

@@ -1,3 +1,7 @@
 /target
 .DS_Store
 /dist
+
+# Claude Code writes its types beside a plugin that is being worked on.
+/plugins/*/.claude-plugin/types/
+/plugins/*/tsconfig.json

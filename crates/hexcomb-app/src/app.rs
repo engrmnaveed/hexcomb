@@ -165,6 +165,8 @@ pub struct App {
     pub(crate) next_look: Instant,
     pub(crate) looking: bool,
     pub(crate) first_review: bool,
+    /// Open the first change to review in this folder as soon as it is known.
+    pub(crate) beside: bool,
     asked_trust: bool,
 }
 type RefKind2 = u8;
@@ -266,6 +268,7 @@ impl App {
             next_look: Instant::now(),
             looking: false,
             first_review: true,
+            beside: false,
             asked_trust: false,
         };
         a.read_settings();
@@ -1548,6 +1551,10 @@ impl App {
 
     pub(crate) fn review_came(&mut self, r: Result<(Option<String>, Vec<crate::jobs::Work>), String>) {
         self.reviewed(r);
+        if self.beside {
+            self.first_review = false;
+            return self.begin_beside();
+        }
         // If agents have work waiting, open on it. Otherwise start with the project, as JetBrains does.
         if std::mem::take(&mut self.first_review)
             && self.focus == Pane::Log
@@ -1667,6 +1674,10 @@ impl App {
             return;
         }
         self.check_files();
+        // Another window may have marked something, or an agent may have taken the comments.
+        if self.notes.look_again() {
+            (0..self.tabs.len()).for_each(|i| self.line_up(i))
+        }
         self.tools_tick();
         self.next_look = Instant::now() + LOOK;
         if self.repo.is_none() {

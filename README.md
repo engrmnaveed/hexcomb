@@ -60,7 +60,7 @@ If an agent edits something you already approved, only that change comes back.
 <td width="50%" valign="top">
 <img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
 <br><br><b>Send comments back</b><br>
-Write them on a line, then copy them all in a form an agent can act on.
+Write them on a line, then hand them all to your agent. <a href="docs/agents.md">In Claude Code</a>, that is one click, and Hexcomb opens beside the chat.
 <br><br>
 </td>
 <td width="50%" valign="top">

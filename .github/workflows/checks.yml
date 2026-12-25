@@ -45,6 +45,20 @@ jobs:
           scripts/reader.sh aarch64-apple-darwin
           HEXCOMB_READER=../../dist/reader cargo test --locked -p hexcomb-reader --test screen -- --ignored --show-output
 
+  plugin:
+    name: Plugin for Claude Code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Claude Code checks and tests plugins itself, without an account. The newest one is what people have.
+      - run: npm install --global @anthropic-ai/claude-code
+      - run: claude plugin validate plugins/claude-code
+      - run: claude plugin validate .
+      - run: claude plugin test plugins/claude-code
+
   limits:
     name: Memory limits
     runs-on: ubuntu-latest

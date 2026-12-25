@@ -266,6 +266,7 @@ impl App {
             row: d.data.papers.as_ref().and_then(|p| if old { &p.old } else { &p.new }.spot(line)).unwrap_or_default(),
             text: String::new(),
             time: self.now(),
+            sent: false,
         });
         let title = if c.id == 0 { "Add a comment" } else { "Change this comment" };
         let note = format!("{}, {}\n{}", c.path, c.at(), c.code.trim());
@@ -287,8 +288,8 @@ impl App {
     pub(crate) fn copy_comments(&mut self) {
         let Some(w) = self.current_work() else { return self.say("Choose some work in the Review window first") };
         let b = self.review.works[w].branch.clone();
-        match self.notes.for_agent(&b) {
-            Some(t) => {
+        match self.notes.for_agent(&b, false) {
+            Some((_, t)) => {
                 self.effects.push(Effect::Copy(t));
                 let n = self.comments_on(&b);
                 self.say(format!("Copied {}. Paste {} to your agent", count(n, "comment"), if n == 1 { "it" } else { "them" }))

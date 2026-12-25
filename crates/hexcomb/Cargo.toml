@@ -17,6 +17,7 @@ workspace = true
 
 [dependencies]
 hexcomb-tui = { version = "0.8.1", path = "../hexcomb-tui" }
+serde_json = "1.0.157"
 
 [dev-dependencies]
 hexcomb-app = { path = "../hexcomb-app" }

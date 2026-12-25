@@ -3,6 +3,7 @@
 //! Keys, clicks and answers from background jobs go in. The state of every window comes out, for an interface to draw.
 //! Nothing here, or below, may depend on a terminal or graphics library.
 mod app;
+pub mod beside;
 mod commit;
 mod conflicts;
 pub mod disk;

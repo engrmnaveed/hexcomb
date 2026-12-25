@@ -1601,6 +1601,7 @@ dependencies = [
  "hexcomb-tui",
  "libc",
  "ratatui",
+ "serde_json",
 ]
 
 [[package]]
