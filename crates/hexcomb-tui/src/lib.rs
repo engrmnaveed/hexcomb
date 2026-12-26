@@ -1,11 +1,12 @@
 //! Hexcomb's terminal interface: keys and clicks in, picture out. Everything it knows comes from `hexcomb-app`.
+pub mod ask;
 mod clip;
 mod draw;
 
 pub use draw::draw;
 pub use hexcomb_app::git::real;
 pub use hexcomb_app::{
-    beside,
+    beside, connect,
     notes::{agents::State, state_folder},
 };
 
@@ -239,6 +240,11 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     }
     if let Some(p) = problem {
         app.say(p)
+    }
+    // Whoever comes from an agent's program has the plugin already.
+    app.places = connect::Places::here();
+    if !matches!(start, Start::Review(Some(_))) {
+        app.find_hosts(false)
     }
     match start {
         Start::Project => {}

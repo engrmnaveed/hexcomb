@@ -2,16 +2,24 @@
 //!
 //! Nothing here knows any agent. A plugin for one asks with `hexcomb --status` and passes the comments on. docs/beside-your-agent.md has the rest.
 use crate::{
-    App, Left, Pane,
-    jobs::{Bench, Work},
+    App, Dialog, Left, Mode, Pane, Then,
+    connect::{self, Found, GUIDE, Host},
+    jobs::{Bench, Job, Work},
     keys::{Keymap, Terminal},
+    tasks::Doing,
 };
 use hexcomb_git::Repo;
 use hexcomb_review::agents::{self, Agent, State};
 use hexcomb_text::clean;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Nobody has pressed a key for this long when a question may come by itself.
+const QUIET: Duration = Duration::from_secs(2);
 
 /// What waits for the user and for the agent in one folder. Other programs read this, so nothing in it may change its meaning.
 #[derive(Debug, Serialize)]
@@ -259,5 +267,84 @@ impl App {
         let note = self.note.take();
         self.next_to_review();
         self.note = note
+    }
+
+    // ---- The plugin ---------------------------------------------------------------------------------------------
+    /// Looks which agents' programs are here. `wanted` if the user asked for it.
+    pub fn find_hosts(&mut self, wanted: bool) {
+        match self.places.clone() {
+            Some(p) => self.jobs.push(Job::Hosts(p, wanted)),
+            None if wanted => self.say(format!("There is no home folder to look in. By hand: {GUIDE}")),
+            None => {}
+        }
+    }
+    pub(crate) fn found_hosts(&mut self, all: Vec<Found>, wanted: bool) {
+        let there = connect::names(&all);
+        let silent = all.iter().find(|f| f.added && !f.allowed).map(|f| f.host);
+        let without: Vec<Found> = all.into_iter().filter(|f| !f.added).collect();
+        if !wanted {
+            self.ask_hosts = without.into_iter().filter(|f| !self.asked_hosts.iter().any(|a| a == f.host.name())).collect();
+            return self.offer_hosts();
+        }
+        if there.is_empty() {
+            return self.say(format!("Neither Claude nor Codex was found on this computer. By hand: {GUIDE}"));
+        }
+        if let (true, Some(h)) = (without.is_empty(), silent) {
+            let title = format!("{} doesn't run the plugin yet", h.name());
+            self.dialog = Some(Dialog::new(title, format!("Hexcomb is in {} already. {}", h.name(), h.next()), vec![("OK", Then::Close)]));
+            return;
+        }
+        if without.is_empty() {
+            return self.say(format!("Hexcomb is in {there} already. Start a new chat there if you don't see it"));
+        }
+        self.ask_hosts = without;
+        self.ask_to_connect(false)
+    }
+    /// Asks at a quiet moment, so that it never comes between the user and a key.
+    pub(crate) fn offer_hosts(&mut self) {
+        let quiet = self.dialog.is_none() && matches!(self.mode, Mode::Work) && !self.offering() && self.last_key.elapsed() > QUIET;
+        if !self.ask_hosts.is_empty() && quiet && (self.repo.is_none() || self.review.loaded) {
+            self.ask_to_connect(true)
+        }
+    }
+    fn ask_to_connect(&mut self, by_itself: bool) {
+        let names = connect::names(&self.ask_hosts);
+        let new: Vec<String> = self.ask_hosts.iter().map(|f| f.host.name().into()).filter(|n| !self.asked_hosts.contains(n)).collect();
+        self.asked_hosts.extend(new);
+        self.keep_settings();
+        let text = format!(
+            "You have {names} on this computer, and Hexcomb can work right beside {}.\n\n{}\n\nIts plugin comes from Hexcomb's page on GitHub, for your user account only. You can remove it at any time. If you don't want it now, you'll find it under File later.",
+            connect::them(&self.ask_hosts),
+            connect::WHY
+        );
+        let only: Vec<(String, Then)> = match self.ask_hosts.as_slice() {
+            [one] => vec![(format!("Add to {}", one.host.name()), Then::Connect(None))],
+            all => {
+                let each = all.iter().map(|f| (format!("Only {}", f.host.name()), Then::Connect(Some(f.host))));
+                std::iter::once(("Add to Both".to_string(), Then::Connect(None))).chain(each).collect()
+            }
+        };
+        let mut buttons: Vec<(&str, Then)> = only.iter().map(|(n, t)| (n.as_str(), t.clone())).collect();
+        buttons.push(("Not Now", Then::Close));
+        let d = Dialog::new(format!("Use Hexcomb beside {names}?"), text, buttons);
+        // A quick Enter must not answer a question that came by itself.
+        self.dialog = Some(if by_itself { d.careful() } else { d })
+    }
+    pub(crate) fn connect_hosts(&mut self, only: Option<Host>) {
+        let Some(p) = self.places.clone() else { return };
+        let mut all = std::mem::take(&mut self.ask_hosts);
+        all.retain(|f| only.is_none_or(|h| h == f.host));
+        self.begin(Doing::Connect, format!("Adding Hexcomb to {}", connect::names(&all)), None);
+        self.jobs.push(Job::Connect(p, all))
+    }
+    pub(crate) fn connected(&mut self, all: Vec<(Host, Result<(), String>)>) {
+        self.end(Doing::Connect);
+        let parts = all.iter().map(|(h, r)| match r {
+            Ok(()) => format!("Hexcomb is in {} now. {}", h.name(), h.next()),
+            Err(e) => format!("Hexcomb could not be added to {}: {e}.\nThe steps to do it by hand are at {GUIDE}", h.name()),
+        });
+        let text = parts.collect::<Vec<_>>().join("\n\n");
+        let title = if all.iter().all(|r| r.1.is_ok()) { "Hexcomb is ready beside your agent" } else { "That didn't work everywhere" };
+        self.dialog = Some(Dialog::new(title, text, vec![("OK", Then::Close)]))
     }
 }

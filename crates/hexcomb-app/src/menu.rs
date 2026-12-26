@@ -68,6 +68,7 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::Reload),
             Line,
             Run(Cmd::Trust),
+            Run(Cmd::Connect),
             Line,
             Run(Cmd::CloseTab),
             Run(Cmd::Quit),

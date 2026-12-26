@@ -194,6 +194,7 @@ commands! {
     PrevTab "Previous Tab" Work ["Alt+Left" "Ctrl+Page Up"]
     CloseTab "Close Tab" Work ["Ctrl+F4" "Ctrl+W"]
     Reload "Reload from Disk" Work ["Ctrl+Alt+Y" "F5"]
+    Connect "Use Beside Claude or Codex…" Work []
     Trust "Trust This Project…" Work []
     Save "Save" Work ["Ctrl+S"]
     Undo "Undo" Text ["Ctrl+Z"]

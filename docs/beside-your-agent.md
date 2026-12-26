@@ -2,11 +2,19 @@
 
 Hexcomb is not an agent and has no chat. It is where you check what an agent did, next to the chat you already use.
 
+## Adding the plugin
+
+You need Hexcomb on the same computer ([how to install it](installing.md)). From 0.8.3 on, it adds its plugin itself: if you use Claude or Codex, it asks once, at the end of installing or when you first use it. At any other time, choose **File › Use Beside Claude or Codex**, or run this:
+
+```bash
+hexcomb --connect
+```
+
+It uses the plugin commands of Claude and Codex, for your user account, and changes nothing before you say yes. Their desktop apps bring these commands with them, so you don't need Claude Code or Codex in the terminal. If you use both, you can choose one: `hexcomb --connect claude` or `hexcomb --connect codex`. Start a new chat afterwards. The next two parts also show how to do it by hand.
+
 ## Claude Code
 
-You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin.
-
-In the desktop app:
+By hand, in the desktop app:
 
 1. Click **+** next to the prompt and choose **Add plugins**. If you see **Plugins** instead, choose that and then **Browse plugins**.
 2. Add the marketplace `engrmnaveed/hexcomb`.
@@ -55,12 +63,12 @@ With the plugin, the Review window shows what each Claude is doing, in every wor
 To remove it:
 
 ```bash
-claude plugin uninstall hexcomb
+hexcomb --disconnect claude
 ```
 
 ## Codex
 
-You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin:
+By hand:
 
 ```bash
 codex plugin marketplace add engrmnaveed/hexcomb
@@ -70,7 +78,7 @@ codex plugin marketplace add engrmnaveed/hexcomb
 codex plugin add hexcomb@hexcomb
 ```
 
-Codex runs a plugin's hooks only after you have looked at them and trusted them: in the desktop app under **Settings › Hooks**, in a terminal with `/hooks`. After an update that changes them, it asks again.
+Codex runs a plugin's hooks only after you have looked at them and trusted them. Quit ChatGPT completely and open it again first, so that it knows the plugin. Then choose **Review hooks** in a new chat, or open **Settings › Hooks**. In a terminal, Codex asks when it starts, or use `/hooks`. After an update that changes them, it asks again. If you aren't sure whether Codex may run them, `hexcomb --connect` tells you.
 
 ### In the desktop app
 
@@ -101,7 +109,7 @@ The Review window shows for Codex, too, whether it is working or waits for you.
 To remove it:
 
 ```bash
-codex plugin remove hexcomb@hexcomb
+hexcomb --disconnect codex
 ```
 
 ## Any other agent

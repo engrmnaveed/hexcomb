@@ -14,7 +14,7 @@ mod watch;
 
 pub use client::{Change, Client, Problem, Spot, Weight};
 pub use cpp::{build_lists, gather, is_header};
-pub use find::{Found, Whose, find, go, is_covered, without_packages};
+pub use find::{Found, Whose, find, go, is_covered, on_the_computer, without_packages};
 pub use judge::{judge, own_rules};
 pub use memory::{memory_of, of_this_computer};
 pub use rust::{Rust, prepare, resolves};

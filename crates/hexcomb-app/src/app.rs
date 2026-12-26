@@ -1,7 +1,9 @@
 //! The app itself: what is open, what each key does, and what arrives from background work.
 use crate::{
     Area, Body, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root,
-    Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, count, edit,
+    Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    connect::{Found, Places},
+    count, edit,
     fetch::{Makers, Shop},
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
@@ -176,6 +178,12 @@ pub struct App {
     /// Open the first change to review in this folder as soon as it is known.
     pub(crate) beside: bool,
     asked_trust: bool,
+    /// Where to look for the programs of agents. Only the real program sets this, so no test can reach what the user has.
+    pub places: Option<Places>,
+    /// The programs without the plugin that the user will be asked about at a quiet moment.
+    pub(crate) ask_hosts: Vec<Found>,
+    /// Those that the user has been asked about. Nobody is asked twice.
+    pub(crate) asked_hosts: Vec<String>,
 }
 type RefKind2 = u8;
 
@@ -284,6 +292,9 @@ impl App {
             first_review: true,
             beside: false,
             asked_trust: false,
+            places: None,
+            ask_hosts: vec![],
+            asked_hosts: vec![],
         };
         a.read_settings();
         a.tree = a.children("", 0);
@@ -362,6 +373,7 @@ impl App {
         let n = |k: &str| v["sizes"][k].as_i64().unwrap_or(0).clamp(-1000, 1000) as i16;
         self.mouse = v["mouse"].as_bool().unwrap_or(true);
         self.downloads = v["downloads"].as_bool().unwrap_or(true);
+        self.asked_hosts = v["asked"].as_array().into_iter().flatten().filter_map(|a| Some(a.as_str()?.into())).collect();
         self.moved = Moved {
             left: n("left"),
             git: n("git"),
@@ -377,7 +389,8 @@ impl App {
         let sizes = serde_json::json!({
             "left": m.left, "git": m.git, "branches": m.branches, "files": m.files, "message": m.message, "details": m.details
         });
-        let text = serde_json::json!({ "mouse": self.mouse, "downloads": self.downloads, "sizes": sizes }).to_string();
+        let text =
+            serde_json::json!({ "mouse": self.mouse, "downloads": self.downloads, "asked": self.asked_hosts, "sizes": sizes }).to_string();
         let done = std::fs::create_dir_all(d).and_then(|()| crate::disk::write(&d.join("settings.json"), text.as_bytes()));
         if let Err(e) = done {
             self.say(format!("Your settings could not be saved: {e}"))
@@ -980,6 +993,7 @@ impl App {
                 self.say("Reloaded")
             }
             Cmd::Trust => self.ask_trust(),
+            Cmd::Connect => self.find_hosts(true),
             Cmd::Mouse => {
                 self.mouse = !self.mouse;
                 self.pointer = Pointer::default();
@@ -1492,6 +1506,8 @@ impl App {
                 }
             }
             Event::Fetched(p, r) => self.fetched(p, r),
+            Event::Hosts(all, wanted) => self.found_hosts(all, wanted),
+            Event::Connected(all) => self.connected(all),
             Event::Sought(all, computer) => self.sought(all, computer),
             Event::Getting(t, n) => self.getting(t, n),
             Event::Got(t, r) => self.got(t, r),
@@ -1685,6 +1701,7 @@ impl App {
     }
     /// Looks for changes made by agents or other programs. The interface calls this when `next_tick` comes round.
     pub fn tick(&mut self) {
+        self.offer_hosts();
         if Instant::now() >= self.next_listen {
             self.look_at_agents();
             self.next_listen = Instant::now() + LISTEN

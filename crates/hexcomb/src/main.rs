@@ -1,5 +1,5 @@
 //! The `hexcomb` command.
-use hexcomb_tui::{Start, State, beside};
+use hexcomb_tui::{Start, State, ask, beside, connect::Host};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = "Hexcomb: review, history and quick edits for people who work with coding agents
@@ -14,12 +14,16 @@ Inside, press Ctrl+N to move around, then M for the menu. Ctrl+Q quits.
   -h, --help       Show this help
   -V, --version    Show the version
 
+  --connect [claude|codex]    Use Hexcomb beside Claude and Codex: adds its plugin to them
+  --disconnect [claude|codex] Take the plugin out again
+
 For other programs, such as a plugin for a coding agent:
 
   --status [folder]           What waits for review in the folder, and new comments for the agent, as JSON
   --sent <numbers> [folder]   The agent has these comments now. The numbers are those from --status, with commas
   --hook                      Acts on an event that Codex or Claude Code hands to its hooks, from the standard input
   --agent <state> [folder]    What an agent does there now: working, waiting for the user, done, or gone
+  --offer                     Asks once whether to add the plugin, if Claude or Codex is here. For the installer
   --from <name>               With --review, --agent or --hook: the name of the agent, for the user
   --session <id>              With --agent: which session, if there are several in one folder
   --why <text>                With --agent waiting: what for
@@ -45,6 +49,15 @@ fn main() {
     };
     if take(&mut args, &["-h", "--help"]) {
         return println!("{HELP}");
+    }
+    if take(&mut args, &["--offer"]) {
+        return ask::offer(hexcomb_tui::state_folder().as_deref());
+    }
+    for (name, act) in [("--connect", ask::connect as fn(Option<Host>) -> bool), ("--disconnect", ask::disconnect)] {
+        if take(&mut args, &[name]) {
+            let only = args.first().map(|a| Host::parse(a).unwrap_or_else(|| fail(&format!("{name} knows claude and codex"))));
+            std::process::exit(i32::from(!act(only)));
+        }
     }
     if take(&mut args, &["-V", "--version"]) {
         return println!("hexcomb {}", env!("CARGO_PKG_VERSION"));

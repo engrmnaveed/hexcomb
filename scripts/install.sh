@@ -62,7 +62,7 @@ set_up_display() {
 # The name at the top.
 heading() {
     "$rich" || return 0
-    printf '\n  %s%s%s %sHexcomb%s\n  %sReview your coding agents'"'"' work, right in the terminal%s\n\n' \
+    printf '\n  %s%s%s %sHexcomb%s\n  %sReview your coding agents'"'"' work, without leaving the chat%s\n\n' \
         "$honey" "$logo" "$off" "$bold" "$off" "$dim" "$off"
 }
 # Something is done. $1 is for the display, with $2 in a quieter colour behind it, and $3 is the plain line, if there is one.
@@ -228,6 +228,8 @@ add_short_name() {
 uninstall() {
     if short_is_ours; then rm -f "$to/hxc"; fi
     if [ -f "$to/hexcomb" ]; then
+        # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
+        if "$to/hexcomb" --help 2>/dev/null | grep -q -- --disconnect; then "$to/hexcomb" --disconnect </dev/null || :; fi
         rm -f "$to/hexcomb"
         did "Removed Hexcomb from $(short "$to")" '' "Removed $to/hexcomb"
     else
@@ -446,6 +448,8 @@ farewell() {
     fi
     if [ -n "${notes:-}" ]; then printf '\n%s' "$notes"; fi
     printf '\n'
+    # Hexcomb itself knows how to find Claude and Codex, and asks whether to add its plugin. Versions before 0.8.3 don't.
+    if [ -t 1 ] && "$to/hexcomb" --help 2>/dev/null | grep -q -- --offer; then "$to/hexcomb" --offer || :; fi
 }
 # Ctrl+C, or a terminal that was closed.
 stopped() {
