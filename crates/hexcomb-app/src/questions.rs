@@ -95,7 +95,7 @@ impl App {
                     self.leave()
                 }
             }
-            Then::Connect => self.connect_hosts(),
+            Then::Connect(only) => self.connect_hosts(only),
             Then::Trust(yes) => {
                 if yes {
                     if let Err(e) = self.notes.trust(true) {

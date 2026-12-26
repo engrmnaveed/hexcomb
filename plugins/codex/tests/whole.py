@@ -95,6 +95,17 @@ class Terminal:
             time.sleep(1)
             os.write(self.fd, keys.encode())
 
+    def enter(self, until, tries=8):
+        """Presses Enter until it was heard. Right after its start, Codex doesn't listen yet."""
+        for _ in range(tries):
+            self.type("\r")
+            end = time.time() + 3
+            while time.time() < end:
+                if until():
+                    return
+                self.look(0.2)
+        raise AssertionError("Enter was never heard")
+
     def close(self):
         time.sleep(1)
         os.close(self.fd)
@@ -107,8 +118,10 @@ def comment(text, trusted=False):
     if not trusted:
         t.wait("Trust")
         t.type("\r")
-    t.wait("trees.txt")
-    t.type("c", text, "\r", "\x11")
+    t.wait("C comment")
+    t.type("c", text)
+    t.wait(text)
+    t.type("\r", "\x11")
     t.close()
 
 
@@ -138,8 +151,12 @@ git("add", "-A"), git("commit", "-qm", "Start")
 open(f"{repo}/trees.txt", "w").write("apple 12\npear 5\n")
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-assert run("codex", "plugin", "marketplace", "add", root).returncode == 0
-assert run("codex", "plugin", "add", "hexcomb@hexcomb").returncode == 0
+# Hexcomb adds the plugin itself, as people have it, only that it comes from this folder.
+env["HEXCOMB_PLUGINS"] = root
+hexcomb = f"{home}/.local/bin/hexcomb"
+assert "Hexcomb is in Codex now" in run(hexcomb, "--connect", "codex").stdout
+assert "is in Codex already" in run(hexcomb, "--connect").stdout
+assert "hexcomb@hexcomb" in run("codex", "plugin", "list").stdout
 comment("Why twelve?")
 waiting = lambda: json.loads(run(f"{home}/.local/bin/hexcomb", "--status").stdout)
 assert len(waiting()["comments"]) == 1, "the comment is there"
@@ -159,7 +176,8 @@ open(f"{repo}/trees.txt", "w").write("apple 12\npear 5\n")
 heard.clear()
 t = Terminal("codex", "--dangerously-bypass-hook-trust", "--dangerously-bypass-approvals-and-sandbox")
 t.wait("Codex")
-t.type("Raise the trees", "\r")
+t.type("Raise the trees")
+t.enter(lambda: heard)
 t.wait("1 change to review in 1 file")
 assert state() == ["done"], f"Hexcomb knows that Codex has finished: {state()}"
 
@@ -167,10 +185,7 @@ assert state() == ["done"], f"Hexcomb knows that Codex has finished: {state()}"
 comment("Why fourteen?", trusted=True)
 t.type("$hexc")
 time.sleep(2)
-t.type("\r", "\r")
-end = time.time() + 20
-while time.time() < end and not any("Why fourteen?" in h for h in heard):
-    t.look(0.5)
+t.enter(lambda: any("Why fourteen?" in h for h in heard))
 prompts = [m for h in heard for m in json.loads(h).get("input", []) if m.get("role") == "user"]
 print("the last prompt:", json.dumps(prompts[-1])[:300])
 assert any("Why fourteen?" in h for h in heard), "the comment came along"

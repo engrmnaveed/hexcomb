@@ -908,7 +908,14 @@ fn computer(d: &Desk, ending: &str) -> hexcomb_app::connect::Places {
     put(&home, ".local/bin/claude", &format!("#!/bin/sh\necho \"$*\" >> \"{}/log\"\n{ending}\n", home.display()));
     fs::set_permissions(home.join(".local/bin/claude"), fs::Permissions::from_mode(0o755)).unwrap();
     let at = |p: &str| home.join(p);
-    hexcomb_app::connect::Places { claude: at(".claude"), codex: at(".codex"), app: at("app"), path: false, home: home.clone() }
+    hexcomb_app::connect::Places {
+        claude: at(".claude"),
+        codex: at(".codex"),
+        app: at("app"),
+        codex_apps: vec![],
+        path: false,
+        home: home.clone(),
+    }
 }
 
 #[cfg(unix)]
@@ -962,6 +969,29 @@ fn the_plugin_is_offered_once_and_only_added_after_a_yes() {
 
 #[cfg(unix)]
 #[test]
+fn whoever_uses_both_can_choose_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = Desk::new();
+    let mut places = computer(&d, "exit 0");
+    put(&places.home, ".codex/config.toml", "");
+    put(&places.home, "ChatGPT.app/codex", &format!("#!/bin/sh\necho \"codex $*\" >> \"{}/log\"\n", places.home.display()));
+    let codex = places.home.join("ChatGPT.app/codex");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+    places.codex_apps = vec![codex];
+    d.app.places = Some(places.clone());
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.asked().contains("beside Claude and Codex?") && d.asked().contains("beside them"), "{}", d.asked());
+    let names: Vec<String> = d.app.dialog.as_ref().unwrap().buttons.iter().map(|b| b.0.clone()).collect();
+    assert_eq!(names, ["Add to Both", "Only Claude", "Only Codex", "Not Now"]);
+    d.keys("Right Right Enter");
+    let log = fs::read_to_string(places.home.join("log")).unwrap();
+    assert_eq!(log, "codex plugin marketplace add engrmnaveed/hexcomb\ncodex plugin add hexcomb@hexcomb\n");
+    assert!(d.asked().contains("trust the plugin's hooks") && !d.asked().contains("in Claude now"), "{}", d.asked());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_plugin_that_cannot_be_added_says_what_to_do() {
     let mut d = Desk::new();
     d.app.places = Some(computer(&d, "echo 'No network' >&2; exit 1"));
@@ -976,8 +1006,14 @@ fn a_plugin_that_cannot_be_added_says_what_to_do() {
     // Nobody is here who has any of these programs.
     let gone = d.top.join("nobody");
     d.keys("Enter");
-    d.app.places =
-        Some(hexcomb_app::connect::Places { claude: gone.join("a"), codex: gone.join("b"), app: gone.join("c"), path: false, home: gone });
+    d.app.places = Some(hexcomb_app::connect::Places {
+        claude: gone.join("a"),
+        codex: gone.join("b"),
+        app: gone.join("c"),
+        codex_apps: vec![],
+        path: false,
+        home: gone,
+    });
     d.app.run(Cmd::Connect);
     d.settle();
     assert!(d.note().contains("Neither Claude nor Codex"));

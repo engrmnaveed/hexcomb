@@ -311,17 +311,23 @@ impl App {
             connect::them(&self.ask_hosts),
             connect::WHY
         );
-        let d = Dialog::new(
-            format!("Use Hexcomb beside {names}?"),
-            text,
-            vec![(&*format!("Add to {names}"), Then::Connect), ("Not Now", Then::Close)],
-        );
+        let only: Vec<(String, Then)> = match self.ask_hosts.as_slice() {
+            [one] => vec![(format!("Add to {}", one.host.name()), Then::Connect(None))],
+            all => {
+                let each = all.iter().map(|f| (format!("Only {}", f.host.name()), Then::Connect(Some(f.host))));
+                std::iter::once(("Add to Both".to_string(), Then::Connect(None))).chain(each).collect()
+            }
+        };
+        let mut buttons: Vec<(&str, Then)> = only.iter().map(|(n, t)| (n.as_str(), t.clone())).collect();
+        buttons.push(("Not Now", Then::Close));
+        let d = Dialog::new(format!("Use Hexcomb beside {names}?"), text, buttons);
         // A quick Enter must not answer a question that came by itself.
         self.dialog = Some(if by_itself { d.careful() } else { d })
     }
-    pub(crate) fn connect_hosts(&mut self) {
+    pub(crate) fn connect_hosts(&mut self, only: Option<Host>) {
         let Some(p) = self.places.clone().or_else(Places::here) else { return };
-        let all = std::mem::take(&mut self.ask_hosts);
+        let mut all = std::mem::take(&mut self.ask_hosts);
+        all.retain(|f| only.is_none_or(|h| h == f.host));
         self.begin(Doing::Connect, format!("Adding Hexcomb to {}", connect::names(&all)), None);
         self.jobs.push(Job::Connect(p, all))
     }

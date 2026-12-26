@@ -1,6 +1,7 @@
 //! Things that open over the windows: text fields, lists to pick from, search in files, and questions.
 use crate::{
     Pane,
+    connect::Host,
     jobs::Act,
     keys::{Key, Press},
     menu::{self, Item},
@@ -213,11 +214,17 @@ pub enum Then {
     SaveAllAndQuit,
     Do(Act),
     Trust(bool),
-    CloseTab { id: u64, save: bool },
+    CloseTab {
+        id: u64,
+        save: bool,
+    },
     SaveAnyway(u64),
     LoadAgain(u64),
     SaveMerge(u64),
-    OwnPart { tab: u64, chunk: usize },
+    OwnPart {
+        tab: u64,
+        chunk: usize,
+    },
     Comment(Comment),
     ClearComments(String),
     MarkAll(String),
@@ -228,7 +235,8 @@ pub enum Then {
     FilterUser,
     FilterPath,
     NewBranch(Id),
-    Connect,
+    /// Adds the plugin to one program, or to all that were asked about.
+    Connect(Option<Host>),
 }
 
 /// A question, with an optional field and buttons.

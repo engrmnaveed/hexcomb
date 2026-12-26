@@ -10,7 +10,7 @@ You need Hexcomb on the same computer ([how to install it](installing.md)). From
 hexcomb --connect
 ```
 
-It uses the plugin commands of Claude and Codex, for your user account, and changes nothing before you say yes. Start a new chat afterwards. The next two parts also show how to do it by hand.
+It uses the plugin commands of Claude and Codex, for your user account, and changes nothing before you say yes. Their desktop apps bring these commands with them, so you don't need Claude Code or Codex in the terminal. If you use both, you can choose one: `hexcomb --connect claude` or `hexcomb --connect codex`. Start a new chat afterwards. The next two parts also show how to do it by hand.
 
 ## Claude Code
 

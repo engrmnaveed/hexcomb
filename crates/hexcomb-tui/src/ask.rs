@@ -4,6 +4,7 @@ use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use std::{
     io::{IsTerminal, Write},
     path::Path,
+    sync::mpsc::Receiver,
     time::Duration,
 };
 
@@ -77,35 +78,42 @@ pub fn offer(state: Option<&Path>) {
     print!("\x1b[?25h");
     println!("  {}{}You use {names}. Add Hexcomb to {}?{}", l.bold, l.honey, connect::them(&new), l.off);
     println!("  {}", connect::WHY.replace(", and your", ",\n  and your"));
-    print!(
-        "  {}Its plugin comes from Hexcomb's page on GitHub, and you can remove it at any time.{}\n\n  Press {}y{} for yes or {}n{} for no: ",
-        l.dim, l.off, l.bold, l.off, l.bold, l.off
-    );
-    let _ = std::io::stdout().flush();
-    let answer = answer();
-    println!(
-        "{}\n",
-        match answer {
-            Some(true) => "yes",
-            Some(false) => "no",
-            None => "",
+    println!("  {}Its plugin comes from Hexcomb's page on GitHub, and you can remove it at any time.{}\n", l.dim, l.off);
+    let Some(keys) = keys() else { return };
+    let mut no = false;
+    for f in &new {
+        let to = if new.len() == 1 { String::new() } else { format!("Add to {}? ", f.host.name()) };
+        print!("  {to}Press {}y{} for yes or {}n{} for no: ", l.bold, l.off, l.bold, l.off);
+        let _ = std::io::stdout().flush();
+        let answer = answer(&keys);
+        println!(
+            "{}\n",
+            if answer == Some(true) {
+                "yes"
+            } else if answer.is_some() {
+                "no"
+            } else {
+                ""
+            }
+        );
+        if answer.is_none() {
+            return;
         }
-    );
-    if answer.is_none() {
-        return;
+        let one = std::slice::from_ref(f);
+        connect::remember(state, one);
+        if answer == Some(true) {
+            add(one, &p);
+            println!()
+        }
+        no |= answer == Some(false)
     }
-    connect::remember(state, &new);
-    if answer == Some(true) {
-        add(&new, &p);
-    } else {
-        println!("  All right. If you change your mind: {}hexcomb --connect{}", l.bold, l.off)
+    if no {
+        println!("  If you change your mind: {}hexcomb --connect{}\n", l.bold, l.off)
     }
-    println!()
 }
 
 /// Waits for y or n. Nothing else is an answer.
-fn answer() -> Option<bool> {
-    let keys = keys()?;
+fn answer(keys: &Receiver<char>) -> Option<bool> {
     enable_raw_mode().ok()?;
     std::thread::sleep(EARLIER);
     while keys.try_recv().is_ok() {}
@@ -123,7 +131,7 @@ fn answer() -> Option<bool> {
 }
 /// The keys that are pressed. The script that installs Hexcomb comes through the standard input, so the terminal itself is asked.
 #[cfg(unix)]
-fn keys() -> Option<std::sync::mpsc::Receiver<char>> {
+fn keys() -> Option<Receiver<char>> {
     let mut tty = std::fs::File::open("/dev/tty").ok()?;
     let (send, keys) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -139,7 +147,7 @@ fn keys() -> Option<std::sync::mpsc::Receiver<char>> {
     Some(keys)
 }
 #[cfg(windows)]
-fn keys() -> Option<std::sync::mpsc::Receiver<char>> {
+fn keys() -> Option<Receiver<char>> {
     use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
     if !std::io::stdin().is_terminal() {
         return None;

@@ -2,7 +2,7 @@
 
 ## 0.8.3
 
-- **Hexcomb offers itself to Claude and Codex:** if you use one of them, the installer and Hexcomb ask once whether to add the plugin, and set it up when you say yes. If you say no, you find it under **File › Use Beside Claude or Codex**, or as `hexcomb --connect`
+- **Hexcomb offers itself to Claude and Codex:** if you use one of them, the installer and Hexcomb ask once whether to add the plugin, and set it up when you say yes. It is enough to have their desktop app, and if you use both, you can choose one. If you say no, you find it under **File › Use Beside Claude or Codex**, or as `hexcomb --connect`
 
 ## 0.8.2
 

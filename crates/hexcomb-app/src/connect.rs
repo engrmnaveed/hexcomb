@@ -13,8 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Where the plugins come from.
-pub const SOURCE: &str = "engrmnaveed/hexcomb";
+/// Where the plugins come from. A test can take them from a folder.
+const SOURCE: &str = "engrmnaveed/hexcomb";
 pub const GUIDE: &str = "https://github.com/engrmnaveed/hexcomb#use-it-beside-claude-or-codex";
 const PLUGIN: &str = "hexcomb@hexcomb";
 /// Getting the plugin takes seconds. Whoever has a slow line gets a few minutes.
@@ -58,6 +58,8 @@ pub struct Places {
     pub codex: PathBuf,
     /// Where Claude's desktop app keeps its own copies of Claude Code, one for each version.
     pub app: PathBuf,
+    /// Where the command can be that OpenAI's desktop app has for Codex.
+    pub codex_apps: Vec<PathBuf>,
     /// Whether the PATH counts as well.
     pub path: bool,
 }
@@ -72,7 +74,19 @@ impl Places {
         } else {
             set("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"))
         };
+        let codex_apps = if cfg!(target_os = "macos") {
+            // The app was called Codex at first, and its command has moved once.
+            let apps = [PathBuf::from("/Applications"), home.join("Applications")];
+            let apps = apps.iter().flat_map(|d| ["ChatGPT.app", "Codex.app"].map(|a| d.join(a).join("Contents/Resources")));
+            apps.flat_map(|r| [r.join("codex-cli/bin/codex"), r.join("codex")]).collect()
+        } else if cfg!(windows) {
+            let own = set("LOCALAPPDATA").map(|d| d.join("Programs/OpenAI/Codex/bin/codex.exe"));
+            set("CODEX_CLI_PATH").into_iter().chain(own).collect()
+        } else {
+            vec![]
+        };
         Some(Places {
+            codex_apps,
             claude: set("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: set("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             app: data.join("Claude/claude-code"),
@@ -120,10 +134,12 @@ fn program(host: Host, p: &Places) -> Option<PathBuf> {
     // An app that wasn't started from a terminal doesn't always know the whole PATH.
     let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(&file));
     let first = p.path.then(|| on_the_computer(&name)).flatten();
-    first
-        .or_else(|| own.into_iter().find(|f| f.is_file()))
-        .or_else(|| usual.into_iter().find(|f| p.path && f.is_file()))
-        .or_else(|| (host == Host::Claude).then(|| from_the_app(&p.app, &file)).flatten())
+    first.or_else(|| own.into_iter().find(|f| f.is_file())).or_else(|| usual.into_iter().find(|f| p.path && f.is_file())).or_else(|| {
+        match host {
+            Host::Claude => from_the_app(&p.app, &file),
+            Host::Codex => p.codex_apps.iter().find(|f| f.is_file()).cloned(),
+        }
+    })
 }
 /// The newest copy of Claude Code that the desktop app has.
 fn from_the_app(app: &Path, file: &str) -> Option<PathBuf> {
@@ -144,7 +160,8 @@ pub fn add(f: &Found, p: &Places) -> Result<(), String> {
     let program = f.program.as_ref().ok_or_else(|| format!("{}'s own command for plugins wasn't found", f.host.name()))?;
     let run = |args: &[&str]| run(program, args, &p.home);
     // It may be known already, and that is no reason to stop.
-    let known = run(&["plugin", "marketplace", "add", SOURCE]);
+    let source = env::var("HEXCOMB_PLUGINS").unwrap_or_else(|_| SOURCE.into());
+    let known = run(&["plugin", "marketplace", "add", &source]);
     let done = run(&["plugin", if f.host == Host::Claude { "install" } else { "add" }, PLUGIN]);
     done.map_err(|e| known.err().unwrap_or(e))
 }
@@ -233,7 +250,8 @@ mod tests {
         let home = env::temp_dir().join(format!("hexcomb-connect-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
-        Desk(Places { claude: home.join(".claude"), codex: home.join(".codex"), app: home.join("app"), path: false, home })
+        let codex_apps = vec![home.join("Old.app/codex"), home.join("New.app/codex")];
+        Desk(Places { claude: home.join(".claude"), codex: home.join(".codex"), app: home.join("app"), codex_apps, path: false, home })
     }
     fn put(p: PathBuf, text: &str) -> PathBuf {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -248,6 +266,8 @@ mod tests {
         assert_eq!(look(p), []);
         put(p.codex.join("config.toml"), "model = \"x\"\n");
         assert_eq!(look(p), [Found { host: Host::Codex, program: None, added: false }]);
+        let app = put(p.home.join("New.app/codex"), "");
+        assert_eq!(look(p)[0].program, Some(app), "many people only have the desktop app");
         put(p.codex.join("config.toml"), "model = \"x\"\n\n[plugins.\"hexcomb@hexcomb\"]\nenabled = true\n");
         assert!(look(p)[0].added);
         // The newest copy counts, and 2.1.10 is newer than 2.1.9. Other files beside them don't matter.
