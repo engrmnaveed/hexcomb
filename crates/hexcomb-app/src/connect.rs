@@ -43,7 +43,7 @@ impl Host {
                 "Start a new chat in Claude. When there is something to review, a line above the prompt says so. /hexcomb opens Hexcomb at any time."
             }
             Host::Codex => {
-                "Start a new chat in Codex. It asks you once to trust the plugin's hooks, under Settings › Hooks or with /hooks. $hexcomb hands over your comments."
+                "Codex runs nothing from a plugin before you allow it, so two steps are left:\n1. Quit ChatGPT completely and open it again.\n2. In a new chat, choose Review hooks, or open Settings › Hooks, and trust Hexcomb. In a terminal, Codex asks when it starts.\nThen a note says when there is something to review, and $hexcomb hands over your comments."
             }
         }
     }
@@ -104,11 +104,16 @@ pub struct Found {
     pub program: Option<PathBuf>,
     /// The plugin is there already.
     pub added: bool,
+    /// The user has allowed it to run. Codex asks for that separately, and is quiet about it in its app.
+    pub allowed: bool,
 }
 
 /// The programs that somebody uses here.
 pub fn look(p: &Places) -> Vec<Found> {
-    let all = Host::ALL.into_iter().map(|host| (Found { host, program: program(host, p), added: added(host, p) }, settings(host, p)));
+    let all = Host::ALL.into_iter().map(|host| {
+        let (added, allowed) = added(host, p);
+        (Found { host, program: program(host, p), added, allowed }, settings(host, p))
+    });
     all.filter(|(f, s)| f.program.is_some() || s.is_dir()).map(|f| f.0).collect()
 }
 fn settings(host: Host, p: &Places) -> &Path {
@@ -117,14 +122,21 @@ fn settings(host: Host, p: &Places) -> &Path {
         Host::Codex => &p.codex,
     }
 }
-fn added(host: Host, p: &Places) -> bool {
+/// Whether the plugin is there, and whether it may run.
+fn added(host: Host, p: &Places) -> (bool, bool) {
     let read = |name: &str| fs::read_to_string(settings(host, p).join(name)).unwrap_or_default();
     match host {
         Host::Claude => {
             let all: serde_json::Value = serde_json::from_str(&read("settings.json")).unwrap_or_default();
-            all["enabledPlugins"].as_object().is_some_and(|o| o.iter().any(|(k, v)| k.starts_with("hexcomb@") && *v != false))
+            let there = all["enabledPlugins"].as_object().is_some_and(|o| o.iter().any(|(k, v)| k.starts_with("hexcomb@") && *v != false));
+            (there, there)
         }
-        Host::Codex => read("config.toml").lines().any(|l| l.trim_start().starts_with("[plugins.\"hexcomb@")),
+        Host::Codex => {
+            let text = read("config.toml");
+            let has = |start: &str| text.lines().any(|l| l.trim_start().starts_with(start));
+            let there = has("[plugins.\"hexcomb@");
+            (there, there && has("[hooks.state.\"hexcomb@"))
+        }
     }
 }
 fn program(host: Host, p: &Places) -> Option<PathBuf> {
@@ -164,6 +176,11 @@ pub fn add(f: &Found, p: &Places) -> Result<(), String> {
     let known = run(&["plugin", "marketplace", "add", &source]);
     let done = run(&["plugin", if f.host == Host::Claude { "install" } else { "add" }, PLUGIN]);
     done.map_err(|e| known.err().unwrap_or(e))
+}
+/// Takes the plugin out again.
+pub fn remove(f: &Found, p: &Places) -> Result<(), String> {
+    let program = f.program.as_ref().ok_or_else(|| format!("{}'s own command for plugins wasn't found", f.host.name()))?;
+    run(program, &["plugin", if f.host == Host::Claude { "uninstall" } else { "remove" }, PLUGIN], &p.home)
 }
 fn run(program: &Path, args: &[&str], home: &Path) -> Result<(), String> {
     let mut c = Command::new(program);
@@ -265,17 +282,22 @@ mod tests {
         let p = &d.0;
         assert_eq!(look(p), []);
         put(p.codex.join("config.toml"), "model = \"x\"\n");
-        assert_eq!(look(p), [Found { host: Host::Codex, program: None, added: false }]);
+        assert_eq!(look(p), [Found { host: Host::Codex, program: None, added: false, allowed: false }]);
         let app = put(p.home.join("New.app/codex"), "");
         assert_eq!(look(p)[0].program, Some(app), "many people only have the desktop app");
         put(p.codex.join("config.toml"), "model = \"x\"\n\n[plugins.\"hexcomb@hexcomb\"]\nenabled = true\n");
-        assert!(look(p)[0].added);
+        assert!(look(p)[0].added && !look(p)[0].allowed, "Codex doesn't run it yet");
+        put(
+            p.codex.join("config.toml"),
+            "[plugins.\"hexcomb@hexcomb\"]\nenabled = true\n\n[hooks.state.\"hexcomb@hexcomb:hooks/hooks.json:stop:0:0\"]\ntrusted_hash = \"x\"\n",
+        );
+        assert!(look(p)[0].allowed);
         // The newest copy counts, and 2.1.10 is newer than 2.1.9. Other files beside them don't matter.
         let file = format!("claude{}", env::consts::EXE_SUFFIX);
         put(p.app.join("2.1.9/ab/claude.app/Contents/MacOS").join(&file), "");
         let new = put(p.app.join("2.1.10/cd/claude.app/Contents/MacOS").join(&file), "");
         put(p.app.join("predownload-version"), "2.1.11");
-        assert_eq!(look(p)[0], Found { host: Host::Claude, program: Some(new), added: false });
+        assert_eq!(look(p)[0], Found { host: Host::Claude, program: Some(new), added: false, allowed: false });
         let own = put(p.home.join(".local/bin").join(&file), "");
         assert_eq!(look(p)[0].program, Some(own), "the user's own comes first");
         for (text, there) in [
@@ -310,5 +332,7 @@ mod tests {
         let e = add(&all[1], p).unwrap_err();
         assert!(e.starts_with("No network") && !e.contains('\x1b'), "{e}");
         assert!(add(&Found { program: None, ..all[0].clone() }, p).is_err());
+        assert_eq!(remove(&all[0], p), Ok(()));
+        assert!(fs::read_to_string(p.home.join("log")).unwrap().ends_with("|plugin uninstall hexcomb@hexcomb|0\n"));
     }
 }

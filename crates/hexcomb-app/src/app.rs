@@ -178,7 +178,7 @@ pub struct App {
     /// Open the first change to review in this folder as soon as it is known.
     pub(crate) beside: bool,
     asked_trust: bool,
-    /// Where to look for the programs of agents. `None` if nobody should be asked about them.
+    /// Where to look for the programs of agents. Only the real program sets this, so no test can reach what the user has.
     pub places: Option<Places>,
     /// The programs without the plugin that the user will be asked about at a quiet moment.
     pub(crate) ask_hosts: Vec<Found>,

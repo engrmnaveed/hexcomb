@@ -15,6 +15,7 @@ Inside, press Ctrl+N to move around, then M for the menu. Ctrl+Q quits.
   -V, --version    Show the version
 
   --connect [claude|codex]    Use Hexcomb beside Claude and Codex: adds its plugin to them
+  --disconnect [claude|codex] Take the plugin out again
 
 For other programs, such as a plugin for a coding agent:
 
@@ -52,9 +53,11 @@ fn main() {
     if take(&mut args, &["--offer"]) {
         return ask::offer(hexcomb_tui::state_folder().as_deref());
     }
-    if take(&mut args, &["--connect"]) {
-        let only = args.first().map(|a| Host::parse(a).unwrap_or_else(|| fail("--connect knows claude and codex")));
-        std::process::exit(i32::from(!ask::connect(only)));
+    for (name, act) in [("--connect", ask::connect as fn(Option<Host>) -> bool), ("--disconnect", ask::disconnect)] {
+        if take(&mut args, &[name]) {
+            let only = args.first().map(|a| Host::parse(a).unwrap_or_else(|| fail(&format!("{name} knows claude and codex"))));
+            std::process::exit(i32::from(!act(only)));
+        }
     }
     if take(&mut args, &["-V", "--version"]) {
         return println!("hexcomb {}", env!("CARGO_PKG_VERSION"));

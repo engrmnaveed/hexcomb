@@ -242,8 +242,8 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
         app.say(p)
     }
     // Whoever comes from an agent's program has the plugin already.
+    app.places = connect::Places::here();
     if !matches!(start, Start::Review(Some(_))) {
-        app.places = connect::Places::here();
         app.find_hosts(false)
     }
     match start {

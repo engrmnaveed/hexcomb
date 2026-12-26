@@ -143,6 +143,8 @@ function Install-Hexcomb {
         if ($Uninstall) {
             if ($ours) { Remove-Item $short }
             if (Test-Path $exe) {
+                # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
+                try { if (((& $exe --help) -join ' ') -match '--disconnect') { & $exe --disconnect } } catch { }
                 Remove-Item $exe
                 Write-Done "Removed Hexcomb from $To" '' "Removed $exe"
                 if (-not (Get-ChildItem $To -Force)) { Remove-Item $To }

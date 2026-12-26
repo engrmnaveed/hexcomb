@@ -63,7 +63,7 @@ With the plugin, the Review window shows what each Claude is doing, in every wor
 To remove it:
 
 ```bash
-claude plugin uninstall hexcomb
+hexcomb --disconnect claude
 ```
 
 ## Codex
@@ -78,7 +78,7 @@ codex plugin marketplace add engrmnaveed/hexcomb
 codex plugin add hexcomb@hexcomb
 ```
 
-Codex runs a plugin's hooks only after you have looked at them and trusted them: in the desktop app under **Settings › Hooks**, in a terminal with `/hooks`. After an update that changes them, it asks again.
+Codex runs a plugin's hooks only after you have looked at them and trusted them. Quit ChatGPT completely and open it again first, so that it knows the plugin. Then choose **Review hooks** in a new chat, or open **Settings › Hooks**. In a terminal, Codex asks when it starts, or use `/hooks`. After an update that changes them, it asks again. If you aren't sure whether Codex may run them, `hexcomb --connect` tells you.
 
 ### In the desktop app
 
@@ -109,7 +109,7 @@ The Review window shows for Codex, too, whether it is working or waits for you.
 To remove it:
 
 ```bash
-codex plugin remove hexcomb@hexcomb
+hexcomb --disconnect codex
 ```
 
 ## Any other agent

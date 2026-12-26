@@ -42,7 +42,10 @@ If you use one of them, Hexcomb asks once whether to add the plugin: at the end 
 hexcomb --connect
 ```
 
-Then start a new chat. Codex asks you once to trust the plugin's hooks.
+Then start a new chat in Claude. **Codex needs two more steps,** because it runs nothing from a plugin before you allow it:
+
+1. Quit ChatGPT completely and open it again.
+2. In a new chat, choose **Review hooks**, or open **Settings › Hooks**, and trust Hexcomb. In a terminal, Codex asks when it starts.
 
 <details>
 <summary><b>Adding the plugin by hand</b></summary>

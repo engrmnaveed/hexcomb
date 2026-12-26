@@ -45,7 +45,23 @@ pub fn connect(only: Option<Host>) -> bool {
     if !there.is_empty() {
         println!("  Hexcomb is in {} already.", connect::names(&there))
     }
+    for f in there.iter().filter(|f| !f.allowed) {
+        println!("\n  {}", f.host.next().replace('\n', "\n  "))
+    }
     add(&new, &p)
+}
+/// Takes the plugin out again. Nothing to take out is fine.
+pub fn disconnect(only: Option<Host>) -> bool {
+    let Some(p) = Places::here() else { return true };
+    let l = look();
+    connect::look(&p).iter().filter(|f| f.added && only.is_none_or(|h| h == f.host)).fold(true, |good, f| {
+        let done = connect::remove(f, &p);
+        match &done {
+            Ok(()) => println!("  {}✓{} Hexcomb is no longer in {}", l.green, l.off, f.host.name()),
+            Err(e) => println!("  {}!{} It could not be taken out of {}: {e}", l.honey, l.off, f.host.name()),
+        }
+        good && done.is_ok()
+    })
 }
 fn add(all: &[Found], p: &Places) -> bool {
     let l = look();
@@ -54,7 +70,7 @@ fn add(all: &[Found], p: &Places) -> bool {
         println!("  {}Adding Hexcomb to {name}…{}", l.dim, l.off);
         match connect::add(f, p) {
             Ok(()) => {
-                println!("  {}✓{} Hexcomb is in {name} now\n    {}", l.green, l.off, f.host.next());
+                println!("  {}✓{} Hexcomb is in {name} now\n\n  {}", l.green, l.off, f.host.next().replace('\n', "\n  "));
                 good
             }
             Err(e) => {

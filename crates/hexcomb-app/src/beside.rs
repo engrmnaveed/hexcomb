@@ -3,7 +3,7 @@
 //! Nothing here knows any agent. A plugin for one asks with `hexcomb --status` and passes the comments on. docs/beside-your-agent.md has the rest.
 use crate::{
     App, Dialog, Left, Mode, Pane, Then,
-    connect::{self, Found, GUIDE, Host, Places},
+    connect::{self, Found, GUIDE, Host},
     jobs::{Bench, Job, Work},
     keys::{Keymap, Terminal},
     tasks::Doing,
@@ -272,7 +272,7 @@ impl App {
     // ---- The plugin ---------------------------------------------------------------------------------------------
     /// Looks which agents' programs are here. `wanted` if the user asked for it.
     pub fn find_hosts(&mut self, wanted: bool) {
-        match self.places.clone().or_else(|| wanted.then(Places::here).flatten()) {
+        match self.places.clone() {
             Some(p) => self.jobs.push(Job::Hosts(p, wanted)),
             None if wanted => self.say(format!("There is no home folder to look in. By hand: {GUIDE}")),
             None => {}
@@ -280,6 +280,7 @@ impl App {
     }
     pub(crate) fn found_hosts(&mut self, all: Vec<Found>, wanted: bool) {
         let there = connect::names(&all);
+        let silent = all.iter().find(|f| f.added && !f.allowed).map(|f| f.host);
         let without: Vec<Found> = all.into_iter().filter(|f| !f.added).collect();
         if !wanted {
             self.ask_hosts = without.into_iter().filter(|f| !self.asked_hosts.iter().any(|a| a == f.host.name())).collect();
@@ -287,6 +288,11 @@ impl App {
         }
         if there.is_empty() {
             return self.say(format!("Neither Claude nor Codex was found on this computer. By hand: {GUIDE}"));
+        }
+        if let (true, Some(h)) = (without.is_empty(), silent) {
+            let title = format!("{} doesn't run the plugin yet", h.name());
+            self.dialog = Some(Dialog::new(title, format!("Hexcomb is in {} already. {}", h.name(), h.next()), vec![("OK", Then::Close)]));
+            return;
         }
         if without.is_empty() {
             return self.say(format!("Hexcomb is in {there} already. Start a new chat there if you don't see it"));
@@ -325,7 +331,7 @@ impl App {
         self.dialog = Some(if by_itself { d.careful() } else { d })
     }
     pub(crate) fn connect_hosts(&mut self, only: Option<Host>) {
-        let Some(p) = self.places.clone().or_else(Places::here) else { return };
+        let Some(p) = self.places.clone() else { return };
         let mut all = std::mem::take(&mut self.ask_hosts);
         all.retain(|f| only.is_none_or(|h| h == f.host));
         self.begin(Doing::Connect, format!("Adding Hexcomb to {}", connect::names(&all)), None);

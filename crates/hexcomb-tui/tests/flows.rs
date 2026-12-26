@@ -965,6 +965,21 @@ fn the_plugin_is_offered_once_and_only_added_after_a_yes() {
     d.app.run(Cmd::Connect);
     d.settle();
     assert!(d.app.dialog.is_none() && d.note().contains("in Claude already"), "{}", d.note());
+    // Codex has it as well, but the user hasn't allowed it there, and Codex doesn't say so.
+    put(&places.home, ".codex/config.toml", "[plugins.\"hexcomb@hexcomb\"]\nenabled = true\n");
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.asked().contains("Codex doesn't run the plugin yet") && d.asked().contains("Settings › Hooks"), "{}", d.asked());
+}
+
+/// Whatever a test does, and whichever keys it presses, it must never find the programs of the person who runs it.
+#[test]
+fn no_test_reaches_the_users_own_programs() {
+    let mut d = Desk::new();
+    assert!(d.app.places.is_none());
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.app.dialog.is_none() && d.note().contains("no home folder"), "{}", d.note());
 }
 
 #[cfg(unix)]
@@ -987,7 +1002,7 @@ fn whoever_uses_both_can_choose_one() {
     d.keys("Right Right Enter");
     let log = fs::read_to_string(places.home.join("log")).unwrap();
     assert_eq!(log, "codex plugin marketplace add engrmnaveed/hexcomb\ncodex plugin add hexcomb@hexcomb\n");
-    assert!(d.asked().contains("trust the plugin's hooks") && !d.asked().contains("in Claude now"), "{}", d.asked());
+    assert!(d.asked().contains("trust Hexcomb") && !d.asked().contains("in Claude now"), "{}", d.asked());
 }
 
 #[cfg(unix)]

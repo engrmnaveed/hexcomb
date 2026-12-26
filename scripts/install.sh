@@ -228,6 +228,8 @@ add_short_name() {
 uninstall() {
     if short_is_ours; then rm -f "$to/hxc"; fi
     if [ -f "$to/hexcomb" ]; then
+        # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
+        if "$to/hexcomb" --help 2>/dev/null | grep -q -- --disconnect; then "$to/hexcomb" --disconnect </dev/null || :; fi
         rm -f "$to/hexcomb"
         did "Removed Hexcomb from $(short "$to")" '' "Removed $to/hexcomb"
     else
