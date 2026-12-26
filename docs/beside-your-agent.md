@@ -6,7 +6,11 @@ Hexcomb is not an agent and has no chat. It is where you check what an agent did
 
 You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin.
 
-In the desktop app, click **+** next to the prompt, then **Plugins** and **Add marketplace**. Enter `engrmnaveed/hexcomb` and add the plugin **hexcomb**.
+In the desktop app:
+
+1. Click **+** next to the prompt and choose **Add plugins**. If you see **Plugins** instead, choose that and then **Browse plugins**.
+2. Add the marketplace `engrmnaveed/hexcomb`.
+3. Install **hexcomb** for your user account, so that it works in all your projects, and start a new chat.
 
 In a terminal:
 

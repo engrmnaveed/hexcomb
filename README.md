@@ -28,7 +28,47 @@ hxc
 
 That is short for `hexcomb`, which works too. The first time, it asks whether you trust the project.
 
+**Do you use Claude or Codex?** [Add Hexcomb to it](#use-it-beside-claude-or-codex), so that it opens beside the chat.
+
 It needs no sudo and no administrator rights. [Other ways to install, updating and removing](#more-about-installing)
+
+## Use it beside Claude or Codex
+
+With its plugin, Hexcomb tells you when your agent has changed something, opens next to the chat, and hands your comments back. Install Hexcomb first, then add the plugin once.
+
+**In the Claude desktop app:**
+
+1. Click **+** next to the prompt and choose **Add plugins**. If you see **Plugins** instead, choose that and then **Browse plugins**.
+2. Add the marketplace `engrmnaveed/hexcomb`.
+3. Install **hexcomb** for your user account, and start a new chat.
+
+**With Claude Code in a terminal:**
+
+```bash
+claude plugin install hexcomb --marketplace engrmnaveed/hexcomb
+```
+
+**With Codex:**
+
+```bash
+codex plugin marketplace add engrmnaveed/hexcomb
+```
+
+```bash
+codex plugin add hexcomb@hexcomb
+```
+
+Codex then asks you once to trust the plugin's hooks.
+
+**From then on,** a line in the chat says when there are changes to review.
+
+| | Claude | Codex |
+|---|---|---|
+| **Open Hexcomb** | **Review in Hexcomb** above the prompt, or `/hexcomb` | `hexcomb --review --from Codex` in the chat's terminal |
+| **Comment on a line** | **C** in Hexcomb | **C** in Hexcomb |
+| **Hand your comments over** | **Send to Claude** above the prompt | Type `$hexcomb` |
+
+[The guide](docs/beside-your-agent.md) has the details, and says what the plugins do on your computer.
 
 ## See it work
 
@@ -60,7 +100,7 @@ If an agent edits something you already approved, only that change comes back.
 <td width="50%" valign="top">
 <img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
 <br><br><b>Send comments back</b><br>
-Write them on a line, then hand them all to your agent. <a href="docs/beside-your-agent.md">With Claude Code and Codex</a>, Hexcomb opens beside the chat, and your comments get there without copying.
+Write them on a line, then hand them all to your agent. <a href="#use-it-beside-claude-or-codex">With Claude and Codex</a>, they get there without copying.
 <br><br>
 </td>
 <td width="50%" valign="top">
