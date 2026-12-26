@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- **Command on a Mac:** in Ghostty and kitty, Hexcomb now shows and uses Cmd for every key that the terminal passes on, such as **Cmd+S** and **Cmd+X**. Most other terminals keep Cmd for themselves, so Hexcomb shows Ctrl there, and **F1** says why
+
 ## 0.8.3
 
 - **Hexcomb offers itself to Claude and Codex:** if you use one of them, the installer and Hexcomb ask once whether to add the plugin, and set it up when you say yes. It is enough to have their desktop app, and if you use both, you can choose one. If you say no, you find it under **File › Use Beside Claude or Codex**, or as `hexcomb --connect`. `hexcomb --disconnect` takes the plugin out again, and so does uninstalling Hexcomb

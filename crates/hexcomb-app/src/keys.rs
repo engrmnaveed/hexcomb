@@ -89,6 +89,8 @@ pub struct Terminal {
     /// It tells every key combination apart (the kitty keyboard protocol).
     pub every_key: bool,
     pub mac: bool,
+    /// It passes the Command key of a Mac on, except for the keys it uses itself. Most keep all of them.
+    pub command: bool,
     /// Hexcomb runs inside zellij, which keeps some Ctrl keys for itself.
     pub zellij: bool,
     /// The same for tmux, which starts its own commands with Ctrl+B.
@@ -140,6 +142,16 @@ impl Terminal {
             Key::Tab => !p.ctrl && !p.alt,
             _ => true,
         }
+    }
+}
+
+/// Whether macOS, Ghostty or kitty uses this key itself when it is pressed with Command instead of Ctrl, as they come.
+fn kept_with_command(p: Press) -> bool {
+    match p.key {
+        Key::Char(c) if p.shift => "adfgimpqtvwz[]/345".contains(c),
+        Key::Char(c) => "acdefghjklmnqrtvwz,+-=[]` 0123456789".contains(c),
+        Key::F(n) => !matches!(n, 4 | 12),
+        _ => true,
     }
 }
 
@@ -269,9 +281,16 @@ commands! {
     FilterClear "Show Everything Again" Work []
 }
 
+struct Shortcut {
+    press: Press,
+    name: String,
+    /// The same with Command, for a Mac.
+    command: String,
+}
+
 /// Which keys run which action.
 pub struct Keymap {
-    keys: HashMap<Cmd, Vec<(Press, String)>>,
+    keys: HashMap<Cmd, Vec<Shortcut>>,
     by_press: HashMap<(Scope, Press), Cmd>,
 }
 
@@ -294,7 +313,7 @@ impl Keymap {
                 match Press::parse(&n) {
                     Some(p) => {
                         m.by_press.insert((c.scope(), p), *c);
-                        list.push((p, n))
+                        list.push(Shortcut { press: p, command: n.replacen("Ctrl+", "Cmd+", 1), name: n })
                     }
                     None => bad.push(format!("“{n}” is not a key")),
                 }
@@ -309,10 +328,20 @@ impl Keymap {
     }
     /// The first key for an action that this terminal can deliver.
     pub fn shown(&self, c: Cmd, t: &Terminal) -> Option<&str> {
-        self.keys[&c].iter().find(|k| t.passes(k.0)).map(|k| k.1.as_str())
+        self.arriving(c, t).next()
     }
-    pub fn all(&self, c: Cmd) -> &[(Press, String)] {
-        &self.keys[&c]
+    /// All keys for an action that this terminal can deliver, as they should be written on this computer.
+    pub fn arriving(&self, c: Cmd, t: &Terminal) -> impl Iterator<Item = &str> {
+        self.keys[&c].iter().filter(|k| t.passes(k.press)).map(move |k| {
+            // Every Mac terminal pastes with Cmd+V by itself, and the text then arrives here.
+            let pastes = t.mac && c == Cmd::Paste && k.press == Press { ctrl: true, ..Key::Char('v').into() };
+            let command = pastes || t.command && k.press.ctrl && !kept_with_command(k.press);
+            if command { k.command.as_str() } else { k.name.as_str() }
+        })
+    }
+    /// Whether an action has keys that this terminal can't deliver.
+    pub fn some_missing(&self, c: Cmd, t: &Terminal) -> bool {
+        self.keys[&c].iter().any(|k| !t.passes(k.press))
     }
 }
 
@@ -358,6 +387,24 @@ mod tests {
         let windows = Terminal { windows_terminal: true, ..new.clone() };
         assert_eq!((k.shown(Cmd::Context, &windows), k.shown(Cmd::GoToFile, &windows)), (Some("Shift+F10"), Some("Ctrl+P")));
         assert_eq!((k.shown(Cmd::Menu, &windows), k.shown(Cmd::NextTab, &windows)), (Some("Ctrl+M"), Some("Ctrl+Page Down")));
+    }
+    #[test]
+    fn a_mac_shows_command_only_where_it_arrives() {
+        let k = Keymap::default();
+        let apple = Terminal { mac: true, ..Terminal::default() };
+        let ghostty = Terminal { every_key: true, command: true, ..apple.clone() };
+        let shown = |t: &Terminal| {
+            [Cmd::Save, Cmd::Cut, Cmd::Paste, Cmd::Copy, Cmd::Structure, Cmd::Quit].map(|c| k.shown(c, t).unwrap().to_string())
+        };
+        assert_eq!(shown(&apple), ["Ctrl+S", "Ctrl+X", "Cmd+V", "Ctrl+C", "Ctrl+F12", "Ctrl+Q"]);
+        assert_eq!(shown(&ghostty), ["Cmd+S", "Cmd+X", "Cmd+V", "Ctrl+C", "Cmd+F12", "Ctrl+Q"]);
+        assert_eq!(k.shown(Cmd::Paste, &Terminal::default()), Some("Ctrl+V"));
+        // What is shown with Command must run the same action.
+        for c in Cmd::ALL {
+            for name in k.arriving(*c, &ghostty) {
+                assert_eq!(k.find(c.scope(), Press::parse(name).unwrap()), Some(*c), "{name}");
+            }
+        }
     }
     #[test]
     fn users_can_choose_their_own_keys() {

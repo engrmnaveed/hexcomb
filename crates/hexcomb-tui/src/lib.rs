@@ -94,6 +94,12 @@ pub fn translate(k: KeyEvent, every_key: bool) -> Option<Press> {
     Some(Press { key, ctrl, alt, shift })
 }
 
+/// Whether this terminal passes the Command key on without being set up for it. VS Code and iTerm2 keep it, although they
+/// can tell every other key apart.
+fn passes_command(var: impl Fn(&str) -> Option<String>) -> bool {
+    var("TERM_PROGRAM").is_some_and(|p| p == "ghostty") || var("TERM").is_some_and(|t| t == "xterm-kitty")
+}
+
 /// Turns a terminal's mouse event into ours.
 pub fn point(m: MouseEvent) -> Option<Mouse> {
     // On a Mac, Ctrl with a click means the right button. Elsewhere it follows a name, as Alt does everywhere.
@@ -227,11 +233,14 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
         let _ = execute!(io::stdout(), EnableBracketedPaste);
     }
     let (keymap, bad) = own_keys();
+    let (zellij, tmux) = (std::env::var_os("ZELLIJ").is_some(), std::env::var_os("TMUX").is_some());
+    let mac = cfg!(target_os = "macos");
     let terminal = Terminal {
         every_key,
-        mac: cfg!(target_os = "macos"),
-        zellij: std::env::var_os("ZELLIJ").is_some(),
-        tmux: std::env::var_os("TMUX").is_some(),
+        mac,
+        command: mac && extended && !zellij && !tmux && passes_command(|n| std::env::var(n).ok()),
+        zellij,
+        tmux,
         windows_terminal: std::env::var_os("WT_SESSION").is_some(),
     };
     let mut app = App::new(root.clone(), repo.clone(), state_folder(), terminal, keymap);
