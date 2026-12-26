@@ -62,7 +62,7 @@ set_up_display() {
 # The name at the top.
 heading() {
     "$rich" || return 0
-    printf '\n  %s%s%s %sHexcomb%s\n  %sReview your coding agents'"'"' work, right in the terminal%s\n\n' \
+    printf '\n  %s%s%s %sHexcomb%s\n  %sReview your coding agents'"'"' work, without leaving the chat%s\n\n' \
         "$honey" "$logo" "$off" "$bold" "$off" "$dim" "$off"
 }
 # Something is done. $1 is for the display, with $2 in a quieter colour behind it, and $3 is the plain line, if there is one.

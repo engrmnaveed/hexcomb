@@ -83,11 +83,12 @@ Big pages can use the idea too: ink on the left, honey on the right, a narrow ga
 ## Words
 
 - **The name** is Hexcomb in a sentence. It is all lowercase only in the logo and as a command: `hexcomb`, or `hxc` for short.
-- **The promise:** Review what your coding agents did, and land it, without leaving the terminal.
+- **The promise:** Review what your coding agents did, and land it, without leaving the chat.
+- **The line below it:** Beside Claude and Codex, in their desktop apps or in any terminal. Use it wherever there is room. "The chat" is where people talk to an agent, in an app or in a terminal.
 - **Keyboard and mouse:** everything works with the keyboard alone. If there is a mouse, it works too, and adds something. Never suggest that something needs one.
 - **Systems:** always name all three: macOS, Linux and Windows. Give each command its own box, so it is easy to copy.
 - **Not a full IDE yet.** Say what it does today, and that an IDE is where it is heading.
-- **Our own identity.** Never use another product's name, logo, colours or style to describe the brand.
+- **Our own identity.** Never use another product's name, logo, colours or style to describe the brand. Claude and Codex may be named where it says what Hexcomb works with, but not in the promise.
 - Plain, short sentences. No claims we haven't measured.
 
 ## Pictures

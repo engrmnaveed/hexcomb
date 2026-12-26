@@ -272,7 +272,7 @@ function Install-Hexcomb {
     if ($rich) {
         Write-Host "`n  $($sign.Logo) " -ForegroundColor Yellow -NoNewline
         Write-Host 'Hexcomb'
-        Write-Host "  Review your coding agents' work, right in the terminal`n" -ForegroundColor DarkGray
+        Write-Host "  Review your coding agents' work, without leaving the chat`n" -ForegroundColor DarkGray
         if (-not $forced) { [Console]::CursorVisible = $false }
     }
     try { Invoke-Install }

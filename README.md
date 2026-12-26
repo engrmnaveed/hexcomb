@@ -1,10 +1,10 @@
 <p>
-<img src="docs/images/readme/hero.png" alt="Hexcomb. Review what your coding agents did, and land it, without leaving the terminal." width="100%">
+<img src="docs/images/readme/hero.png" alt="Hexcomb. Review what your coding agents did, and land it, without leaving the chat. Beside Claude and Codex, in their desktop apps or in any terminal." width="100%">
 </p>
 
 [![Version](https://img.shields.io/github/v/release/engrmnaveed/hexcomb?label=version&style=flat-square&labelColor=101114&color=f5b83d)](https://github.com/engrmnaveed/hexcomb/releases/latest) [![Runs on macOS, Linux and Windows](https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](#what-you-need) [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](LICENSE)
 
-Hexcomb brings side-by-side diffs, a branch graph and history to your terminal, across all of your agents' work at once. **Everything works with the keyboard alone.** If you have a mouse, it works too, and makes some things quicker.
+Hexcomb brings side-by-side diffs, a branch graph and history to wherever you talk to your agents: beside the chat in the desktop apps of Claude and Codex, or in any terminal. It covers all of your agents' work at once. **Everything works with the keyboard alone.** If you have a mouse, it works too, and makes some things quicker.
 
 ## Install
 

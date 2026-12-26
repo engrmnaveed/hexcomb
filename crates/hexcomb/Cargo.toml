@@ -1,6 +1,6 @@
 [package]
 name = "hexcomb"
-description = "Review what your coding agents did, and land it, without leaving the terminal"
+description = "Review what your coding agents did, and land it, without leaving the chat"
 keywords = ["git", "code-review", "tui", "diff", "agents"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "../../README.md"
