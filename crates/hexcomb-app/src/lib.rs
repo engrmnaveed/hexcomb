@@ -6,6 +6,7 @@ mod app;
 pub mod beside;
 mod commit;
 mod conflicts;
+pub mod connect;
 pub mod disk;
 pub mod fetch;
 mod inplace;

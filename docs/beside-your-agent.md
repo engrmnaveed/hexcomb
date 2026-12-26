@@ -2,11 +2,19 @@
 
 Hexcomb is not an agent and has no chat. It is where you check what an agent did, next to the chat you already use.
 
+## Adding the plugin
+
+You need Hexcomb on the same computer ([how to install it](installing.md)). From 0.8.3 on, it adds its plugin itself: if you use Claude or Codex, it asks once, at the end of installing or when you first use it. At any other time, choose **File › Use Beside Claude or Codex**, or run this:
+
+```bash
+hexcomb --connect
+```
+
+It uses the plugin commands of Claude and Codex, for your user account, and changes nothing before you say yes. Start a new chat afterwards. The next two parts also show how to do it by hand.
+
 ## Claude Code
 
-You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin.
-
-In the desktop app:
+By hand, in the desktop app:
 
 1. Click **+** next to the prompt and choose **Add plugins**. If you see **Plugins** instead, choose that and then **Browse plugins**.
 2. Add the marketplace `engrmnaveed/hexcomb`.
@@ -60,7 +68,7 @@ claude plugin uninstall hexcomb
 
 ## Codex
 
-You need Hexcomb 0.8.2 or newer on the same computer ([how to install it](installing.md)), and this plugin:
+By hand:
 
 ```bash
 codex plugin marketplace add engrmnaveed/hexcomb

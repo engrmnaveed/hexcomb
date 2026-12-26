@@ -899,6 +899,90 @@ fn an_agents_own_hooks_bring_comments_only_when_asked() {
     assert!(beside::hear(None, "Codex", "{").is_err());
 }
 
+/// A computer on which somebody uses Claude. Its own command for plugins writes down what it was asked, and can fail.
+#[cfg(unix)]
+fn computer(d: &Desk, ending: &str) -> hexcomb_app::connect::Places {
+    use std::os::unix::fs::PermissionsExt;
+    let home = d.top.join("person");
+    put(&home, ".claude/settings.json", "{}");
+    put(&home, ".local/bin/claude", &format!("#!/bin/sh\necho \"$*\" >> \"{}/log\"\n{ending}\n", home.display()));
+    fs::set_permissions(home.join(".local/bin/claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    let at = |p: &str| home.join(p);
+    hexcomb_app::connect::Places { claude: at(".claude"), codex: at(".codex"), app: at("app"), path: false, home: home.clone() }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_plugin_is_offered_once_and_only_added_after_a_yes() {
+    let mut d = Desk::new();
+    let places = computer(&d, "exit 0");
+    let log = || fs::read_to_string(places.home.join("log")).unwrap_or_default();
+    let start = |d: &mut Desk| {
+        d.app.places = Some(places.clone());
+        d.app.find_hosts(false);
+        d.settle();
+    };
+    // Right after a key, nothing gets in the way.
+    d.keys("Down");
+    start(&mut d);
+    assert!(d.app.dialog.is_none());
+    std::thread::sleep(Duration::from_millis(2100));
+    d.app.tick();
+    assert!(
+        d.asked().contains("Use Hexcomb beside Claude?") && d.asked().contains("GitHub") && !d.asked().contains("Codex"),
+        "{}",
+        d.asked()
+    );
+    assert!(d.screen().contains("Add to Claude") && d.screen().contains("Not Now"));
+    // A quick Enter changes nothing.
+    d.keys("Enter");
+    assert!(d.app.dialog.is_none() && log().is_empty());
+    std::thread::sleep(Duration::from_millis(2100));
+    start(&mut d);
+    assert!(d.app.dialog.is_none(), "nobody is asked twice");
+    // Not even after Hexcomb was started again. In the menu, it is there at any time.
+    let first = d;
+    let mut d = Desk::open(first.top.clone(), first.home.clone(), true);
+    d.top = first.top.join("nothing to remove");
+    std::thread::sleep(Duration::from_millis(2100));
+    start(&mut d);
+    assert!(d.app.dialog.is_none());
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.asked().contains("Use Hexcomb beside Claude?"));
+    d.keys("Enter");
+    assert_eq!(log(), "plugin marketplace add engrmnaveed/hexcomb\nplugin install hexcomb@hexcomb\n");
+    assert!(d.asked().contains("Hexcomb is ready beside your agent") && d.asked().contains("/hexcomb"), "{}", d.asked());
+    d.keys("Enter");
+    put(&places.home, ".claude/settings.json", "{\"enabledPlugins\": {\"hexcomb@hexcomb\": true}}");
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.app.dialog.is_none() && d.note().contains("in Claude already"), "{}", d.note());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plugin_that_cannot_be_added_says_what_to_do() {
+    let mut d = Desk::new();
+    d.app.places = Some(computer(&d, "echo 'No network' >&2; exit 1"));
+    d.app.run(Cmd::Connect);
+    d.settle();
+    d.keys("Enter");
+    assert!(
+        d.asked().contains("No network") && d.asked().contains("by hand") && d.asked().contains("https://github.com/"),
+        "{}",
+        d.asked()
+    );
+    // Nobody is here who has any of these programs.
+    let gone = d.top.join("nobody");
+    d.keys("Enter");
+    d.app.places =
+        Some(hexcomb_app::connect::Places { claude: gone.join("a"), codex: gone.join("b"), app: gone.join("c"), path: false, home: gone });
+    d.app.run(Cmd::Connect);
+    d.settle();
+    assert!(d.note().contains("Neither Claude nor Codex"));
+}
+
 #[test]
 fn work_that_the_server_has_already_is_no_news() {
     let mut d = Desk::new();

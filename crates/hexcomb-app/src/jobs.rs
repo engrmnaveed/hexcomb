@@ -1,5 +1,6 @@
 //! Slow work, done away from the screen. A small, fixed number of threads each take one kind of job.
 use crate::{
+    connect::{self, Host, Places},
     disk,
     fetch::Shop,
     leads::{self, Ask},
@@ -92,6 +93,10 @@ pub enum Job {
     },
     /// Something to do with a language's own tool.
     Tool(Order),
+    /// Looks for the programs of agents. The user may have asked for it.
+    Hosts(Places, bool),
+    /// Adds the plugin to them.
+    Connect(Places, Vec<connect::Found>),
     Act(Act),
 }
 
@@ -242,6 +247,8 @@ pub struct Loaded {
 
 #[derive(Debug)]
 pub enum Event {
+    Hosts(Vec<connect::Found>, bool),
+    Connected(Vec<(Host, Result<(), String>)>),
     History(Result<Loaded, String>),
     Tracking(Vec<Track>),
     Moved,
@@ -358,6 +365,8 @@ impl Bench {
                 let tools = Toolbox::wanted(&names);
                 return send(Event::Files(names, packs, tools));
             }
+            Job::Hosts(p, wanted) => return send(Event::Hosts(connect::look(&p), wanted)),
+            Job::Connect(p, all) => return send(Event::Connected(all.iter().map(|f| (f.host, connect::add(f, &p))).collect())),
             Job::Fetch { pack, shop, stop } => {
                 let r = match self.grammars.program(pack) {
                     Some(p) => shop.fetch(pack, &p, &stop, &|n| send(Event::Fetching(pack, n))),
@@ -475,6 +484,7 @@ impl Bench {
                 }
             }
             Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Tables { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
+            Job::Hosts(..) | Job::Connect(..) => {}
         }
     }
 
@@ -988,7 +998,7 @@ fn lane(j: &Job) -> usize {
         Job::Colour { .. } => 4,
         Job::Act(_) => 5,
         Job::Ask(_) => 6,
-        Job::Fetch { .. } | Job::Tool(Order::Get(..)) => 7,
+        Job::Fetch { .. } | Job::Tool(Order::Get(..)) | Job::Hosts(..) | Job::Connect(..) => 7,
         Job::Tool(_) => 8,
         Job::Tables { .. } => 9,
     }
@@ -1005,7 +1015,14 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
         Job::Ask(_) => Some(8),
-        Job::Ignored | Job::Colour { .. } | Job::Tables { .. } | Job::Act(_) | Job::Fetch { .. } | Job::Tool(_) => None,
+        Job::Ignored
+        | Job::Colour { .. }
+        | Job::Tables { .. }
+        | Job::Act(_)
+        | Job::Fetch { .. }
+        | Job::Tool(_)
+        | Job::Hosts(..)
+        | Job::Connect(..) => None,
     }
 }
 

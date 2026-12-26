@@ -28,6 +28,8 @@ pub enum Doing {
     Grammar(Pack),
     /// Getting or starting a language's tool.
     Tool(Tool),
+    /// Adding the plugin to an agent's program.
+    Connect,
 }
 
 #[derive(Debug)]

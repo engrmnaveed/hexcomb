@@ -16,7 +16,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-hexcomb-tui = { version = "0.8.2", path = "../hexcomb-tui" }
+hexcomb-tui = { version = "0.8.3", path = "../hexcomb-tui" }
 serde_json = "1.0.157"
 
 [dev-dependencies]

@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.3
+
+- **Hexcomb offers itself to Claude and Codex:** if you use one of them, the installer and Hexcomb ask once whether to add the plugin, and set it up when you say yes. If you say no, you find it under **File › Use Beside Claude or Codex**, or as `hexcomb --connect`
+
 ## 0.8.2
 
 - **Edit while you compare:** your own side of a comparison is a text you can change. Click into it, or press **E** or **Enter**, and type. The comparison follows along, **Ctrl+S** saves and **Esc** ends editing. It works for your own changes and in an agent's folder

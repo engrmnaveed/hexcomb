@@ -26,7 +26,7 @@ function Install-Hexcomb {
     # HEXCOMB_SHOW=always is for testing the display where there is no window.
     $forced = $env:HEXCOMB_SHOW -eq 'always'
     $rich = $forced -or ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected)
-    $state = @{ Named = $Version -replace '^v', ''; Changed = $false; Notes = @() }
+    $state = @{ Named = $Version -replace '^v', ''; Changed = $false; Ready = ''; Notes = @() }
     # This file has only plain letters, because older PowerShell garbles anything else. So these signs are made from numbers.
     # The font of the classic window lacks some that Windows Terminal has.
     $modern = $forced -or $env:WT_SESSION
@@ -264,6 +264,7 @@ function Install-Hexcomb {
         elseif ($was -ne $number) { Write-Host '  What is new: ' -ForegroundColor DarkGray -NoNewline; Write-Host "$page/releases/tag/v$number" }
         foreach ($n in $state.Notes) { Write-Host "`n  ! " -ForegroundColor Yellow -NoNewline; Write-Host $n -NoNewline }
         Write-Host $(if ($state.Notes) { "`n" })
+        $state.Ready = $exe
     }
 
     if ($rich) {
@@ -283,5 +284,7 @@ function Install-Hexcomb {
         Write-Host
     }
     finally { if ($rich -and -not $forced) { [Console]::CursorVisible = $true } }
+    # Hexcomb itself knows how to find Claude and Codex, and asks whether to add its plugin. Versions before 0.8.3 don't.
+    if ($state.Ready -and -not $forced -and ((& $state.Ready --help) -join ' ') -match '--offer') { & $state.Ready --offer }
 }
 Install-Hexcomb -Version $Version -To $To -Uninstall:$Uninstall

@@ -446,6 +446,8 @@ farewell() {
     fi
     if [ -n "${notes:-}" ]; then printf '\n%s' "$notes"; fi
     printf '\n'
+    # Hexcomb itself knows how to find Claude and Codex, and asks whether to add its plugin. Versions before 0.8.3 don't.
+    if [ -t 1 ] && "$to/hexcomb" --help 2>/dev/null | grep -q -- --offer; then "$to/hexcomb" --offer || :; fi
 }
 # Ctrl+C, or a terminal that was closed.
 stopped() {

@@ -228,6 +228,7 @@ pub enum Then {
     FilterUser,
     FilterPath,
     NewBranch(Id),
+    Connect,
 }
 
 /// A question, with an optional field and buttons.

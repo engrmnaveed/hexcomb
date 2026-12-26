@@ -224,7 +224,8 @@ pub fn is_covered(tool: Tool, root: &Path, path: &str) -> bool {
     tool.needs().is_none_or(|n| above().any(|d| d.join(n).is_file()))
 }
 
-pub(crate) fn on_the_computer(name: &str) -> Option<PathBuf> {
+/// A program that can be started by its name.
+pub fn on_the_computer(name: &str) -> Option<PathBuf> {
     let ends: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ""] } else { &[""] };
     env::split_paths(&env::var_os("PATH")?)
         .filter(|d| d.is_absolute())
