@@ -21,6 +21,16 @@ use std::{
 /// Nobody has pressed a key for this long when a question may come by itself.
 const QUIET: Duration = Duration::from_secs(2);
 
+/// What to open by itself once it is known who changed what. After that, only the user moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opens {
+    /// The Review window, if agents have work waiting.
+    Waiting,
+    /// The first change of this folder to review. Hexcomb was opened for that.
+    FirstChange,
+    Nothing,
+}
+
 /// What waits for the user and for the agent in one folder. Other programs read this, so nothing in it may change its meaning.
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -245,7 +255,7 @@ impl App {
 
     /// Starts with what changed in this folder instead of the project. `who` is the program that the user came from.
     pub fn start_with_review(&mut self, who: Option<&str>) {
-        self.beside = true;
+        self.opens = Opens::FirstChange;
         (self.left, self.last_left) = (Some(Left::Review), Left::Review);
         (self.focus, self.show_git) = (Pane::Review, false);
         if let Some(who) = who {
@@ -255,9 +265,6 @@ impl App {
     }
     /// Goes to the first change of this folder that nobody has looked at, once it is known what there is.
     pub(crate) fn begin_beside(&mut self) {
-        if !std::mem::take(&mut self.beside) {
-            return;
-        }
         let here = |w: &Work| w.folder.as_ref() == Some(&self.root);
         let Some(w) = self.review.works.iter().position(here) else { return };
         if self.work_todo(&self.review.works[w]).1 == 0 {

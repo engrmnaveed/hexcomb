@@ -9,6 +9,7 @@ pub use lists::{tree, view, window};
 use crate::{
     Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, Moved, NONE, Pane, Picking,
     Pointer, ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    beside::Opens,
     connect::{Found, Places},
     count, edit,
     fetch::{Makers, Shop},
@@ -124,9 +125,8 @@ pub struct App {
     pub(crate) awaited: Option<(PathBuf, String)>,
     pub(crate) next_listen: Instant,
     pub(crate) looking: bool,
-    pub(crate) first_review: bool,
-    /// Open the first change to review in this folder as soon as it is known.
-    pub(crate) beside: bool,
+    /// What to open when the first look at everybody's work comes back.
+    pub(crate) opens: Opens,
     asked_trust: bool,
     /// Where to look for the programs of agents. Only the real program sets this, so no test can reach what the user has.
     pub places: Option<Places>,
@@ -222,8 +222,7 @@ impl App {
             awaited: None,
             next_listen: Instant::now(),
             looking: false,
-            first_review: true,
-            beside: false,
+            opens: Opens::Waiting,
             asked_trust: false,
             places: None,
             ask_hosts: vec![],

@@ -111,19 +111,19 @@ impl App {
 
     pub(crate) fn review_came(&mut self, r: Result<(Option<String>, Vec<crate::jobs::Work>), String>) {
         self.reviewed(r);
-        if self.beside {
-            self.first_review = false;
-            return self.begin_beside();
-        }
-        // If agents have work waiting, open on it. Otherwise start with the project, as JetBrains does.
-        if std::mem::take(&mut self.first_review)
-            && self.focus == Pane::Log
-            && self.left == Some(Left::Project)
-            && self.review.works.iter().any(|w| Some(&w.branch) != self.review.into.as_ref() && self.work_todo(w).1 > 0)
-        {
-            self.left = Some(Left::Review);
-            self.last_left = Left::Review;
-            self.focus = Pane::Review
+        match std::mem::replace(&mut self.opens, Opens::Nothing) {
+            Opens::FirstChange => self.begin_beside(),
+            // If agents have work waiting, open on it. Otherwise start with the project, as JetBrains does.
+            Opens::Waiting
+                if self.focus == Pane::Log
+                    && self.left == Some(Left::Project)
+                    && self.review.works.iter().any(|w| Some(&w.branch) != self.review.into.as_ref() && self.work_todo(w).1 > 0) =>
+            {
+                self.left = Some(Left::Review);
+                self.last_left = Left::Review;
+                self.focus = Pane::Review
+            }
+            _ => {}
         }
     }
 
