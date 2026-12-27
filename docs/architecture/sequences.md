@@ -138,7 +138,7 @@ sequenceDiagram
     end
     P->>P: git status
     P-->>A: Event::Status
-    P->>P: git diff in each<br/>worktree, new Prints
+    P->>P: git status and diff in<br/>each worktree, new Prints
     P-->>A: Event::Review
     A->>A: count what<br/>needs a look
     opt this file is open
@@ -150,7 +150,7 @@ sequenceDiagram
     A->>A: when to look next
 ```
 
-`Bench::known` keeps the fingerprints of files that haven't changed, so a look costs little when little has changed. The Review window's part is left out while nobody can see it. An open file with changes that aren't saved is never replaced. It says "Changed on disk", and saving asks which version to keep.
+`Bench::known` keeps the fingerprints of files that haven't changed, so a look costs little when little has changed. A look never writes anything, not even Git's index, because an agent's Git may need it at that moment. The Review window's part is left out while nobody can see it. An open file with changes that aren't saved is never replaced. It says "Changed on disk", and saving asks which version to keep.
 
 ## A language's tool, from the offer to an answer
 

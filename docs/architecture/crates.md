@@ -54,7 +54,7 @@ flowchart LR
     class grammar,reader program
 ```
 
-**The one rule that protects this:** nothing below `hexcomb-tui` may depend on a library for terminals or graphics. The test `nothing_below_the_interface_knows_about_a_screen` in [`rules.rs`](../../crates/hexcomb/tests/rules.rs) checks it on every change, however deep the dependency is. Two more tests there check that every licence is one we can ship, and that crates are published in the right order.
+**The one rule that protects this:** nothing below `hexcomb-tui` may depend on a library for terminals or graphics. The test `nothing_below_the_interface_knows_about_a_screen` in [`rules.rs`](../../crates/hexcomb/tests/rules.rs) checks it on every change, however deep the dependency is. More tests there check that every licence is one we can ship, that crates are published in the right order, and that tests start Hexcomb and Git only through [the desk](../../crates/hexcomb-tui/tests/desk/mod.rs), which keeps the user's own settings and the internet out of reach.
 
 ## What each crate does
 
