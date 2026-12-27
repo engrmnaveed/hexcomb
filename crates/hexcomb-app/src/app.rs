@@ -122,6 +122,9 @@ pub struct App {
     pub(crate) looking: bool,
     /// When to look at everybody's work although the Review window isn't open, so that its icon tells the truth.
     next_review: Instant,
+    /// Files came or went since their names were read. In a large project reading them takes a moment, so it isn't done all the time.
+    pub(crate) names_old: bool,
+    next_names: Instant,
     /// What to open when the first look at everybody's work comes back.
     pub(crate) opens: Opens,
     asked_trust: bool,
@@ -135,6 +138,8 @@ pub struct App {
 const LOOK: Duration = Duration::from_secs(3);
 /// How often it looks for new work while nobody looks at the Review window.
 const REVIEW: Duration = Duration::from_secs(30);
+/// How often the names of all files are read at most, if files come and go all the time.
+const NAMES: Duration = Duration::from_secs(10);
 /// How often it reads what the agents say. That is a few tiny files, so it never has to slow down.
 const LISTEN: Duration = Duration::from_secs(2);
 
@@ -218,6 +223,8 @@ impl App {
             next_listen: Instant::now(),
             looking: false,
             next_review: Instant::now() + REVIEW,
+            names_old: false,
+            next_names: Instant::now(),
             opens: Opens::Waiting,
             asked_trust: false,
             places: None,
@@ -274,6 +281,7 @@ impl App {
         self.jobs.push(Job::Act(a))
     }
     pub(crate) fn read_names(&mut self) {
+        (self.names_old, self.next_names) = (false, Instant::now() + NAMES);
         self.begin(Doing::Files, "Reading the names of all files", None);
         self.jobs.push(Job::Files)
     }
@@ -322,6 +330,13 @@ impl App {
             return;
         }
         self.check_files();
+        if self.project.is_old() {
+            self.project.reload();
+            self.names_old = true
+        }
+        if self.names_old && Instant::now() >= self.next_names {
+            self.read_names()
+        }
         // Another window may have marked something, or an agent may have taken the comments.
         if self.notes.look_again() {
             (0..self.tabs.len()).for_each(|i| self.line_up(i))

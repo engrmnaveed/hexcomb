@@ -8,7 +8,9 @@ Hexcomb is a lean IDE in the terminal, and now it has the basics that were still
 - **Find and replace,** in the open file and in the whole project, with **Ctrl+Shift+R**, from the Edit menu, or with **Ctrl+R** from Find in Files. You see every line before anything changes, and can leave some out
 - **Ctrl+Z in the Project window** takes all of that back. Hexcomb keeps what you delete, and a copy of what you replace, for 30 days
 - **Hexcomb starts with your project's files,** also if your agents have work waiting. The bottom line says so then, and the dot on the Review window appears without opening it
-- **Ctrl+A** selects everything in every field that you can type in
+- **Files that your agents make or remove** show up in the Project window and in Go to File by themselves. Before, you had to reload
+- **Ctrl+A** selects everything in every field that you can type in, and a bracket that closes a block moves back to where the block began
+- **The bottom line** no longer runs into itself while an agent works
 - **`hexcomb --disconnect`** also takes Hexcomb's list of plugins out of Claude and Codex, unless another plugin comes from it
 - **Macros in Swift** are in the outline, and Go to Definition finds them
 - **Under the hood,** the large files of code are split up, and what was one tangle is now separate windows with clear borders. That changes nothing you can see, and makes the next steps quicker

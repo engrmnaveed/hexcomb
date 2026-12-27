@@ -2,7 +2,7 @@
 mod desk;
 mod orchard;
 use desk::{Desk, Folder, git, init, put, save, start};
-use hexcomb_app::{Mode, Mouse, Pane, Stop, Target, keys::Cmd};
+use hexcomb_app::{Mode, Mouse, Pane, Stop, Target, jobs::Event, keys::Cmd, notes::agents::State, search::Names};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -540,6 +540,79 @@ fn a_mouse_can_do_all_of_it_too() {
     assert!(d.asked().starts_with("Delete a.txt?"), "{}", d.asked());
     d.button("Delete");
     assert!(!d.home.join("a.txt").exists());
+}
+
+// ---- What others do ----------------------------------------------------------------------------------------------------
+#[test]
+fn files_that_an_agent_makes_or_removes_show_by_themselves() {
+    let mut d = Desk::new();
+    at(&mut d, "src/tree.rs");
+    // It looks every few seconds. Going to another window and back makes it look now.
+    let look = |d: &mut Desk| {
+        d.app.go(Pane::Review);
+        d.app.go(Pane::Project);
+        d.settle()
+    };
+    look(&mut d);
+    put(&d.home, "src/bush.rs", "fn bush() {}\n");
+    put(&d.home, "closed/later.rs", "");
+    look(&mut d);
+    assert!(tree(&d).contains(&"src/bush.rs") && tree(&d).contains(&"closed"), "{:?}", tree(&d));
+    assert_eq!(d.app.project.tree[d.app.project.list.sel].path, "src/tree.rs", "what was selected still is");
+    // Go to File knows them too, and in folders that aren't open.
+    d.keys("Ctrl+P");
+    d.write("later");
+    assert!(d.screen().contains("later.rs"), "{}", d.screen());
+    d.keys("Esc");
+    fs::remove_file(d.home.join("src/bush.rs")).unwrap();
+    look(&mut d);
+    assert!(!tree(&d).contains(&"src/bush.rs"));
+    // Where Git has nothing to say, the folders themselves tell.
+    let top = Folder::new("plain");
+    put(&top.join("p"), "a.txt", "a");
+    let mut app = start(&top.join("p"), None, &top.join("notes"));
+    put(&top.join("p"), "b.txt", "b");
+    app.run(Cmd::Review);
+    app.go(Pane::Review);
+    app.go(Pane::Project);
+    app.tick();
+    assert_eq!(app.project.tree.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+}
+
+#[test]
+fn enter_opens_the_file_that_the_user_sees_also_if_others_come_meanwhile() {
+    let mut d = Desk::new();
+    d.keys("Ctrl+P");
+    d.write("e");
+    d.keys("Down");
+    let Mode::Pick { sel, hits, .. } = &d.app.mode else { panic!() };
+    let seen = d.app.names.get(hits[*sel]).to_string();
+    let more = ["a/e", "b/e", "e"].map(String::from).into_iter().chain(d.app.names.iter().map(String::from));
+    let mut more: Vec<String> = more.collect();
+    more.sort();
+    d.app.take(Event::Files(Names::new(more), vec![], vec![]));
+    d.keys("Enter");
+    assert_eq!(d.app.tab().unwrap().path, seen);
+}
+
+#[test]
+fn the_bottom_line_never_runs_into_itself() {
+    let mut d = Desk::new();
+    d.choose_work("agent/a");
+    d.keys("F8");
+    hexcomb_app::beside::tell(&d.agent("a"), Some(d.top.join("notes")), ("Claude", "1"), State::parse("working"), "", None).unwrap();
+    d.keys("F5");
+    // The message about reloading stands there first.
+    d.keys("Down");
+    assert!(d.screen().contains("Claude is working"), "{}", d.screen());
+    for w in 60..200 {
+        d.app.windows.size.0 = w;
+        let screen = d.screen();
+        let line = screen.lines().last().unwrap();
+        let state = line.contains("Claude is working");
+        assert!(!line.contains("Claude") || state, "{w}: {line}");
+        assert!(!line.contains("Space") || line.contains("   Space reviewed") || line.contains("  Space reviewed"), "{w}: {line}")
+    }
 }
 
 // ---- The start ---------------------------------------------------------------------------------------------------------

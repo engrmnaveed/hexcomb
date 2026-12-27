@@ -3,8 +3,10 @@ use crate::app::List;
 use hexcomb_git::Kind;
 use hexcomb_text::clean;
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
+    time::SystemTime,
 };
 
 pub struct Node {
@@ -24,11 +26,20 @@ pub struct ProjectWindow {
     pub(crate) colours: HashMap<String, Kind>,
     /// Files and folders that Git leaves alone.
     pub(crate) ignored: HashSet<String>,
+    /// When something last came into each folder on screen, or went, as of the moment it was read.
+    read: RefCell<HashMap<String, Option<SystemTime>>>,
 }
 
 impl ProjectWindow {
     pub(crate) fn new(folder: PathBuf) -> Self {
-        let mut p = ProjectWindow { folder, tree: vec![], list: List::default(), colours: HashMap::new(), ignored: HashSet::new() };
+        let mut p = ProjectWindow {
+            folder,
+            tree: vec![],
+            list: List::default(),
+            colours: HashMap::new(),
+            ignored: HashSet::new(),
+            read: RefCell::default(),
+        };
         p.tree = p.children("", 0);
         p
     }
@@ -36,6 +47,8 @@ impl ProjectWindow {
         self.tree.get(self.list.sel)
     }
     fn children(&self, dir: &str, depth: usize) -> Vec<Node> {
+        // The time comes first. Whatever happens while the folder is read is news then, and never missed.
+        self.read.borrow_mut().insert(dir.into(), self.time_of(dir));
         let mut out: Vec<Node> = std::fs::read_dir(self.folder.join(dir))
             .into_iter()
             .flatten()
@@ -54,6 +67,15 @@ impl ProjectWindow {
             .collect();
         out.sort_by_cached_key(|n| (!n.dir, n.name.to_lowercase()));
         out
+    }
+    fn time_of(&self, dir: &str) -> Option<SystemTime> {
+        std::fs::metadata(self.folder.join(dir)).ok()?.modified().ok()
+    }
+    /// Whether somebody else has made, renamed or removed something in the folders on screen.
+    pub(crate) fn is_old(&self) -> bool {
+        let read = self.read.borrow();
+        let open = self.tree.iter().filter(|n| n.open).map(|n| n.path.as_str());
+        open.chain([""]).any(|d| read.get(d) != Some(&self.time_of(d)))
     }
     /// Opens or closes the selected folder. If there is nothing to open or close, it goes down into it, or up out of it.
     pub(crate) fn fold(&mut self, open: bool) {
@@ -78,6 +100,7 @@ impl ProjectWindow {
     pub(crate) fn reload(&mut self) {
         let open: HashSet<String> = self.tree.iter().filter(|n| n.open).map(|n| n.path.clone()).collect();
         let was = self.selected().map(|n| n.path.clone());
+        self.read.borrow_mut().clear();
         self.tree = self.children("", 0);
         let mut i = 0;
         while i < self.tree.len() {

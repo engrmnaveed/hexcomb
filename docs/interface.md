@@ -77,6 +77,7 @@ In the Project window:
 | Ctrl+Z | Takes back the last of these steps, or a replacement in the project |
 
 - **Nothing is simply gone.** What you delete moves to Hexcomb's own folder and stays there for 30 days. Ctrl+Z brings it back until you quit. After that, it is still in the folder `deleted`. [Where that is](architecture/data.md)
+- **What others do shows by itself.** Files that your agents make or remove come and go within a few seconds.
 - **Open files go along.** If you rename or move a file, its tab stays open, with everything you haven't saved.
 - **Nothing is ever covered.** If a name is taken, Hexcomb says so, and you can type another one. New files stay inside the project.
 - **Code that uses a renamed file** isn't changed. With the language's own tool, it shows the errors at once.

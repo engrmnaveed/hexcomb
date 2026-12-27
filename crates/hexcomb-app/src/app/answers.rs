@@ -57,13 +57,15 @@ impl App {
                 parts.into_iter().for_each(|p| self.need(p));
                 self.tools_wanted(tools);
                 self.end(Doing::Files);
-                self.names = Arc::new(n);
+                let before = std::mem::replace(&mut self.names, Arc::new(n));
                 self.names_ready = true;
-                if let Mode::Pick { what: Picking::File, field, .. } = &self.mode {
-                    let q = field.value();
+                if let Mode::Pick { what: Picking::File, field, sel, hits } = &self.mode {
+                    let (q, chosen) = (field.value(), hits.get(*sel).map(|i| before.get(*i).to_string()));
                     let h = self.matches(Picking::File, &q);
-                    if let Mode::Pick { hits, .. } = &mut self.mode {
-                        *hits = h
+                    // The same file stays chosen, or Enter would open another one than the user sees.
+                    let at = h.iter().position(|i| Some(self.names.get(*i)) == chosen.as_deref()).unwrap_or(0);
+                    if let Mode::Pick { hits, sel, .. } = &mut self.mode {
+                        (*hits, *sel) = (h, at)
                     }
                 }
             }

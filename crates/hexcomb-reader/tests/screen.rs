@@ -295,11 +295,12 @@ fn random_keys(part: u64) {
             }
             d.app.quit = false;
             // Whatever would change the project waits for a yes that never comes.
-            d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_)));
+            d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_) | hexcomb_app::jobs::Job::Change(_)));
             d.go_on();
             assert!(!d.screen().contains('\u{1b}'), "a value controls the terminal");
         }
-        if round % 3 == 0 {
+        // Renaming needs no yes, so the file may have another name by now.
+        if round % 3 == 0 && d.home.join("a.db").exists() {
             sql(&d.home.join("a.db"), &format!("insert into trees values ({}, 'new', {round}, null)", 100 + round))
         }
     }

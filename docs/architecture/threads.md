@@ -99,6 +99,7 @@ Without a key or an answer, the main thread sleeps until `App::next_tick`. Then 
 | What | How often | Why it can't become too much |
 |---|---|---|
 | Changes made by others: open files, notes, `Pulse` | Every 3 seconds, and at once after an action. What everybody works on is part of that only if someone sees it, and otherwise every 30 seconds, for the dot on the icon | If a look takes `t`, the next one comes after 20 times `t` at the earliest, so it never takes more than about 5% of the time |
+| Folders that are open in the Project window | With each look for changes | One question to the system for each folder. The names of all files are read again at most every 10 seconds, and at once when someone looks for a file |
 | What agents say they are doing | Every 2 seconds | A few small files |
 | The open file, again with the language's tool | With each look for changes | The tool's thread looks at the folder at most once a second, and less often if that takes long |
 | Tools without anyone there | After 15 minutes without a key | They stop, and give their memory back |

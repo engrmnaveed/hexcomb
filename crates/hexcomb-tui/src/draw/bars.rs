@@ -204,6 +204,7 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
             l
         }
     };
+    let left = l.width() as u16;
     put(b, 0, y, r.width, l);
     if !matches!(a.mode, Mode::Work) {
         return;
@@ -287,7 +288,6 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
     };
     let t = hint();
     let wrong = if a.focus == Pane::Editor { wrong } else { String::new() };
-    let path = a.tab().map_or(0, |t| width(&t.path) + 3 * t.path.matches('/').count()) as u16 + width(&a.name) as u16 + 5;
     // What is wrong here matters more than hints. If it is long, only the number of errors stays beside it.
     let told = if a.focus == Pane::Editor { a.mistake_here().map_or(0, |w| width(&clean(&w.what)) as u16 + 5) } else { 0 };
     let t = if told + width(&t) as u16 + width(&wrong) as u16 >= r.width { String::new() } else { t };
@@ -295,7 +295,7 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
     if told > 0 && told + tw >= r.width {
         put(b, r.width.saturating_sub(tw + 4), y, 4, Span::styled("…   ", s(DIM)))
     }
-    let lw = if told > 0 { told.min(r.width.saturating_sub(tw + 1)) } else { path };
+    let lw = if told > 0 { told.min(r.width.saturating_sub(tw + 1)) } else { left + 2 };
     let ends = |w: u16| r.width.saturating_sub(w);
     let used = if tw + lw < r.width { tw } else { 0 };
     if used > 0 {

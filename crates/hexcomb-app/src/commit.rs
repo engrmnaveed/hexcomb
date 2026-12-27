@@ -55,6 +55,11 @@ impl App {
         if s == self.commit.status {
             return;
         }
+        // Files that came or went belong into the lists of all files, or out of them.
+        let some = |all: &[Status]| -> Vec<(String, Kind)> {
+            all.iter().filter(|s| s.kind != Kind::Changed).map(|s| (s.path.clone(), s.kind)).collect()
+        };
+        self.names_old |= some(&s) != some(&self.commit.status);
         let was = self.commit.rows.get(self.commit.list.sel).filter(|r| r.leaf).map(|r| self.commit.status[r.files[0]].path.clone());
         self.commit.rows = tree(s.iter().map(|s| s.path.as_str()));
         self.commit.status = s;

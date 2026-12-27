@@ -11,6 +11,10 @@ use hexcomb_text::clean;
 
 impl App {
     pub(crate) fn pick(&mut self, what: Picking) {
+        // Whoever looks for a file wants the ones that are there now.
+        if what == Picking::File && self.names_old {
+            self.read_names()
+        }
         let hits = self.matches(what, "");
         let sel = usize::from(what == Picking::Recent && hits.len() > 1);
         self.mode = Mode::Pick { what, field: Field::new(""), sel, hits }
