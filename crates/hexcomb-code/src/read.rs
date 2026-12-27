@@ -841,7 +841,9 @@ fn brackets(root: Node, text: &str, language: Language) -> Vec<Mistake> {
             let p = n.start_position();
             let c = match n.kind() {
                 "(" | "[" | "{" | ")" | "]" | "}" => n.kind().chars().next(),
-                "${" | "#{" | "@{" | "$(" | "#[" | "?[" | "{|" | "\\(" | "<%(" => n.kind().chars().last().filter(|c| "([{".contains(*c)),
+                "${" | "#{" | "@{" | "$(" | "#[" | "?[" | "{|" | "\\(" | "<%(" | "%w(" | "%i(" => {
+                    n.kind().chars().last().filter(|c| "([{".contains(*c))
+                }
                 _ => None,
             };
             if let Some(c) = c {
