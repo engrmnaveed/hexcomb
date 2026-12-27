@@ -153,9 +153,13 @@ pub fn forget_old_copies(state: &Path) {
         let time = chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H.%M.%S");
         time.is_ok_and(|t| chrono::Local::now().naive_local() - t > chrono::TimeDelta::days(30))
     };
+    let busy = moving::under_way(state);
     for kind in ["deleted", "replaced"] {
         for f in fs::read_dir(state.join(kind)).into_iter().flatten().flatten() {
-            if f.file_type().is_ok_and(|t| t.is_dir()) && f.file_name().to_str().is_some_and(old) && !moving::under_way(&f.path()) {
+            if f.file_type().is_ok_and(|t| t.is_dir())
+                && f.file_name().to_str().is_some_and(old)
+                && !f.file_name().to_str().is_some_and(|n| busy.contains(n))
+            {
                 let _ = fs::remove_dir_all(f.path());
             }
         }

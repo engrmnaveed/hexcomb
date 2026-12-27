@@ -4,24 +4,27 @@
 //! On the way to another disk, everything first moves into a box beside it, `.hexcomb-(pid)-(n)`, where nobody finds it any more who
 //! would go on writing. Git ignores what is in a box. Then it is copied into another box at the other end, and gets its place there.
 //! Before all that, a note in Hexcomb's own folder says what is on its way, and the next start finishes it or puts it back.
+//!
+//! The next start does that without a question, so nobody else may be able to write such a note. Nothing from a project ever gets into
+//! the folder `moving`, and a note can't say what to remove: that is always a box, or what is the same in the copy.
 use crate::{
     atomic,
     disk::{Stamp, aside, stamp},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     time::{Duration, Instant},
 };
 
 /// What could not be removed after all of it was copied: where it is now, and why.
 pub type Rest = Option<(PathBuf, io::Error)>;
-/// The name of the note about something that is on its way.
-const NOTE: &str = ".hexcomb-moving";
+/// Notes are kept that long if the disk they are about isn't there.
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 static ENDING: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicUsize = AtomicUsize::new(0);
@@ -53,32 +56,96 @@ fn there(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok()
 }
 
-/// Moves a file or a folder with everything in it. It never covers anything, and if not all of it can be copied to another disk,
-/// everything stays where it was. The folder `notes` gets the note about it.
-pub fn move_to(from: &Path, to: &Path, notes: &Path) -> io::Result<Rest> {
+/// Moves a file or a folder with everything in it to a folder of copies, `deleted/(date)`. Nothing is ever covered, and if not all of
+/// it can be copied to another disk, everything stays where it was.
+pub fn put_away(place: &Path, keep: &Path, path: &str) -> io::Result<Rest> {
+    go(place, keep, path, false)
+}
+/// Moves it out of there again, to any place.
+pub fn bring_back(keep: &Path, path: &str, place: &Path) -> io::Result<Rest> {
+    go(place, keep, path, true)
+}
+fn go(place: &Path, keep: &Path, path: &str, back: bool) -> io::Result<Rest> {
+    let kept = keep.join(path);
+    let (from, to) = if back { (kept.as_path(), place) } else { (place, kept.as_path()) };
     if let Some(d) = to.parent() {
         fs::create_dir_all(d)?
     }
     match atomic::rename_new(from, to) {
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => carry(from, to, notes),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => carry(place, keep, path, back),
         r => r.map(|()| None),
     }
 }
-fn carry(from: &Path, to: &Path, notes: &Path) -> io::Result<Rest> {
-    if there(to) {
+fn carry(place: &Path, keep: &Path, path: &str, back: bool) -> io::Result<Rest> {
+    let odd = || io::Error::from(io::ErrorKind::InvalidInput);
+    let (state, date) = (keep.ancestors().nth(2).ok_or_else(odd)?, keep.file_name().ok_or_else(odd)?);
+    let name = |p: &Path| Some(aside(p).ok()?.file_name()?.to_str()?.to_string());
+    let place = place.parent().ok_or_else(odd)?.canonicalize()?.join(place.file_name().ok_or_else(odd)?);
+    let boxes = [name(&place).ok_or_else(odd)?, name(&keep.join(path)).ok_or_else(odd)?];
+    let note = Note { back, place, kept: Path::new(date).join(path), boxes };
+    let trip = note.trip(state).ok_or_else(odd)?;
+    if there(&trip.to) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    let trip = Trip { from: from.into(), away: boxed(from)?, part: boxed(to)?, to: to.into() };
-    let note = notes.join(NOTE);
-    let mine = trip.write_down(&note)?;
-    let r = trip.pack().and_then(|()| trip.copy()).map(|known| trip.unpack(&|p| known.get(p).is_some_and(|s| *s == state(p))));
+    let (file, mine) = note.write_down(state)?;
+    let r = trip.pack().and_then(|()| trip.copy()).map(|known| trip.unpack(&|p| known.get(p).is_some_and(|s| *s == state_of(p))));
+    // If it could not even go back, the next start tries again.
+    if r.is_ok() || !there(&trip.away) {
+        let _ = fs::remove_file(file);
+    }
     drop(mine);
-    let _ = fs::remove_file(note);
     r
 }
 
-/// Something on its way to another disk. In which part of the way it is shows in what is there.
+/// What the next start needs to know. It says as little as possible, and everything else follows from it.
 #[derive(Serialize, Deserialize, Debug)]
+struct Note {
+    /// Whether it is on its way back from the copies.
+    back: bool,
+    /// Where it belongs, or shall go.
+    place: PathBuf,
+    /// Its place in the folder `deleted`.
+    kept: PathBuf,
+    /// The names of the boxes beside these two.
+    boxes: [String; 2],
+}
+impl Note {
+    /// The note is locked for as long as this program works on it, however that ends. It gets its name only when it is complete and
+    /// locked, so nobody ever sees it otherwise.
+    fn write_down(&self, state: &Path) -> io::Result<(PathBuf, File)> {
+        let all = state.join("moving");
+        fs::create_dir_all(&all)?;
+        let name = |n: u32| all.join(format!("{}-{n}.new", std::process::id()));
+        let new = (0..).map(name).find(|p| !there(p) && !there(&p.with_extension("json"))).ok_or(io::ErrorKind::AlreadyExists)?;
+        let mut f = File::create_new(&new)?;
+        // Where a disk knows no locks, nobody else gets one either, and leaves it alone.
+        let _ = f.try_lock();
+        let file = new.with_extension("json");
+        let done = f.write_all(serde_json::to_string(self)?.as_bytes()).and_then(|()| f.sync_all()).and_then(|()| fs::rename(&new, &file));
+        done.inspect_err(|_| drop(fs::remove_file(&new)))?;
+        Ok((file, f))
+    }
+    /// The four places, or nothing if this can't be a note of ours.
+    fn trip(&self, state: &Path) -> Option<Trip> {
+        let plain = |p: &Path| p.components().all(|c| matches!(c, Component::Normal(_)));
+        let climbs = |p: &Path| p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir));
+        if !plain(&self.kept) || self.kept.components().count() < 2 || !self.place.is_absolute() || climbs(&self.place) {
+            return None;
+        }
+        let kept = state.join("deleted").join(&self.kept);
+        let inner = |p: &Path, name: &str| is_name(name).then_some(p.parent()?.join(name).join(p.file_name()?));
+        let (here, copy) = (inner(&self.place, &self.boxes[0])?, inner(&kept, &self.boxes[1])?);
+        let place = self.place.clone();
+        Some(if self.back {
+            Trip { from: kept, away: copy, part: here, to: place }
+        } else {
+            Trip { from: place, away: here, part: copy, to: kept }
+        })
+    }
+}
+
+/// Something on its way to another disk. On which part of the way it is shows in what is there.
+#[derive(Debug)]
 struct Trip {
     from: PathBuf,
     /// Its place in the box beside `from`.
@@ -88,15 +155,6 @@ struct Trip {
     to: PathBuf,
 }
 impl Trip {
-    /// The note is locked for as long as this program works on it, however that ends.
-    fn write_down(&self, note: &Path) -> io::Result<File> {
-        let mut f = File::create_new(note)?;
-        // Some disks know no locks. Then only this program can finish it.
-        let _ = f.try_lock();
-        f.write_all(serde_json::to_string(self)?.as_bytes())?;
-        f.sync_all()?;
-        Ok(f)
-    }
     fn pack(&self) -> io::Result<()> {
         make_box(&self.away)?;
         atomic::rename_new(&self.from, &self.away).inspect_err(|_| drop_box(&self.away))
@@ -115,14 +173,18 @@ impl Trip {
             },
         }
     }
+    /// The user's own files come first, and only then the copy goes.
     fn put_back(&self) -> io::Result<()> {
-        if there(&self.part) {
-            let _ = remove_if(&self.part, &|_| true);
-        }
-        drop_box(&self.part);
         let r = atomic::rename_new(&self.away, &self.from);
         drop_box(&self.away);
+        self.drop_copy();
         r
+    }
+    fn drop_copy(&self) {
+        if is_box(&self.part) {
+            let _ = remove_if(&self.part, &|_| true);
+        }
+        drop_box(&self.part)
     }
     /// Removes what is known to be in the copy, and nothing else. A program can still be at work in the folder.
     fn unpack(&self, known: &dyn Fn(&Path) -> bool) -> Rest {
@@ -130,20 +192,38 @@ impl Trip {
         drop_box(&self.away);
         why.map(|e| (self.away.clone(), e))
     }
+    /// The place in the copy that belongs to one in the box.
+    fn copy_of(&self, p: &Path) -> PathBuf {
+        p.strip_prefix(&self.away).ok().filter(|r| !r.as_os_str().is_empty()).map_or(self.to.clone(), |r| self.to.join(r))
+    }
 }
 
+fn notes(state: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(state.join("moving")).into_iter().flatten().flatten().map(|f| f.path())
+}
 /// Finishes what an earlier Hexcomb was about when it ended, or puts it back. Returns what the user should know about it.
 pub fn finish(state: &Path) -> Vec<String> {
     let mut said = vec![];
-    for d in fs::read_dir(state.join("deleted")).into_iter().flatten().flatten() {
-        let note = d.path().join(NOTE);
-        let Ok(mut f) = File::options().read(true).write(true).open(&note) else { continue };
+    for file in notes(state) {
+        let Ok(mut f) = File::options().read(true).write(true).open(&file) else { continue };
         // Whoever holds the lock is still working on it.
         if f.try_lock().is_err() {
             continue;
         }
+        let age = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
+        let kind = file.extension().and_then(|e| e.to_str()).unwrap_or("");
         let mut text = String::new();
-        let Ok(t) = f.read_to_string(&mut text).map_err(io::Error::other).and_then(|_| Ok(serde_json::from_str::<Trip>(&text)?)) else {
+        let trip = f
+            .read_to_string(&mut text)
+            .ok()
+            .and_then(|_| serde_json::from_str::<Note>(&text).ok())
+            .and_then(|n| Some((n.back, n.trip(state)?)));
+        // One without its final name was never acted on.
+        let old = age > if kind == "new" { Duration::from_secs(60) } else { YEAR };
+        let (true, false, Some((back, t))) = (matches!(kind, "json" | "told"), old, trip) else {
+            if old {
+                let _ = fs::remove_file(&file);
+            }
             continue;
         };
         // The disk may not be there right now.
@@ -151,44 +231,65 @@ pub fn finish(state: &Path) -> Vec<String> {
             continue;
         }
         let what = t.from.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !there(&t.away) {
-            // It had not begun, or it was done.
-            drop_box(&t.away);
-            drop_box(&t.part)
-        } else if there(&t.to) && !there(&t.part) {
-            drop_box(&t.part);
-            let copy = |p: &Path| {
-                p.strip_prefix(&t.away).map_or(t.to.clone(), |r| if r.as_os_str().is_empty() { t.to.clone() } else { t.to.join(r) })
-            };
-            if let Some((rest, why)) = t.unpack(&|p| same(p, &copy(p)).unwrap_or(false)) {
-                said.push(format!(
-                    "Hexcomb ended while it moved {what}. It is in {} now, but something is still in {}: {why}",
-                    t.to.display(),
-                    rest.display()
-                ))
-            }
-        } else {
-            said.push(match t.put_back() {
-                Ok(()) => format!("Hexcomb ended while it moved {what}, so it is back in {}", t.from.parent().unwrap_or(&t.from).display()),
-                Err(why) => {
-                    let why = if why.kind() == io::ErrorKind::AlreadyExists { "something else is there".into() } else { why.to_string() };
-                    format!("Hexcomb ended while it moved {what}. It is in {} now, and could not go back: {why}", t.away.display())
+        // Whether this is over, and what to say. What isn't over is said only once.
+        let (over, say) = if there(&t.away) {
+            if there(&t.to) && !there(&t.part) {
+                drop_box(&t.part);
+                let rest = t.unpack(&|p| same(p, &t.copy_of(p)).unwrap_or(false));
+                let to = t.to.display();
+                (true, rest.map(|(p, why)| format!("It is in {to} now, but something is still in {}: {why}", p.display())))
+            } else {
+                match t.put_back() {
+                    Ok(()) => (true, Some(format!("It is back in {}", t.from.parent().unwrap_or(&t.from).display()))),
+                    Err(why) => {
+                        let why =
+                            if why.kind() == io::ErrorKind::AlreadyExists { "something else is there".into() } else { why.to_string() };
+                        (false, Some(format!("It is in {} now, and could not go back: {why}", t.away.display())))
+                    }
                 }
-            })
+            }
+        } else if there(&t.from) {
+            // It had not begun, or it went back already. Among the copies, nobody else makes something, so what is in the box is only
+            // a part of it. In a project, the box could have what is missing elsewhere, and it goes with the other old copies.
+            drop_box(&t.away);
+            if back {
+                t.drop_copy()
+            } else {
+                drop_box(&t.part)
+            }
+            (true, None)
+        } else if there(&t.to) && !there(&t.part) {
+            // Most likely all is done. But if the disk is gone, there can be a rest on it.
+            (false, None)
+        } else {
+            let part = if there(&t.part) { format!(" What was copied until then is in {}.", t.part.display()) } else { String::new() };
+            (
+                false,
+                Some(format!(
+                    "It was in {}, and isn't there any more. If that disk comes back, the next start puts it back.{part}",
+                    t.away.display()
+                )),
+            )
+        };
+        if let Some(s) = say.filter(|_| over || kind != "told") {
+            said.push(format!("Hexcomb ended while it moved {what}. {s}"))
         }
-        drop(f);
-        let _ = fs::remove_file(note);
+        let _ = if over { fs::remove_file(&file) } else { fs::rename(&file, file.with_extension("told")) };
     }
     said
 }
-/// Whether something is on its way to or from this folder of copies.
-pub(crate) fn under_way(folder: &Path) -> bool {
-    there(&folder.join(NOTE))
+/// The folders of copies that something is still on its way to or from.
+pub(crate) fn under_way(state: &Path) -> HashSet<String> {
+    let note = |p: PathBuf| serde_json::from_slice::<Note>(&fs::read(p).ok()?).ok();
+    let date = |n: Note| Some(n.kept.components().next()?.as_os_str().to_str()?.to_string());
+    notes(state).filter_map(note).filter_map(date).collect()
 }
 
 // ---- Boxes ----------------------------------------------------------------------------------------------------------------
-fn boxed(p: &Path) -> io::Result<PathBuf> {
-    Ok(aside(p)?.join(p.file_name().ok_or(io::ErrorKind::InvalidInput)?))
+/// The name that `aside` gives.
+fn is_name(n: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    n.strip_prefix(".hexcomb-").and_then(|r| r.split_once('-')).is_some_and(|(a, b)| number(a) && number(b))
 }
 fn make_box(inner: &Path) -> io::Result<()> {
     let b = inner.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -196,11 +297,18 @@ fn make_box(inner: &Path) -> io::Result<()> {
     // What Git ignored before must not be taken into a commit from here.
     fs::write(b.join(".gitignore"), "*\n").inspect_err(|_| drop(fs::remove_dir(b)))
 }
+/// Whether something is in a box that Hexcomb has made.
+fn is_box(inner: &Path) -> bool {
+    let Some(b) = inner.parent().filter(|b| fs::symlink_metadata(b).is_ok_and(|m| m.is_dir())) else { return false };
+    b.file_name().and_then(|n| n.to_str()).is_some_and(is_name) && fs::read(b.join(".gitignore")).is_ok_and(|t| t == b"*\n")
+}
 /// Removes a box if nothing is in it any more.
 fn drop_box(inner: &Path) {
-    if let Some(b) = inner.parent().filter(|_| !there(inner)) {
+    if let Some(b) = inner.parent().filter(|_| is_box(inner) && !there(inner)) {
         let _ = fs::remove_file(b.join(".gitignore"));
-        let _ = fs::remove_dir(b);
+        if fs::remove_dir(b).is_err() {
+            let _ = fs::write(b.join(".gitignore"), "*\n");
+        }
     }
 }
 
@@ -208,7 +316,7 @@ fn drop_box(inner: &Path) {
 /// What was copied, and for files the state in which they were.
 type Known = HashMap<PathBuf, Option<Stamp>>;
 
-fn state(p: &Path) -> Option<Stamp> {
+fn state_of(p: &Path) -> Option<Stamp> {
     fs::symlink_metadata(p).ok().filter(|m| m.is_file()).and_then(|_| stamp(p))
 }
 
@@ -313,6 +421,10 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
     if !m.is_file() || !n.is_file() || m.len() != n.len() {
         return Ok(false);
     }
+    // A link on the way could lead back to the very same file, and that isn't a copy.
+    if a.canonicalize()? == b.canonicalize()? {
+        return Ok(false);
+    }
     let (a, b) = (File::open(a)?, File::open(b)?);
     let part = |f: &File| {
         let mut v = vec![];
@@ -329,118 +441,227 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A folder in a project, and the place where its copy goes.
-    fn begin(name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
-        let d = std::env::temp_dir().join(format!("hexcomb-moving-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        let (from, notes) = (d.join("farm/big"), d.join("state/deleted/2026-01-01 10.00.00"));
-        fs::create_dir_all(from.join("deep/empty")).unwrap();
-        fs::create_dir_all(&notes).unwrap();
-        fs::write(from.join("a"), "a").unwrap();
-        fs::write(from.join("deep/b"), "b").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("nowhere", from.join("link")).unwrap();
-        (d, from, notes.join("big"), notes)
+    const DATE: &str = "2026-01-01 10.00.00";
+    /// A folder in a project, and the folder for its copy.
+    struct Farm {
+        top: PathBuf,
+        state: PathBuf,
+        keep: PathBuf,
+        big: PathBuf,
     }
-    fn trip(from: &Path, to: &Path) -> Trip {
-        Trip { from: from.into(), away: boxed(from).unwrap(), part: boxed(to).unwrap(), to: to.into() }
+    impl Drop for Farm {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.top);
+        }
+    }
+    impl Farm {
+        fn new(name: &str) -> Farm {
+            let top = std::env::temp_dir().join(format!("hexcomb-moving-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&top);
+            fs::create_dir_all(&top).unwrap();
+            let top = top.canonicalize().unwrap();
+            let (big, state) = (top.join("farm/big"), top.join("state"));
+            let keep = state.join("deleted").join(DATE);
+            fs::create_dir_all(big.join("deep/empty")).unwrap();
+            fs::create_dir_all(&keep).unwrap();
+            fs::write(big.join("a"), "a").unwrap();
+            fs::write(big.join("deep/b"), "b").unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("nowhere", big.join("link")).unwrap();
+            Farm { top, state, keep, big }
+        }
+        fn note(&self, back: bool) -> Note {
+            let boxes = [".hexcomb-1-0".into(), ".hexcomb-1-1".into()];
+            Note { back, place: self.big.clone(), kept: Path::new(DATE).join("big"), boxes }
+        }
+        fn farm(&self) -> Vec<String> {
+            names(&self.top.join("farm"))
+        }
+        fn notes(&self) -> Vec<String> {
+            names(&self.state.join("moving"))
+        }
     }
     fn names(p: &Path) -> Vec<String> {
-        let mut v: Vec<_> = fs::read_dir(p).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<_> = fs::read_dir(p).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
     }
+    fn text(p: &Path) -> String {
+        fs::read_to_string(p).unwrap_or_default()
+    }
     fn complete(p: &Path) -> bool {
         let link = !cfg!(unix) || fs::read_link(p.join("link")).is_ok_and(|l| l == Path::new("nowhere"));
-        link && p.join("deep/empty").is_dir()
-            && fs::read(p.join("a")).is_ok_and(|b| b == b"a")
-            && fs::read(p.join("deep/b")).is_ok_and(|b| b == b"b")
+        link && p.join("deep/empty").is_dir() && text(&p.join("a")) == "a" && text(&p.join("deep/b")) == "b"
     }
 
     #[test]
     fn everything_arrives_or_nothing_goes() {
-        let (d, from, to, notes) = begin("all");
-        assert!(carry(&from, &to, &notes).unwrap().is_none());
-        assert!(complete(&to) && names(&d.join("farm")).is_empty() && names(&notes) == ["big"]);
+        let f = Farm::new("all");
+        assert!(carry(&f.big, &f.keep, "big", false).unwrap().is_none());
+        assert!(complete(&f.keep.join("big")) && f.farm().is_empty() && names(&f.keep) == ["big"] && f.notes().is_empty());
         // And back again, but not over something.
-        fs::write(&from, "taken").unwrap();
-        assert_eq!(carry(&to, &from, &notes).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        fs::remove_file(&from).unwrap();
-        assert!(carry(&to, &from, &notes).unwrap().is_none());
-        assert!(complete(&from) && names(&d.join("farm")) == ["big"] && names(&notes).is_empty());
+        fs::write(&f.big, "taken").unwrap();
+        assert_eq!(carry(&f.big, &f.keep, "big", true).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        fs::remove_file(&f.big).unwrap();
+        assert!(carry(&f.big, &f.keep, "big", true).unwrap().is_none());
+        assert!(complete(&f.big) && f.farm() == ["big"] && names(&f.keep).is_empty() && f.notes().is_empty());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             // Something in it can't be read, so the whole of it can't be copied. The administrator can read everything.
-            fs::set_permissions(from.join("deep/b"), fs::Permissions::from_mode(0o000)).unwrap();
-            if fs::read(from.join("deep/b")).is_err() {
-                assert!(carry(&from, &to, &notes).is_err());
-                assert!(names(&d.join("farm")) == ["big"] && names(&notes).is_empty());
+            fs::set_permissions(f.big.join("deep/b"), fs::Permissions::from_mode(0o000)).unwrap();
+            if fs::read(f.big.join("deep/b")).is_err() {
+                assert!(carry(&f.big, &f.keep, "big", false).is_err());
+                assert!(f.farm() == ["big"] && names(&f.keep).is_empty() && f.notes().is_empty());
             }
-            fs::set_permissions(from.join("deep/b"), fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(complete(&from));
+            fs::set_permissions(f.big.join("deep/b"), fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(complete(&f.big));
         }
-        fs::remove_dir_all(&d).unwrap()
     }
 
     #[test]
     fn what_comes_after_the_copying_stays() {
-        let (d, from, to, _) = begin("late");
-        let t = trip(&from, &to);
+        let f = Farm::new("late");
+        let t = f.note(false).trip(&f.state).unwrap();
         t.pack().unwrap();
-        assert_eq!(names(&d.join("farm")).len(), 1, "only the box is there");
-        assert_eq!(fs::read_to_string(t.away.parent().unwrap().join(".gitignore")).unwrap(), "*\n");
+        assert_eq!((f.farm(), text(&f.top.join("farm/.hexcomb-1-0/.gitignore"))), (vec![".hexcomb-1-0".to_string()], "*\n".into()));
         let known = t.copy().unwrap();
         // A program that still works in the folder makes a file, and writes into another one.
         fs::write(t.away.join("deep/new"), "new").unwrap();
         fs::write(t.away.join("a"), "a and more").unwrap();
-        let (rest, why) = t.unpack(&|p| known.get(p).is_some_and(|s| *s == state(p))).unwrap();
+        let (rest, why) = t.unpack(&|p| known.get(p).is_some_and(|s| *s == state_of(p))).unwrap();
         assert_eq!((names(&rest), names(&rest.join("deep"))), (vec!["a".to_string(), "deep".into()], vec!["new".to_string()]));
         assert_eq!(why.to_string(), "something new came into it");
-        assert!(complete(&to));
-        fs::remove_dir_all(&d).unwrap()
+        assert!(complete(&f.keep.join("big")) && is_box(&t.away), "and Git still ignores it");
     }
 
     #[test]
-    fn the_next_start_finishes_what_was_under_way() {
-        let (d, from, to, notes) = begin("next");
-        let state = d.join("state");
-        let t = trip(&from, &to);
-        let note = notes.join(NOTE);
-        // While it is at work, nobody else touches it.
-        let mine = t.write_down(&note).unwrap();
-        t.pack().unwrap();
-        make_box(&t.part).unwrap();
-        fs::create_dir(&t.part).unwrap();
-        fs::write(t.part.join("a"), "a").unwrap();
-        assert!(finish(&state).is_empty() && t.away.exists() && under_way(&notes));
-        // It ends in the middle of copying.
-        drop(mine);
-        assert_eq!(finish(&state), [format!("Hexcomb ended while it moved big, so it is back in {}", d.join("farm").display())]);
-        assert!(complete(&from) && names(&d.join("farm")) == ["big"] && names(&notes).is_empty());
-        // It ends in the middle of removing, and a program has made something new.
-        let mine = t.write_down(&note).unwrap();
+    fn the_next_start_puts_back_what_was_not_copied_yet() {
+        for back in [false, true] {
+            let f = Farm::new(if back { "back" } else { "out" });
+            if back {
+                fs::rename(&f.big, f.keep.join("big")).unwrap()
+            }
+            let t = f.note(back).trip(&f.state).unwrap();
+            // While it is at work, nobody else touches it, and its copies are not old, whatever their date says.
+            let (_, mine) = f.note(back).write_down(&f.state).unwrap();
+            t.pack().unwrap();
+            make_box(&t.part).unwrap();
+            fs::create_dir(&t.part).unwrap();
+            fs::write(t.part.join("a"), "a").unwrap();
+            assert!(finish(&f.state).is_empty() && t.away.exists() && t.part.exists());
+            if cfg!(unix) {
+                assert!(under_way(&f.state).contains(DATE))
+            }
+            // It ends in the middle of copying.
+            drop(mine);
+            let home = t.from.parent().unwrap().display();
+            assert_eq!(finish(&f.state), [format!("Hexcomb ended while it moved big. It is back in {home}")]);
+            assert!(complete(&t.from) && f.notes().is_empty() && !t.part.parent().unwrap().exists());
+            assert_eq!((f.farm().len(), names(&f.keep).len()), if back { (0, 1) } else { (1, 0) });
+        }
+    }
+
+    #[test]
+    fn the_next_start_removes_only_what_is_in_the_copy() {
+        let f = Farm::new("rest");
+        let t = f.note(false).trip(&f.state).unwrap();
+        drop(f.note(false).write_down(&f.state).unwrap());
         t.pack().unwrap();
         t.copy().unwrap();
         fs::remove_file(t.away.join("a")).unwrap();
         fs::write(t.away.join("deep/new"), "new").unwrap();
-        drop(mine);
-        let said = finish(&state);
+        fs::write(t.away.join("deep/b"), "B").unwrap();
+        let said = finish(&f.state);
         assert!(said.len() == 1 && said[0].contains("but something is still in"), "{said:?}");
-        assert!(complete(&to) && names(&t.away) == ["deep"] && names(&t.away.join("deep")) == ["new"]);
-        // If its place is taken by now, it stays in its box.
-        fs::remove_dir_all(d.join("farm")).unwrap();
-        fs::create_dir(d.join("farm")).unwrap();
-        fs::rename(&to, &from).unwrap();
-        let mine = t.write_down(&note).unwrap();
+        assert!(complete(&t.to) && names(&t.away) == ["deep"] && names(&t.away.join("deep")) == ["b", "new"] && f.notes().is_empty());
+        // If what looks like the copy is only a link to the same files, nothing goes at all.
+        #[cfg(unix)]
+        {
+            let f = Farm::new("link");
+            let t = f.note(false).trip(&f.state).unwrap();
+            drop(f.note(false).write_down(&f.state).unwrap());
+            t.pack().unwrap();
+            std::os::unix::fs::symlink(&t.away, &t.to).unwrap();
+            finish(&f.state);
+            assert!(text(&t.away.join("a")) == "a" && text(&t.away.join("deep/b")) == "b");
+        }
+    }
+
+    #[test]
+    fn what_is_missing_or_taken_is_said_once_and_can_come_back() {
+        let f = Farm::new("gone");
+        let t = f.note(false).trip(&f.state).unwrap();
+        drop(f.note(false).write_down(&f.state).unwrap());
         t.pack().unwrap();
-        fs::write(&from, "new").unwrap();
-        drop(mine);
-        assert!(finish(&state)[0].contains("could not go back"));
-        assert!(complete(&t.away) && fs::read_to_string(&from).unwrap() == "new");
-        // A disk that isn't there now may come back.
-        drop(Trip { from: d.join("gone/x"), away: d.join("gone/box/x"), ..t }.write_down(&note).unwrap());
-        assert!(finish(&state).is_empty() && under_way(&notes));
-        fs::remove_dir_all(&d).unwrap()
+        make_box(&t.part).unwrap();
+        fs::write(&t.part, "a part").unwrap();
+        // The folder where a disk belongs can be there without the disk.
+        let (farm, disk) = (f.top.join("farm"), f.top.join("disk"));
+        fs::rename(&farm, &disk).unwrap();
+        fs::create_dir(&farm).unwrap();
+        let said = finish(&f.state);
+        assert!(said.len() == 1 && said[0].contains("isn't there any more") && said[0].contains(&t.part.display().to_string()), "{said:?}");
+        assert!(finish(&f.state).is_empty() && t.part.exists() && under_way(&f.state).contains(DATE));
+        fs::remove_dir(&farm).unwrap();
+        assert!(finish(&f.state).is_empty() && !f.notes().is_empty(), "or the folder isn't there either");
+        // The disk is back, but something else is in the place by now.
+        fs::rename(&disk, &farm).unwrap();
+        fs::write(&f.big, "new").unwrap();
+        finish(&f.state);
+        assert!(complete(&t.away) && text(&f.big) == "new" && !f.notes().is_empty());
+        fs::remove_file(&f.big).unwrap();
+        assert!(finish(&f.state)[0].contains("It is back in"));
+        assert!(complete(&f.big) && f.farm() == ["big"] && f.notes().is_empty() && !under_way(&f.state).contains(DATE));
+        // A copy may be all that is left, so it stays if there is any doubt. An empty box doesn't.
+        drop(f.note(false).write_down(&f.state).unwrap());
+        make_box(&t.away).unwrap();
+        make_box(&t.part).unwrap();
+        fs::write(&t.part, "a part").unwrap();
+        assert!(finish(&f.state).is_empty() && f.notes().is_empty() && text(&t.part) == "a part" && f.farm() == ["big"]);
+    }
+
+    #[test]
+    fn a_note_can_never_lead_to_anything_but_a_box() {
+        let f = Farm::new("forged");
+        let precious = f.top.join("precious");
+        fs::create_dir(&precious).unwrap();
+        fs::write(precious.join("a.txt"), "years of work").unwrap();
+        // A file from a project ends up among the copies, whatever it is called, and nobody reads it there.
+        let four = |a: &str| f.top.join(a).to_string_lossy().into_owned();
+        let old = serde_json::json!({ "from": four("x"), "away": four("other"), "part": four("precious"), "to": four("y") }).to_string();
+        for name in [".hexcomb-moving", "1-1.json", "moving"] {
+            fs::write(f.top.join("farm").join(name), &old).unwrap();
+            put_away(&f.top.join("farm").join(name), &f.keep, name).unwrap();
+        }
+        assert!(finish(&f.state).is_empty() && f.notes().is_empty());
+        // Even one in the right folder does no harm if it isn't one of ours.
+        let good = |n: Note| n.trip(&f.state).is_some();
+        assert!(good(f.note(false)) && good(f.note(true)));
+        let names = ["..", "", "precious", ".hexcomb-1", ".hexcomb-1-", ".hexcomb-1-0/../precious", ".hexcomb-a-0", "/", ".hexcomb-1-0/x"];
+        for b in names {
+            assert!(!good(Note { boxes: [b.into(), ".hexcomb-1-1".into()], ..f.note(false) }), "{b}");
+            assert!(!good(Note { boxes: [".hexcomb-1-1".into(), b.into()], ..f.note(true) }), "{b}");
+        }
+        for k in ["../../precious/a", "/precious/a", DATE, "", "x/../../../precious/a"] {
+            assert!(!good(Note { kept: k.into(), ..f.note(true) }), "{k}")
+        }
+        for p in [Path::new("precious"), &f.top.join("farm/../precious"), Path::new("/"), Path::new("")] {
+            assert!(!good(Note { place: p.into(), ..f.note(true) }), "{p:?}")
+        }
+        fs::create_dir_all(f.state.join("moving")).unwrap();
+        fs::write(f.state.join("moving/1-1.json"), &old).unwrap();
+        fs::write(f.state.join("moving/1-2.json"), "{").unwrap();
+        assert!(finish(&f.state).is_empty());
+        // A folder that is only called like a box isn't one.
+        let mut n = f.note(true);
+        n.place = f.top.join("farm/precious");
+        let t = n.trip(&f.state).unwrap();
+        fs::create_dir_all(&t.part).unwrap();
+        fs::write(t.part.join("a.txt"), "years of work").unwrap();
+        fs::rename(&f.big, &t.from).unwrap();
+        drop(n.write_down(&f.state).unwrap());
+        finish(&f.state);
+        assert_eq!((text(&t.part.join("a.txt")), text(&precious.join("a.txt"))), ("years of work".into(), "years of work".into()));
     }
 }

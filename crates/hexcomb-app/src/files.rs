@@ -95,11 +95,11 @@ impl FileAct {
         let rest = |r: moving::Rest| r.map(|(p, e)| (p.to_string_lossy().into_owned(), e.to_string()));
         match self {
             FileAct::Delete { path, keep, .. } => {
-                let r = moving::move_to(&root.join(path), &keep.join(path), keep).map_err(|e| e.to_string())?;
+                let r = moving::put_away(&root.join(path), keep, path).map_err(|e| e.to_string())?;
                 out.left.extend(rest(r))
             }
             FileAct::Back { step: FileStep::Deleted { path, keep }, to } => {
-                match moving::move_to(&keep.join(path), &root.join(to.as_ref().unwrap_or(path)), keep) {
+                match moving::bring_back(keep, path, &root.join(to.as_ref().unwrap_or(path))) {
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => out.taken = true,
                     Err(e) => return Err(format!("{e}. The copy is in {}", keep.display())),
