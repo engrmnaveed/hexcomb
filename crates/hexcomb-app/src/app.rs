@@ -7,8 +7,8 @@ mod lists;
 pub use lists::{tree, view, window};
 
 use crate::{
-    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, NONE, Pane, Picking, Pointer,
-    ProjectWindow, ReviewWindow, Root, Settings, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
+    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, NONE, Pane, Part, Picking,
+    Pointer, ProjectWindow, ReviewWindow, Root, Settings, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
     beside::Opens,
     connect::{Found, Places},
     count, edit,
@@ -16,6 +16,7 @@ use crate::{
     jobs::{Act, Event, Job, Source},
     keys::{Cmd, Key, Keymap, Press, Scope, Terminal},
     menu::{self, Item},
+    packs,
 };
 use hexcomb_code::Grammars;
 use hexcomb_git::{Filter, Repo};
@@ -24,7 +25,7 @@ use hexcomb_review::{
     agents::{self, Agent},
 };
 use hexcomb_search::{Names, Ranker};
-use hexcomb_text::{Buffer, Language, Move, Pack, clean};
+use hexcomb_text::{Buffer, Language, Move, clean};
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
@@ -71,7 +72,7 @@ pub struct App {
     /// Where grammars that aren't part of Hexcomb come from.
     pub shop: Arc<Shop>,
     /// Those that didn't come, or that the user stopped. They are left alone until the next start.
-    pub(crate) gave_up: HashSet<Pack>,
+    pub(crate) gave_up: HashSet<Part>,
     pub toolbox: Arc<Toolbox>,
     /// The languages' own tools that this project could use.
     pub tools: Vec<ToolView>,
@@ -143,6 +144,8 @@ impl App {
             r.trust(notes.trusted())
         }
         let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
+        let grammars = Grammars::new(helpers);
+        packs::move_the_reader(&grammars);
         let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
         let agents = state.as_ref().map(|s| agents::all(s, chrono::Utc::now().timestamp())).unwrap_or_default();
         let settings = Settings::read(state.as_deref());
@@ -171,7 +174,7 @@ impl App {
             quit: false,
             note: None,
             tasks: vec![],
-            grammars: Arc::new(Grammars::new(helpers)),
+            grammars: Arc::new(grammars),
             shop: Arc::new(Shop::ours()),
             gave_up: HashSet::new(),
             toolbox: Arc::new(toolbox),

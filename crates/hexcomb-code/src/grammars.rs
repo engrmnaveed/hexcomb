@@ -160,7 +160,7 @@ impl Grammars {
     }
     /// Where the program for a pack belongs.
     pub fn program(&self, p: Pack) -> Option<PathBuf> {
-        Some(self.folder.as_ref()?.join(format!("{}{}", p.file(), std::env::consts::EXE_SUFFIX)))
+        Some(self.folder.as_ref()?.join(format!("{}{}", p.id(), std::env::consts::EXE_SUFFIX)))
     }
     pub fn has(&self, p: Pack) -> bool {
         self.program(p).is_some_and(|f| f.is_file())

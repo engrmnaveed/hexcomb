@@ -1,7 +1,7 @@
 //! The editor's tabs: files being edited, and comparisons.
 use crate::tables::{self, TableView};
 use crate::{
-    App, Dialog, Pane, Then,
+    App, Dialog, Pane, Part, Then,
     disk::{self, Content, Stamp, Unsaved},
     jobs::{Compared, Job, Source},
 };
@@ -304,7 +304,7 @@ impl App {
     pub(crate) fn paint(&mut self, i: usize) {
         let Some(path) = self.tabs.get(i).map(|t| t.path.clone()) else { return };
         if let Some(p) = Language::of(&path).and_then(Language::pack) {
-            self.need(p)
+            self.need(Part::Grammar(p))
         }
         let (path, tip) = match self.tabs[i].diff() {
             Some(d) => App::origin(d),
@@ -552,7 +552,7 @@ impl App {
             self.add_tab(&file.path, title, Body::Diff(Box::new(v)));
         }
         if let Some(p) = Language::of(&file.path).and_then(Language::pack) {
-            self.need(p)
+            self.need(Part::Grammar(p))
         }
         if let Some(d) = self.diff_mut() {
             d.wants_new = line;
@@ -592,7 +592,7 @@ impl App {
         }
         (d.data, d.file, d.ready) = (data, file, true);
         if needs_reader {
-            self.need(hexcomb_text::Pack::Reader)
+            self.need(Part::Reader)
         }
         self.line_up(i);
         let Body::Diff(d) = &mut self.tabs[i].body else { return };

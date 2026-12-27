@@ -40,7 +40,7 @@ impl App {
             Event::Found(f, r) => self.log.found(f, r, &mut self.jobs),
             Event::Fetching(p, n) => {
                 if let Some(size) = self.shop.size(p) {
-                    self.progress(Doing::Grammar(p), n, size)
+                    self.progress(Doing::Get(p), n, size)
                 }
             }
             Event::Fetched(p, r) => self.fetched(p, r),
@@ -53,8 +53,8 @@ impl App {
             Event::Checked(c) => self.checked(*c),
             Event::Lost(t, why) => self.lost(t, why),
             Event::Packages(t) => self.packages_changed(t),
-            Event::Files(n, packs, tools) => {
-                packs.into_iter().for_each(|p| self.need(p));
+            Event::Files(n, parts, tools) => {
+                parts.into_iter().for_each(|p| self.need(p));
                 self.tools_wanted(tools);
                 self.end(Doing::Files);
                 self.names = Arc::new(n);

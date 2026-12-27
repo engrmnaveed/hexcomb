@@ -45,7 +45,7 @@ pub(super) fn compare(repo: &Repo, g: &Grammars, source: &Source, f: &FileChange
         && kinds.0.is_none_or(|k| kinds.1.is_none_or(|l| k == l));
     if let Some(k) = kinds.0.or(kinds.1).filter(|_| both) {
         c.prints = stamped();
-        if !g.has(Pack::Reader) {
+        if !Part::Reader.is_here(g) {
             c.needs_reader = true;
             c.why = Some(format!("This is a {}.", k.name().to_lowercase()));
             return c;

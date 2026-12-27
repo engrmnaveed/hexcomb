@@ -15,25 +15,25 @@ impl Bench {
         match job {
             Job::Files => {
                 let names = hexcomb_search::files(&self.root, stop);
-                let mut packs: Vec<Pack> = names.iter().filter_map(|n| Language::of(n)?.pack()).collect();
+                let mut parts: Vec<Part> = names.iter().filter_map(|n| Some(Part::Grammar(Language::of(n)?.pack()?))).collect();
                 // Many files can have such a name, and only the first bytes tell. A few are enough.
                 let table = |n: &&str| hexcomb_tables::Kind::likely(n) && tables::kind_of(n, &self.root.join(n)).is_some();
                 if names.iter().filter(|n| hexcomb_tables::Kind::likely(n)).take(200).any(|n| table(&n)) {
-                    packs.push(Pack::Reader)
+                    parts.push(Part::Reader)
                 }
-                packs.sort();
-                packs.dedup();
+                parts.sort();
+                parts.dedup();
                 let tools = Toolbox::wanted(&names);
-                return send(Event::Files(names, packs, tools));
+                return send(Event::Files(names, parts, tools));
             }
             Job::Hosts(p, wanted) => return send(Event::Hosts(connect::look(&p), wanted)),
             Job::Connect(p, all) => return send(Event::Connected(all.iter().map(|f| (f.host, connect::add(f, &p))).collect())),
-            Job::Fetch { pack, shop, stop } => {
-                let r = match self.grammars.program(pack) {
-                    Some(p) => shop.fetch(pack, &p, &stop, &|n| send(Event::Fetching(pack, n))),
+            Job::Fetch { part, shop, stop } => {
+                let r = match part.program(&self.grammars) {
+                    Some(p) => shop.fetch(part, &p, &stop, &|n| send(Event::Fetching(part, n))),
                     None => Err("there is no place to keep it".into()),
                 };
-                return send(Event::Fetched(pack, r));
+                return send(Event::Fetched(part, r));
             }
             Job::Find { query, run } => {
                 let r = hexcomb_search::text(&self.root, &query, MOST_HITS, stop, |h| send(Event::Hits(run, h)));

@@ -10,11 +10,10 @@ mod server;
 use desk::{Desk, Folder, How, git, init, save};
 
 use hexcomb_app::{
-    App, Body, DiffView, Mode, Mouse,
+    App, Body, DiffView, Mode, Mouse, Part,
     fetch::Shop,
     jobs::Source,
     keys::{Cmd, Key, Press},
-    text::Pack,
 };
 use make::{sheet, workbook};
 use rusqlite::Connection;
@@ -45,7 +44,7 @@ impl Desk {
         Desk::at(&top, &home, How::Threads, |a| {
             a.windows.size = (150, 40);
             if with_reader {
-                let p = a.grammars.program(Pack::Reader).unwrap();
+                let p = Part::Reader.program(&a.grammars).unwrap();
                 fs::create_dir_all(p.parent().unwrap()).unwrap();
                 fs::copy(PROGRAM, p).unwrap();
             }

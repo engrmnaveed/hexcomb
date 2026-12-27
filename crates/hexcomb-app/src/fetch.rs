@@ -4,7 +4,7 @@
 //!
 //! The address and the checksum of every file are part of Hexcomb. Nothing in a project can change them. The system's own `curl`
 //! or `wget` does the work, as in our installer, so the user's proxy and certificates count.
-use hexcomb_text::Pack;
+use crate::packs::{Part, forget_older_readers};
 use hexcomb_tools::Tool;
 use serde::Deserialize;
 use sha2::{Digest, Sha256, Sha512};
@@ -47,16 +47,16 @@ impl Shop {
     fn find(&self, name: &str) -> Option<(&File, &str)> {
         self.files.get(name).map(|f| (f, self.from.as_str())).or_else(|| self.also.iter().find_map(|s| s.find(name)))
     }
-    fn name(p: Pack) -> String {
+    fn name(p: Part) -> String {
         format!("{}-{}-{}.gz", p.id(), std::env::consts::OS, std::env::consts::ARCH)
     }
     /// How large the download for this computer is, if there is one.
-    pub fn size(&self, p: Pack) -> Option<u64> {
+    pub fn size(&self, p: Part) -> Option<u64> {
         self.find(&Self::name(p)).map(|f| f.0.size)
     }
 
-    /// Downloads a grammar, checks it, and puts its program in place. `so_far` hears about the progress.
-    pub fn fetch(&self, p: Pack, program: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
+    /// Downloads a program, checks it, and puts its program in place. `so_far` hears about the progress.
+    pub fn fetch(&self, p: Part, program: &Path, stop: &AtomicBool, so_far: &dyn Fn(u64)) -> Result<(), String> {
         let name = Self::name(p);
         let (file, from) = self.find(&name).ok_or("there is none for this kind of computer")?;
         let folder = program.parent().ok_or("there is no place to keep it")?;
@@ -77,7 +77,10 @@ impl Shop {
             Err(_) if program.is_file() => {}
             r => r.map_err(trouble)?,
         }
-        forget_older(folder);
+        match p {
+            Part::Grammar(_) => forget_older(folder),
+            Part::Reader => forget_older_readers(program),
+        }
         Ok(())
     }
 }
@@ -394,7 +397,7 @@ impl Makers {
     }
 }
 
-/// Removes what earlier versions of Hexcomb had fetched. Each kept it in a folder named after a number.
+/// Removes the grammars that earlier versions of Hexcomb had fetched. Each kept them in a folder named after a number.
 fn forget_older(folder: &Path) {
     let number = |p: &Path| p.file_name()?.to_str()?.parse::<u32>().ok();
     let (Some(now), Some(all)) = (number(folder), folder.parent().and_then(|d| fs::read_dir(d).ok())) else { return };

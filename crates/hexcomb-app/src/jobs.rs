@@ -9,6 +9,7 @@ pub(crate) use compare::comparable;
 pub use threads::{Runner, broke_off};
 
 use crate::{
+    Part,
     connect::{self, Host, Places},
     disk,
     fetch::Shop,
@@ -27,7 +28,7 @@ use hexcomb_git::{
 };
 use hexcomb_review::{Print, prints};
 use hexcomb_search::{Hit, Names, Query, Total};
-use hexcomb_text::{Colours, Language, Pack, Text};
+use hexcomb_text::{Colours, Language, Text};
 use hexcomb_tools::{Found, Tool};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -100,7 +101,7 @@ pub enum Job {
     Ask(Box<Ask>),
     /// Downloads a grammar.
     Fetch {
-        pack: Pack,
+        part: Part,
         shop: Arc<Shop>,
         stop: Arc<AtomicBool>,
     },
@@ -278,7 +279,7 @@ pub enum Event {
     },
     Found(Filter, Result<Graph, String>),
     /// Every file of the project, the grammars they need that aren't part of Hexcomb, and the tools they could use.
-    Files(Names, Vec<Pack>, Vec<Tool>),
+    Files(Names, Vec<Part>, Vec<Tool>),
     /// The tools that are on this computer already, how much each still needs to download, and how much memory the computer has.
     Sought(Vec<(Tool, Option<Found>, Option<u64>)>, Option<u64>),
     /// How much of a tool has arrived, in bytes.
@@ -292,8 +293,8 @@ pub enum Event {
     /// Other packages are installed now.
     Packages(Tool),
     /// How much of a grammar has arrived, in bytes.
-    Fetching(Pack, u64),
-    Fetched(Pack, Result<(), String>),
+    Fetching(Part, u64),
+    Fetched(Part, Result<(), String>),
     /// The lines of a database or a spreadsheet.
     Tables(u64, Box<Result<Paper, String>>),
     Ignored(Vec<String>),

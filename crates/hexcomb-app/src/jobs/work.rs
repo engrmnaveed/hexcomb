@@ -96,7 +96,7 @@ impl Bench {
                         if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
                         // Errors can be seen only when the grammar is there.
                         Language::of(&f.path).is_some_and(|l| self.grammars.works(l)),
-                        self.grammars.has(Pack::Reader),
+                        Part::Reader.is_here(&self.grammars),
                     )
                         .hash(&mut h);
                     ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish(), f)

@@ -100,9 +100,9 @@ fn without_answer(job: &Job) -> Box<dyn FnOnce(String) -> Vec<Event>> {
                 }
             })
         }
-        Job::Fetch { pack, .. } => {
-            let pack = *pack;
-            Box::new(move |why| vec![Event::Fetched(pack, Err(why))])
+        Job::Fetch { part, .. } => {
+            let part = *part;
+            Box::new(move |why| vec![Event::Fetched(part, Err(why))])
         }
         Job::Tool(Order::Get(t, _)) => {
             let t = *t;

@@ -1,6 +1,6 @@
 //! What goes on in the background, so the user can see what is loading and stop it where that is possible.
 use crate::{
-    App, Body, Mode,
+    App, Body, Mode, Part,
     jobs::Job,
     keys::{Key, Press},
 };
@@ -25,7 +25,7 @@ pub enum Doing {
     History,
     Review,
     /// Getting a grammar.
-    Grammar(Pack),
+    Get(Part),
     /// Getting or starting a language's tool.
     Tool(Tool),
     /// Adding the plugin to an agent's program.
@@ -104,9 +104,9 @@ impl App {
         self.mode = Mode::Tasks { sel: sel.min(self.tasks.len().saturating_sub(1)) }
     }
     pub(crate) fn try_again(&mut self, i: usize) {
-        if let Some(Task { what: Doing::Grammar(p), failed: Some(_), .. }) = self.tasks.get(i) {
+        if let Some(Task { what: Doing::Get(p), failed: Some(_), .. }) = self.tasks.get(i) {
             let p = *p;
-            self.end(Doing::Grammar(p));
+            self.end(Doing::Get(p));
             self.gave_up.remove(&p);
             self.need(p)
         }
@@ -126,7 +126,7 @@ impl App {
                     self.leads.run += 1
                 }
                 match what {
-                    Doing::Grammar(p) => drop(self.gave_up.insert(p)),
+                    Doing::Get(p) => drop(self.gave_up.insert(p)),
                     Doing::Tool(t) => self.stopped_tool(t),
                     _ => {}
                 }
@@ -141,7 +141,7 @@ impl App {
     /// Stops every grammar that is on its way.
     pub(crate) fn stop_grammars(&mut self) {
         self.tasks.retain(|t| {
-            let grammar = matches!(t.what, Doing::Grammar(_));
+            let grammar = matches!(t.what, Doing::Get(_));
             if let (true, Some(s)) = (grammar, &t.stop) {
                 s.store(true, Relaxed)
             }
@@ -149,38 +149,46 @@ impl App {
         })
     }
     /// Gets a grammar in the background if it isn't here yet. Files stay plain until it is.
-    pub(crate) fn need(&mut self, p: Pack) {
+    pub(crate) fn need(&mut self, p: Part) {
         let Some(size) = self.shop.size(p) else { return };
-        let under_way = self.doing(Doing::Grammar(p)).is_some();
-        if !self.settings.downloads || under_way || self.gave_up.contains(&p) || self.grammars.folder().is_none() || self.grammars.has(p) {
+        let under_way = self.doing(Doing::Get(p)).is_some();
+        if !self.settings.downloads
+            || under_way
+            || self.gave_up.contains(&p)
+            || self.grammars.folder().is_none()
+            || p.is_here(&self.grammars)
+        {
             return;
         }
         let stop: Arc<AtomicBool> = Arc::default();
-        self.begin(Doing::Grammar(p), format!("Getting {}", p.name()), Some(stop.clone()));
-        self.progress(Doing::Grammar(p), 0, size);
-        self.jobs.push(Job::Fetch { pack: p, shop: self.shop.clone(), stop })
+        self.begin(Doing::Get(p), format!("Getting {}", p.name()), Some(stop.clone()));
+        self.progress(Doing::Get(p), 0, size);
+        self.jobs.push(Job::Fetch { part: p, shop: self.shop.clone(), stop })
     }
     pub(crate) fn progress(&mut self, what: Doing, n: u64, all: u64) {
         if let Some(t) = self.tasks.iter_mut().find(|t| t.what == what) {
             t.done = Some((n, all))
         }
     }
-    pub(crate) fn fetched(&mut self, p: Pack, r: Result<(), String>) {
+    pub(crate) fn fetched(&mut self, p: Part, r: Result<(), String>) {
         match r {
             Ok(()) => {
-                self.end(Doing::Grammar(p));
+                self.end(Doing::Get(p));
                 let mut name = p.name().to_string();
                 name[..1].make_ascii_uppercase();
                 self.say(format!("{name} is ready, and stays on this computer for all projects"));
-                if p == Pack::Reader { self.reader_came() } else { self.colour_again(p) }
+                match p {
+                    Part::Grammar(p) => self.colour_again(p),
+                    Part::Reader => self.reader_came(),
+                }
             }
             Err(why) => {
                 // If the user stopped it, there is nothing left to say.
-                let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Grammar(p)) else { return };
+                let Some(t) = self.tasks.iter_mut().find(|t| t.what == Doing::Get(p)) else { return };
                 (t.failed, t.done) = (Some(why.clone()), None);
                 self.gave_up.insert(p);
                 self.say(match p {
-                    Pack::Reader => format!("Databases and spreadsheets can't be shown for now, because {why}"),
+                    Part::Reader => format!("Databases and spreadsheets can't be shown for now, because {why}"),
                     _ => format!("{} files stay plain for now, because {why}", p.name()),
                 })
             }
