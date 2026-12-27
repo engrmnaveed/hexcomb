@@ -76,7 +76,7 @@ did() {
 # Something to know. The display keeps it for the end.
 note() {
     if "$rich"; then
-        notes="${notes:-}  $honey!$off $1
+        notes="$notes  $honey!$off $1
 "
     else
         say "Note: $1"
@@ -170,45 +170,127 @@ profiles() {
     esac
 }
 
-# Makes new terminals find programs in a folder. $1 is the folder.
-add_to_path() {
-    case "$1" in
-        "$HOME"/*) folder="\$HOME${1#"$HOME"}" ;;
-        *) folder=$1 ;;
+# The line that makes a shell find programs in a folder. $1 is the shell's file, and $2 is the folder.
+path_line() {
+    case "$2" in
+        "$HOME"/*) folder="\$HOME${2#"$HOME"}" ;;
+        *) folder=$2 ;;
     esac
-    profiles | {
-        files=
-        while IFS= read -r file; do
-            case "$file" in
-                *.fish) line="fish_add_path --global \"$folder\" $mark" ;;
-                *) line="export PATH=\"$folder:\$PATH\" $mark" ;;
-            esac
-            if [ -f "$file" ] && grep -Fqx "$line" "$file"; then continue; fi
-            mkdir -p "$(dirname "$file")"
-            # Start on a new line, even if the file doesn't end with one.
-            if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then printf '\n' >>"$file"; fi
-            printf '%s\n' "$line" >>"$file"
-            "$rich" || say "Added $1 to your PATH in $file"
-            files="$files${files:+ and }$(short "$file")"
-        done
-        [ -z "$files" ] || did 'New terminals will find it' "one line added to $files"
-    }
+    case "$1" in
+        *.fish) say "fish_add_path --global \"$folder\" $mark" ;;
+        *) say "export PATH=\"$folder:\$PATH\" $mark" ;;
+    esac
 }
 
-# Takes our lines out of the shell's files again, and leaves everything else as it is.
-remove_from_path() {
+# These files belong to the user, and a shell may not start with half of one. So every change is checked, and if anything is
+# not as expected, the file stays as it was and the user hears about it. In the C locale, all bytes are letters.
+has_line() { [ -f "$1" ] && LC_ALL=C grep -Fqx -e "$2" "$1" 2>/dev/null; }
+bytes() { wc -c <"$1" | tr -d ' '; }
+
+# Gives a file other content. It stays the same file, so links, owners and rights stay too. $1 is the file, $2 is a file with
+# the new content, and $3 is one with the old content.
+put() {
+    trap '' HUP INT TERM
+    put=true
+    if ! { cat "$2" >"$1"; } 2>/dev/null || [ "$(bytes "$1")" != "$(bytes "$2")" ]; then
+        put=false
+        if ! { cat "$3" >"$1"; } 2>/dev/null; then
+            spare=$3
+            note "$(short "$1") could not be written. What it held before is in $3"
+        fi
+    fi
+    trap stopped HUP INT TERM
+    "$put"
+}
+
+# Adds a line to the end of a file. $1 is the file, and $2 is the line.
+add_line() {
+    mkdir -p "$(dirname "$1")" 2>/dev/null || return 1
+    existed=false
+    gap=
+    if [ -e "$1" ]; then
+        existed=true
+        { cat "$1" >"$temp/old"; } 2>/dev/null || return 1
+        # Start on a new line, even if the file doesn't end with one.
+        if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then
+            gap='
+'
+        fi
+    fi
+    if { printf '%s%s\n' "$gap" "$2" >>"$1"; } 2>/dev/null && has_line "$1" "$2"; then return 0; fi
+    if ! "$existed"; then
+        [ -L "$1" ] || rm -f "$1"
+    elif [ "$(bytes "$1")" != "$(bytes "$temp/old")" ]; then
+        put "$1" "$temp/old" "$temp/old" || :
+    fi
+    return 1
+}
+
+# Takes a line out of a file, and leaves every other byte as it is. head and tail copy what they get, while grep and sed may
+# stop at a letter they don't know.
+take_line() {
+    [ -n "$temp" ] || return 1
+    { cat "$1" >"$temp/old"; } 2>/dev/null || return 1
+    # Not every grep knows -a, but those that don't need it.
+    at=$(LC_ALL=C grep -aFnx -e "$2" "$temp/old" 2>/dev/null || LC_ALL=C grep -Fnx -e "$2" "$temp/old" 2>/dev/null || :)
+    at=${at%%:*}
+    case "$at" in '' | *[!0-9]*) return 1 ;; esac
+    {
+        [ "$at" = 1 ] || head -n "$((at - 1))" "$temp/old"
+        tail -n "+$((at + 1))" "$temp/old"
+    } >"$temp/new" 2>/dev/null || return 1
+    # Now exactly our line may be missing. If it was the last one, it may have had no line break.
+    missing=$(($(bytes "$temp/old") - $(bytes "$temp/new")))
+    ours=$(printf '%s' "$2" | wc -c)
+    [ "$missing" -eq "$((ours + 1))" ] || [ "$missing" -eq "$((ours))" ] || return 1
+    if [ -s "$temp/new" ] || [ -L "$1" ]; then put "$1" "$temp/new" "$temp/old"; else rm -f "$1"; fi
+}
+
+# Makes new terminals find programs in a folder. $1 is the folder.
+add_to_path() {
     files=
+    while IFS= read -r file; do
+        line=$(path_line "$file" "$1")
+        if has_line "$file" "$line"; then continue; fi
+        if add_line "$file" "$line"; then
+            "$rich" || say "Added $1 to your PATH in $file"
+            files="$files${files:+ and }$(short "$file")"
+        else
+            note "$(short "$file") could not be changed, so new terminals may not find Hexcomb. You can add this line yourself: $line"
+        fi
+    done <<END
+$(profiles)
+END
+    [ -z "$files" ] || did 'New terminals will find it' "one line added to $files"
+}
+
+# Takes our line for a folder out of the shell's files again, and leaves everything else as it is. $1 is the folder.
+remove_from_path() {
+    shared=false
+    for file in "$1"/*; do
+        if [ -e "$file" ] || [ -L "$file" ]; then shared=true; fi
+    done
+    files=
+    left=
     for file in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" \
         "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/hexcomb.fish"; do
-        if [ ! -f "$file" ] || ! grep -Fq "$mark" "$file"; then continue; fi
-        rest=$(mktemp)
-        grep -Fv "$mark" "$file" >"$rest" || :
-        if [ -s "$rest" ]; then cat "$rest" >"$file"; else rm -f "$file"; fi
-        rm -f "$rest"
-        "$rich" || say "Cleaned $file"
-        files="$files${files:+, }$(short "$file")"
+        line=$(path_line "$file" "$1")
+        if has_line "$file" "$line"; then
+            if "$shared"; then
+                left="$left${left:+, }$(short "$file")"
+            elif take_line "$file" "$line"; then
+                "$rich" || say "Cleaned $file"
+                files="$files${files:+, }$(short "$file")"
+            else
+                note "$(short "$file") was left as it is, because our line could not be taken out safely. You can delete it yourself: $line"
+            fi
+        elif [ -f "$file" ] && LC_ALL=C grep -Fq -e "$mark" "$file" 2>/dev/null; then
+            note "$(short "$file") still has a line from this installer. It was changed, or it is for another folder, so it was left alone."
+        fi
     done
     [ -z "$files" ] || did 'Took our line out of your shell settings' "$files"
+    [ -z "$left" ] || did "Terminals still find $(short "$1"), because other programs are in it" "one line stays in $left" \
+        "Left $1 on your PATH, because other programs are in it"
 }
 
 # Whether the short name in our folder is the one this script made.
@@ -226,6 +308,11 @@ add_short_name() {
 }
 
 uninstall() {
+    changed=true
+    # Without room for a copy, the shell's files are left alone.
+    temp=$(mktemp -d 2>/dev/null) || temp=
+    trap tidy EXIT
+    trap stopped HUP INT TERM
     if short_is_ours; then rm -f "$to/hxc"; fi
     if [ -f "$to/hexcomb" ]; then
         # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
@@ -235,7 +322,7 @@ uninstall() {
     else
         did "Hexcomb is not in $(short "$to")" '' "Hexcomb is not in $to"
     fi
-    remove_from_path
+    remove_from_path "$to"
     case "$(uname -s)" in
         Darwin) kept="$HOME/Library/Application Support/Hexcomb" ;;
         *) kept="${XDG_STATE_HOME:-$HOME/.local/state}/hexcomb" ;;
@@ -248,6 +335,7 @@ uninstall() {
         fi
     done
     if "$rich"; then
+        [ -z "$notes" ] || printf '\n%s' "$notes"
         printf '\n  %sHexcomb is gone.%s Thank you for trying it.\n' "$bold" "$off"
         [ ! -d "$kept" ] || printf '  Your review marks and comments are still in %s\n' "$(short "$kept")"
         printf '\n'
@@ -339,8 +427,7 @@ install() {
     if [ -n "$version" ]; then from=$from/download/v$version; else from=$from/latest/download; fi
 
     temp=$(mktemp -d)
-    new=
-    trap 'if "$rich"; then printf "%s" "${esc}[?25h"; fi; rm -rf "$temp" ${new:+"$new"}' EXIT
+    trap tidy EXIT
     trap stopped HUP INT TERM
 
     case "$target" in
@@ -446,10 +533,16 @@ farewell() {
     elif [ -z "$was" ]; then
         printf '  %sKeys and guide:%s https://github.com/engrmnaveed/hexcomb\n' "$dim" "$off"
     fi
-    if [ -n "${notes:-}" ]; then printf '\n%s' "$notes"; fi
+    if [ -n "$notes" ]; then printf '\n%s' "$notes"; fi
     printf '\n'
     # Hexcomb itself knows how to find Claude and Codex, and asks whether to add its plugin. Versions before 0.8.3 don't.
     if [ -t 1 ] && "$to/hexcomb" --help 2>/dev/null | grep -q -- --offer; then "$to/hexcomb" --offer || :; fi
+}
+# Leaves nothing behind, except the only copy of something.
+tidy() {
+    if "$rich"; then printf '%s' "${esc}[?25h"; fi
+    if [ -n "$temp" ] && [ -z "$spare" ]; then rm -rf "$temp"; fi
+    if [ -n "$new" ]; then rm -f "$new"; fi
 }
 # Ctrl+C, or a terminal that was closed.
 stopped() {
@@ -468,6 +561,10 @@ main() {
     to=
     remove=false
     named=
+    temp=
+    new=
+    spare=
+    notes=
     set_up_display
     [ -n "${HOME:-}" ] || fail "HOME is not set."
     while [ "$#" -gt 0 ]; do
