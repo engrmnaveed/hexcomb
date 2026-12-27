@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.4
+
+- **Removing Hexcomb can no longer damage your shell settings:** with a nearly full disk, or an unusual character in a file such as `.zshrc` or `.bashrc`, the uninstaller could cut the file short. Now it takes out exactly its own line, checks the result before it writes anything, and otherwise leaves the file alone and says so
+- **Other programs stay reachable:** if other programs are in the same folder as Hexcomb, the folder stays on your PATH when you remove Hexcomb
+- **Installing goes on when a shell file can't be changed,** and says which line to add
+- **On Windows,** the installer no longer undoes a change that another installer made to your PATH during the download
+- **Command on a Mac:** in Ghostty and kitty, Hexcomb now shows and uses Cmd for every key that the terminal passes on, such as **Cmd+S** and **Cmd+X**. Most other terminals keep Cmd for themselves, so Hexcomb shows Ctrl there, and **F1** says why
+
 ## 0.8.3
 
 - **Hexcomb offers itself to Claude and Codex:** if you use one of them, the installer and Hexcomb ask once whether to add the plugin, and set it up when you say yes. It is enough to have their desktop app, and if you use both, you can choose one. If you say no, you find it under **File › Use Beside Claude or Codex**, or as `hexcomb --connect`. `hexcomb --disconnect` takes the plugin out again, and so does uninstalling Hexcomb

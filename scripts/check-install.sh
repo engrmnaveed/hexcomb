@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Only the chosen downloader can be found, as on a computer that has just that one.
 mkdir "$work/bin"
-for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed tail tar gzip dirname sha256sum shasum perl git printf ln readlink wc date sleep tr stty "$with"; do
+for t in sh env uname sysctl mktemp mkdir rm cp mv chmod cat cut grep sed head tail tar gzip dirname sha256sum shasum perl git printf ln readlink wc date sleep tr stty "$with"; do
     p=$(command -v "$t" 2>/dev/null) || continue
     case "$p" in /*) ln -s "$p" "$work/bin/$t" ;; esac
 done
@@ -31,7 +31,7 @@ run() {
     shell=$1
     shift
     fetch "$from/scripts/install.sh" |
-        env -i HOME="$home" SHELL="$shell" PATH="${path:-$work/bin}" HEXCOMB_FROM="${source:-$from}" HEXCOMB_SHOW="${show:-}" sh -s -- "$@" 2>&1
+        env -i HOME="$home" SHELL="$shell" PATH="${path:-$work/bin}" HEXCOMB_FROM="${source:-$from}" HEXCOMB_SHOW="${show:-}" LANG="${lang:-}" sh -s -- "$@" 2>&1
 }
 fresh() {
     home=$work/home-$1
@@ -77,6 +77,72 @@ path=$home/.local/bin:$work/bin
 out=$(run /bin/zsh) || bad "folder already on PATH"
 [ ! -e "$home/.zshrc" ] || bad "no shell file is touched when the folder is already on PATH"
 ok "leaves shell files alone when it can"
+
+# The shell's files belong to the user. Whatever is in them, only our line may go.
+fresh careful
+# shellcheck disable=SC2016 # The shell that reads the file expands it, not this one.
+line='export PATH="$HOME/.local/bin:$PATH" # Added by the Hexcomb installer'
+rc=$home/.zshrc
+same() { [ "$(cksum <"$rc")" = "$(cksum <"$home/want")" ]; }
+lang=C.UTF-8
+# A letter from an old encoding, a zero byte, and no line break at the end. grep and sed stumble over these.
+printf 'alias a=b\n# caf\351\nbindkey "\000" x\n' >"$home/want"
+{
+    cat "$home/want"
+    printf '%s\nalias c=d' "$line"
+} >"$rc"
+printf 'alias c=d' >>"$home/want"
+out=$(run /bin/zsh --uninstall) || bad "uninstall with an unusual shell file"
+same || bad "every other byte of a shell file stays"
+
+# A line that the user has changed is theirs.
+# shellcheck disable=SC2016 # The same here.
+printf 'export PATH="$HOME/go/bin:$HOME/.local/bin:$PATH" # Added by the Hexcomb installer\n' >"$home/want"
+cat "$home/want" >"$rc"
+out=$(run /bin/zsh --uninstall) || bad "uninstall with a changed line"
+same || bad "a line that the user has changed stays"
+case "$out" in *"was left alone"*) ;; *) bad "it says that a changed line was left alone" ;; esac
+
+# Other programs in the folder would no longer be found.
+mkdir -p "$home/.local/bin"
+echo x >"$home/.local/bin/other"
+printf 'alias a=b\n%s\n' "$line" >"$home/want"
+cat "$home/want" >"$rc"
+out=$(run /bin/zsh --uninstall) || bad "uninstall beside another program"
+same || bad "the folder stays on the PATH while other programs are in it"
+rm "$home/.local/bin/other"
+out=$(run /bin/zsh --uninstall) || bad "uninstall after the other program"
+[ "$(cat "$rc")" = 'alias a=b' ] || bad "the line goes when no program is left"
+
+# Many people keep these files in a folder of their own, and link to them.
+mkdir "$home/dotfiles"
+printf '%s\n' "$line" >"$home/dotfiles/zshrc"
+rm "$rc"
+ln -s dotfiles/zshrc "$rc"
+out=$(run /bin/zsh --uninstall) || bad "uninstall with a linked shell file"
+[ -L "$rc" ] && [ -f "$home/dotfiles/zshrc" ] && [ ! -s "$home/dotfiles/zshrc" ] || bad "a linked shell file stays linked"
+rm "$rc"
+
+# Copying goes wrong halfway, as on a full disk.
+printf 'alias a=b\n%s\nalias c=d\n' "$line" >"$home/want"
+cat "$home/want" >"$rc"
+mv "$work/bin/tail" "$work/bin/tail-kept"
+printf '#!/bin/sh\nexit 0\n' >"$work/bin/tail"
+chmod +x "$work/bin/tail"
+out=$(run /bin/zsh --uninstall) || bad "uninstall when copying fails"
+rm "$work/bin/tail"
+mv "$work/bin/tail-kept" "$work/bin/tail"
+same || bad "a shell file stays whole when copying fails"
+case "$out" in *"left as it is"*"$line"*) ;; *) bad "it says which line to delete" ;; esac
+
+# A shell file that can't be written is no reason to stop.
+rm "$rc"
+mkdir "$rc"
+out=$(run /bin/zsh) || bad "install when the shell file can't be written"
+case "$out" in *"could not be changed"*"$line"*"To start"*) ;; *) bad "it says which line to add" ;; esac
+"$home/.local/bin/hexcomb" --version >/dev/null || bad "the program is installed all the same"
+lang=
+ok "never damages a shell file"
 
 fresh shown
 show=always

@@ -70,6 +70,8 @@ On Windows, in PowerShell:
 
 This also removes the grammars and tools that Hexcomb downloaded. Your review marks and comments stay, and the command says where they are.
 
+**Your shell settings:** the installer adds one line to them if new terminals wouldn't find Hexcomb otherwise, and removing Hexcomb takes out exactly this line. If you have changed it, or if a file can't be changed safely, the file stays as it is, and the command says so. If other programs are in the same folder, the line stays too, because terminals would no longer find them.
+
 ## Options
 
 On macOS and Linux, options go after `sh -s --`. To install a certain version:

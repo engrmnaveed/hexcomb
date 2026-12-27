@@ -130,10 +130,10 @@ function Install-Hexcomb {
 
         # The user's own PATH, with names such as %USERPROFILE% left as they are.
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
-        $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-        $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
-        $folders = $path -split ';'
+        # Always read right before it is changed, because another installer may have changed it during the download.
+        function Read-Path { [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
         function Save-Path([string]$New) {
+            $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
             $key.SetValue('Path', $New, $kind)
             # This also tells Windows, so that new windows know about it.
             [Environment]::SetEnvironmentVariable('HexcombInstaller', '1', 'User')
@@ -150,7 +150,11 @@ function Install-Hexcomb {
                 if (-not (Get-ChildItem $To -Force)) { Remove-Item $To }
             }
             else { Write-Done "Hexcomb is not in $To" '' "Hexcomb is not in $To" }
-            if ($folders -contains $To) {
+            $path = Read-Path
+            if (($path -split ';') -contains $To -and (Test-Path $To) -and (Get-ChildItem $To -Force)) {
+                Write-Done 'Left the folder on your PATH' 'other programs are in it' "Left $To on your PATH, because other programs are in it"
+            }
+            elseif (($path -split ';') -contains $To) {
                 # Everything else stays exactly as it is, even an empty entry.
                 $us = [regex]::Escape($To)
                 Save-Path ($path -replace "(?<=^|;)$us;", '' -replace ";?(?<=^|;)$us$", '')
@@ -234,7 +238,8 @@ function Install-Hexcomb {
         }
         finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
-        $added = $folders -notcontains $To
+        $path = Read-Path
+        $added = ($path -split ';') -notcontains $To
         if ($added) {
             Save-Path $(if ($path -eq '') { $To } elseif ($path.EndsWith(';')) { "$path$To;" } else { "$path;$To" })
             Write-Done 'New windows will find it' 'added to your PATH' 'Added it to your PATH'

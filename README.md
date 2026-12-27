@@ -178,6 +178,8 @@ Syntax errors are marked while you type, and next to the agent that left them.
 
 Most actions have more than one key, because terminals and other tools keep some for themselves. [The interface design](docs/interface.md) explains the choices and how to set your own.
 
+**On a Mac,** Ghostty and kitty pass <kbd>Cmd</kbd> on, and Hexcomb then shows it: <kbd>Cmd</kbd> <kbd>S</kbd> saves, for example. Apple's Terminal keeps <kbd>Cmd</kbd> for itself, so it is <kbd>Ctrl</kbd> there. Pasting with <kbd>Cmd</kbd> <kbd>V</kbd> works everywhere.
+
 ## Safe by design
 
 - **Opening a project runs nothing from it.** Until you trust it, you can look but not change anything with Git.

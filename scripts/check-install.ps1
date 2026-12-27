@@ -74,7 +74,9 @@ try {
     Invoke-Installer | Out-Null
     $said = Invoke-Installer @{ Uninstall = $true }
     Assert 'leaves a hxc that belongs to something else alone' ((Get-Content $short) -eq 'mine' -and -not (Test-Path $exe)) $said
+    Assert 'leaves a folder on the PATH while other programs are in it' (@((Read-UserPath) -split ';' | Where-Object { $_ -eq $to }).Count -eq 1) $said
     Remove-Item $short
+    $said = Invoke-Installer @{ Uninstall = $true }
     Assert 'leaves the PATH exactly as it was' ((Read-UserPath) -ceq $original) $said
     foreach ($odd in '', 'C:\a', 'C:\a;', '%USERPROFILE%\bin;;C:\b;', ';C:\a') {
         Write-UserPath $odd
