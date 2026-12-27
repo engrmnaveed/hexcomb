@@ -173,7 +173,7 @@ So they are off until the user says yes, start only when a file needs them, show
 
 ## Safety
 
-- **Opening a project runs nothing from it.** Until the user trusts it, Hexcomb switches off every program that the project's Git settings could start, and refuses to change anything with Git. A test opens a project full of such traps and checks that none of them springs.
+- **Opening a project runs nothing from it.** Until the user trusts it, two locks hold, and each works without the other. On macOS and Linux, the Git that Hexcomb asks may not start any process, whatever the settings say. The system enforces that, except for root. On every system, Hexcomb reads the names of the project's settings before each question, for the very folder it is about, and switches off whatever could start a program. If that isn't possible, it doesn't ask. Git may not fetch anything either, and Hexcomb refuses to change anything with Git. Tests open projects full of traps and check that none of them springs, and that each would without the locks.
 - **File contents can't control the terminal.** Special control codes in files, diffs and commit messages are shown as visible text.
 - **Hard-to-undo actions ask first,** and a quick Enter cancels them. Rolled-back files are copied to the state folder before they change.
 - **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to the state folder before a result replaces it.
