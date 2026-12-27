@@ -587,8 +587,7 @@ impl App {
                 if d.file.kind == hexcomb_git::Kind::Deleted {
                     return None;
                 }
-                let print = d.data.prints.iter().fold(0u64, |n, p| n.rotate_left(5) ^ p.short());
-                (path, print)
+                (path, d.version())
             }
             _ => return None,
         };
@@ -723,7 +722,7 @@ impl App {
             match &mut t.body {
                 // An answer about an older text is of no use. The next one is on its way.
                 Body::File(f) if f.buffer.version == version => f.problems = c.problems,
-                Body::Diff(d) => d.problems = c.problems,
+                Body::Diff(d) if d.version() == version => d.problems = c.problems,
                 _ => {}
             }
         }

@@ -8,7 +8,7 @@ use hexcomb_app::{
     App, Body, Checked, Doings, Mode, Order, Target, Toolbox,
     fetch::Makers,
     git::{Repo, real},
-    jobs::{Event, Job, Runner},
+    jobs::{Bench, Event, Job, Runner},
     keys::{Cmd, Key, Keymap, Press, Terminal},
     langs::{Found, Problem, Rust, Tool, Weight, Whose, find, go},
 };
@@ -20,8 +20,8 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc::{Receiver, channel},
     },
     thread,
@@ -324,6 +324,51 @@ fn what_a_tool_says_is_shown_in_three_strengths() {
     d.keys("Ctrl+N l Up Enter Esc");
     assert!(d.orders().iter().any(|o| matches!(o, Order::Stop(Tool::TypeScript))));
     assert!(d.app.tab().unwrap().file().unwrap().problems.is_none() && d.top_line().contains("TypeScript tool: off"));
+}
+
+/// An agent goes on writing while someone looks at its work.
+#[test]
+fn a_comparison_never_shows_what_was_said_about_an_older_text() {
+    let mut d = running();
+    let repo = d.app.repo.clone().unwrap();
+    let mut bench = Bench::new(d.app.root.clone(), Some(repo.clone()), d.app.grammars.clone(), d.app.toolbox.clone());
+    // Does everything but what is for a tool, and returns that.
+    let mut work = |d: &mut Desk, text: &str| {
+        fs::write(d.app.root.join("src/main.ts"), text).unwrap();
+        d.app.take(Event::Status(repo.status(repo.root()).map_err(|e| e.0)));
+        d.app.run(Cmd::CommitWindow);
+        d.keys("Home Down Enter");
+        let mut checks = vec![];
+        while let Some(j) = d.app.jobs.pop() {
+            match j {
+                Job::Tool(Order::Check(c)) => checks.push(c.about),
+                Job::Compare { .. } => {
+                    let out = Mutex::new(vec![]);
+                    bench.run(j, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
+                    out.into_inner().unwrap().into_iter().for_each(|e| d.app.take(e))
+                }
+                _ => {}
+            }
+        }
+        checks
+    };
+    let said = |about| {
+        let problems = Some(vec![problem(1, 0..1, Weight::Error, "Wrong")]);
+        let c = Checked { tool: Tool::TypeScript, about, problems, without_packages: false, memory: 1 << 20, busy: false, trouble: None };
+        Event::Checked(Box::new(c))
+    };
+    let shown = |d: &Desk| d.app.tab().unwrap().diff().unwrap().problems.as_ref().map(Vec::len);
+    d.app.take(said((0, 0)));
+    let first = *work(&mut d, "gone;\n").last().unwrap();
+    d.app.take(said(first));
+    assert_eq!(shown(&d), Some(1));
+    let second = *work(&mut d, "one;\ntwo;\n").last().unwrap_or(&first);
+    assert_eq!(shown(&d), None, "the text is another one now");
+    d.app.take(said(first));
+    assert_eq!(shown(&d), None, "this comes too late");
+    assert_ne!(first, second);
+    d.app.take(said(second));
+    assert_eq!(shown(&d), Some(1));
 }
 
 #[test]
