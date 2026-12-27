@@ -1,6 +1,6 @@
 //! Things that open over the windows: text fields, lists to pick from, search in files, and questions.
 use crate::{
-    Pane,
+    FileAct, Pane, Stop,
     connect::Host,
     jobs::Act,
     keys::{Key, Press},
@@ -10,6 +10,7 @@ use hexcomb_git::{Filter, Id};
 use hexcomb_review::Comment;
 use hexcomb_search::{Hit, Query, Total};
 use hexcomb_text::{Buffer, Move};
+use std::collections::HashSet;
 
 /// An open menu starts with nothing highlighted, so Left and Right move freely between menus.
 pub const NONE: usize = usize::MAX;
@@ -79,6 +80,10 @@ pub enum Mode {
 
 /// Moves and edits that work the same wherever text is typed. Returns false if the key means something else.
 pub fn edit(b: &mut Buffer, p: Press, lines: bool, page: usize, mac: bool) -> bool {
+    if p.ctrl && !p.alt && matches!(p.key, Key::Char('a' | 'A')) {
+        b.select_all();
+        return true;
+    }
     let jump = p.ctrl || (p.alt && mac);
     let m = match p.key {
         Key::Left if jump => Move::WordLeft,
@@ -190,6 +195,14 @@ pub struct Finder {
     pub busy: bool,
     pub total: Total,
     pub problem: Option<String>,
+    /// What to put in the place of what was found, if that is what the user is here for.
+    pub replacing: bool,
+    pub with: Field,
+    pub stop: Stop,
+    /// Lines that stay as they are.
+    pub off: HashSet<(String, u32)>,
+    /// Only this tab is searched, as it is on screen.
+    pub(crate) here: Option<u64>,
 }
 impl Default for Finder {
     fn default() -> Self {
@@ -202,6 +215,11 @@ impl Default for Finder {
             busy: false,
             total: Total::default(),
             problem: None,
+            replacing: false,
+            with: Field::new(""),
+            stop: Stop::What,
+            off: HashSet::new(),
+            here: None,
         }
     }
 }
@@ -237,6 +255,18 @@ pub enum Then {
     FilterUser,
     FilterPath,
     NewBranch(Id),
+    /// Makes a file or a folder with the name that was typed.
+    Make {
+        folder: String,
+        dir: bool,
+    },
+    Rename(String),
+    Files(FileAct),
+    /// Replaces what is chosen in the search, or saves these tabs first and searches again.
+    Replace,
+    SaveFirst(Vec<u64>),
+    /// Goes from the question what to find to the one what to put there.
+    ReplaceText,
     /// Adds the plugin to one program, or to all that were asked about.
     Connect(Option<Host>),
 }

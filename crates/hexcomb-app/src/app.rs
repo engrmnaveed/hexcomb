@@ -7,8 +7,8 @@ mod lists;
 pub use lists::{tree, view, window};
 
 use crate::{
-    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, NONE, Pane, Part, Picking,
-    Pointer, ProjectWindow, ReviewWindow, Root, Settings, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
+    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, FileStep, Finder, Leads, Left, LogWindow, Merging, Mode, NONE, Pane, Part,
+    Picking, Pointer, ProjectWindow, ReviewWindow, Root, Settings, Spot, Stop, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
     beside::Opens,
     connect::{Found, Places},
     count, edit,
@@ -107,6 +107,8 @@ pub struct App {
     /// Places to go back to, and those left by going back.
     pub(crate) trail: Vec<crate::leads::Step>,
     pub(crate) ahead: Vec<crate::leads::Step>,
+    /// What was done to files here, for taking it back.
+    pub(crate) steps: Vec<FileStep>,
     pub log: LogWindow,
     pub review: ReviewWindow,
     pub commit: CommitWindow,
@@ -118,6 +120,8 @@ pub struct App {
     pub(crate) awaited: Option<(PathBuf, String)>,
     pub(crate) next_listen: Instant,
     pub(crate) looking: bool,
+    /// When to look at everybody's work although the Review window isn't open, so that its icon tells the truth.
+    next_review: Instant,
     /// What to open when the first look at everybody's work comes back.
     pub(crate) opens: Opens,
     asked_trust: bool,
@@ -129,6 +133,8 @@ pub struct App {
 
 /// How often Hexcomb looks for changes made by others, at most. It slows down if looking takes long.
 const LOOK: Duration = Duration::from_secs(3);
+/// How often it looks for new work while nobody looks at the Review window.
+const REVIEW: Duration = Duration::from_secs(30);
 /// How often it reads what the agents say. That is a few tiny files, so it never has to slow down.
 const LISTEN: Duration = Duration::from_secs(2);
 
@@ -203,6 +209,7 @@ impl App {
             named: vec![],
             trail: vec![],
             ahead: vec![],
+            steps: vec![],
             review: ReviewWindow::default(),
             merging: Merging::default(),
             next_look: Instant::now(),
@@ -210,6 +217,7 @@ impl App {
             awaited: None,
             next_listen: Instant::now(),
             looking: false,
+            next_review: Instant::now() + REVIEW,
             opens: Opens::Waiting,
             asked_trust: false,
             places: None,
@@ -220,7 +228,6 @@ impl App {
             a.windows.show_git = false;
             a.log.loaded = true
         } else {
-            a.focus = Pane::Log;
             a.read_history();
             a.begin(Doing::Review, "Looking for work to review", None);
             a.jobs.extend([Job::Ignored, Job::Pulse { seen: 0, status: true, review: true }]);
@@ -325,13 +332,14 @@ impl App {
             return;
         }
         self.looking = true;
-        self.jobs.push(Job::Pulse {
-            seen: self.log.seen,
-            status: true,
-            review: self.windows.left == Some(Left::Review)
-                || !self.review.loaded
-                || self.tabs.iter().any(|t| t.diff().is_some_and(|d| matches!(d.source, Source::Review { .. }))),
-        })
+        let review = self.windows.left == Some(Left::Review)
+            || !self.review.loaded
+            || Instant::now() >= self.next_review
+            || self.tabs.iter().any(|t| t.diff().is_some_and(|d| matches!(d.source, Source::Review { .. })));
+        if review {
+            self.next_review = Instant::now() + REVIEW
+        }
+        self.jobs.push(Job::Pulse { seen: self.log.seen, status: true, review })
     }
     /// How many files have changes to commit, for the edge of the screen.
     pub fn waiting(&self) -> String {

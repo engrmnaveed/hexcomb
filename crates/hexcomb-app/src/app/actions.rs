@@ -11,6 +11,8 @@ impl App {
         match c {
             // In the Git window, this is the filter of the log.
             Cmd::Find if self.focus.area() == Area::Git => no(self.repo.is_none(), "This folder isn't a Git project"),
+            Cmd::Undo if self.focus == Pane::Project => no(self.steps.is_empty(), "There is nothing to take back here"),
+            Cmd::Rename | Cmd::Delete => no(self.file_here().is_none(), "Choose a file or folder in the Project window first"),
             Cmd::Undo | Cmd::Redo | Cmd::Save if merge || diff.is_some_and(|d| d.edit.is_some()) => None,
             Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::Duplicate | Cmd::DeleteLine | Cmd::Comment if writes => None,
             Cmd::Undo
@@ -22,7 +24,7 @@ impl App {
             | Cmd::DeleteLine
             | Cmd::Comment
             | Cmd::Save => no(!file && self.focus != Pane::Message, "Open a file first"),
-            Cmd::GoToLine | Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::CloseTab | Cmd::Definition | Cmd::Usages => {
+            Cmd::GoToLine | Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::Replace | Cmd::CloseTab | Cmd::Definition | Cmd::Usages => {
                 no(self.tabs.is_empty(), "Open a file first")
             }
             Cmd::NextError | Cmd::PrevError => no(!file && diff.is_none(), "Open a file first"),
@@ -130,13 +132,12 @@ impl App {
             Cmd::Recent => self.pick(Picking::Recent),
             Cmd::Branches => self.pick(Picking::Branch),
             Cmd::FilterBranch => self.pick(Picking::BranchFilter),
-            Cmd::FindInFiles => {
-                if let Some(t) = self.selected_text().filter(|t| !t.contains('\n')) {
-                    self.finder.field = Field::new(&t);
-                    self.search()
-                }
-                self.mode = Mode::Find
-            }
+            Cmd::FindInFiles => self.open_finder(false, false),
+            Cmd::ReplaceInFiles => self.open_finder(true, false),
+            Cmd::Replace => self.open_finder(true, true),
+            Cmd::NewFile => self.ask_new(),
+            Cmd::Rename => self.ask_rename(),
+            Cmd::Delete => self.ask_delete(),
             Cmd::Project => self.toggle(Pane::Project),
             Cmd::Review => self.toggle(Pane::Review),
             Cmd::CommitWindow => self.toggle(Pane::Commit),
@@ -181,6 +182,7 @@ impl App {
                     self.save(self.tab, false);
                 }
             },
+            Cmd::Undo if self.focus == Pane::Project => self.step_back(),
             Cmd::Undo | Cmd::Redo => {
                 let back = c == Cmd::Undo;
                 if self.focus != Pane::Message && self.merge_mut().is_some() {
@@ -217,7 +219,12 @@ impl App {
                 } else {
                     let t = self.selected_text().filter(|t| !t.contains('\n')).unwrap_or(self.last_find.clone());
                     self.dialog = Some(
-                        Dialog::new("Find in this file", "", vec![("Find", Then::FindText), ("Cancel", Then::Close)]).field(Field::new(&t)),
+                        Dialog::new(
+                            "Find in this file",
+                            "",
+                            vec![("Find", Then::FindText), ("Replace…", Then::ReplaceText), ("Cancel", Then::Close)],
+                        )
+                        .field(Field::new(&t)),
                     )
                 }
             }

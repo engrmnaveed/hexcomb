@@ -180,6 +180,17 @@ impl App {
                     self.find_text(&typed, true, false)
                 }
             }
+            Then::ReplaceText => {
+                if !typed.is_empty() {
+                    self.last_find = typed
+                }
+                self.run(Cmd::Replace)
+            }
+            Then::Replace => self.replace_in_project(),
+            Then::SaveFirst(ids) => self.save_first(ids),
+            Then::Make { folder, dir } => self.make(folder, &typed, dir),
+            Then::Rename(path) => self.rename(path, &typed),
+            Then::Files(c) => self.change_files(c),
             Then::Filter(f) => self.filter(f),
             Then::FilterText => self.filter(Filter { text: line, ..self.log.filter.clone() }),
             Then::FilterUser => self.filter(Filter { user: line, ..self.log.filter.clone() }),
@@ -199,7 +210,8 @@ impl App {
         if let Some(b) = self.doing(crate::Doing::Act).map(|t| &t.name) {
             let b = b.clone();
             self.dialog = Some(
-                Dialog::new("Quit now?", format!("Git is still working: {b}"), vec![("Quit", Then::Quit), ("Wait", Then::Close)]).careful(),
+                Dialog::new("Quit now?", format!("This isn't finished yet: {b}"), vec![("Quit", Then::Quit), ("Wait", Then::Close)])
+                    .careful(),
             )
         } else if self.tabs.iter().any(|t| t.dirty() && t.merge().is_some()) {
             self.dialog = Some(

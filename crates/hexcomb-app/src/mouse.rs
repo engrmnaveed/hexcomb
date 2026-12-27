@@ -2,7 +2,7 @@
 //!
 //! While drawing, the interface says what sits where. A click then looks up what is under the pointer.
 use crate::{
-    App, Area, Body, Mode, NONE, Pane, Rect, Root, Spot, Tab,
+    App, Area, Body, Mode, NONE, Pane, Rect, Root, Spot, Stop, Tab,
     jobs::Source,
     keys::{Cmd, Key},
     menu::{self, Item},
@@ -51,6 +51,10 @@ pub enum Target {
     Choice(usize),
     /// A switch in Find in Files: match case, whole words, pattern.
     Switch(u8),
+    /// The field for what to find, or for what to put there.
+    Typing(Stop),
+    /// Whether a line is among those that are replaced.
+    Tick(usize),
     Button(usize),
     Field,
     /// The rest of whatever is open over the windows.
@@ -260,6 +264,15 @@ impl App {
             }
             Mode::Find => {
                 return match target {
+                    // While replacing, a click chooses a line and changes nothing yet.
+                    Some(Target::Choice(i)) if i < self.finder.hits.len() && self.finder.replacing => {
+                        (self.finder.sel, self.finder.stop) = (i, Stop::Hits)
+                    }
+                    Some(Target::Tick(i)) if i < self.finder.hits.len() => {
+                        (self.finder.sel, self.finder.stop) = (i, Stop::Hits);
+                        self.finder.toggle(i)
+                    }
+                    Some(Target::Typing(s)) => self.finder.stop = s,
                     Some(Target::Choice(i)) if i < self.finder.hits.len() => {
                         self.finder.sel = i;
                         self.press(Key::Enter.into())
@@ -272,7 +285,7 @@ impl App {
                         }
                         self.search()
                     }
-                    Some(Target::Popup | Target::Choice(_)) => {}
+                    Some(Target::Popup | Target::Choice(_) | Target::Tick(_)) => {}
                     _ => self.mode = Mode::Work,
                 };
             }

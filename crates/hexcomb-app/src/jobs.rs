@@ -9,7 +9,7 @@ pub(crate) use compare::comparable;
 pub use threads::{Runner, broke_off};
 
 use crate::{
-    Part,
+    FileAct, Outcome, Part,
     connect::{self, Host, Places},
     disk,
     fetch::Shop,
@@ -112,6 +112,8 @@ pub enum Job {
     /// Adds the plugin to them.
     Connect(Places, Vec<connect::Found>),
     Act(Act),
+    /// A change to files, with or without Git.
+    Change(Box<FileAct>),
 }
 
 /// A change to the repository, always started by the user.
@@ -324,6 +326,7 @@ pub enum Event {
     Used(u64, bool),
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
+    Changed(Box<FileAct>, Result<Outcome, String>),
     /// A job broke off that has no other way to say so, and what it was for if the user sees that.
     Broke(Option<Doing>, String),
 }

@@ -282,7 +282,7 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
         Pane::Commit if a.conflicts().next().is_some() => "Enter resolve or compare   Space tick   Shift+F10 actions   Esc editor ".into(),
         Pane::Commit => "Space tick   Enter compare   Tab message   Esc editor ".into(),
         Pane::Message => "Tab buttons   Esc editor ".into(),
-        Pane::Project => "Enter open   type to search   Esc editor ".into(),
+        Pane::Project => "Enter open   + new   type to search   Esc editor ".into(),
         Pane::Details => "Esc editor ".into(),
     };
     let t = hint();

@@ -101,6 +101,7 @@ impl App {
                 }
             }
             Event::MergeChecked(a, c) => self.merge_checked(a, c),
+            Event::Changed(c, r) => self.changed_files(*c, r),
             Event::Done(a, r) => self.done(a, r),
             Event::Broke(what, why) => {
                 what.into_iter().for_each(|w| self.end(w));
@@ -113,14 +114,14 @@ impl App {
         self.reviewed(r);
         match std::mem::replace(&mut self.opens, Opens::Nothing) {
             Opens::FirstChange => self.begin_beside(),
-            // If agents have work waiting, open on it. Otherwise start with the project, as JetBrains does.
-            Opens::Waiting
-                if self.focus == Pane::Log
-                    && self.windows.left == Some(Left::Project)
-                    && self.review.works.iter().any(|w| Some(&w.branch) != self.review.into.as_ref() && self.work_todo(w).1 > 0) =>
-            {
-                self.windows.show_left(Left::Review);
-                self.focus = Pane::Review
+            // The project comes first, and stays on screen. Whoever wants to review hears where that is.
+            Opens::Waiting if self.note.is_none() => {
+                let others = self.review.works.iter().filter(|w| Some(&w.branch) != self.review.into.as_ref());
+                let n: usize = others.map(|w| self.work_todo(w).1).sum();
+                if n > 0 {
+                    let k = self.key_for(Cmd::NextToReview);
+                    self.say(format!("{} in other branches to review. {k} goes to the first", count(n, "change")))
+                }
             }
             _ => {}
         }
@@ -195,6 +196,7 @@ impl App {
     }
 
     pub(crate) fn reload(&mut self) {
+        self.next_review = Instant::now();
         self.check_files();
         self.project.reload();
         self.read_names();

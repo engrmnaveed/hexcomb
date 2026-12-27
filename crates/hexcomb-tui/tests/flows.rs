@@ -299,6 +299,8 @@ fn windows_tabs_and_menus_answer_to_clicks() {
     assert_eq!(d.app.tabs.len(), 1);
 
     d.click(Target::Icon(Pane::Review));
+    assert_eq!(d.app.windows.left, Some(Left::Review));
+    d.click(Target::Icon(Pane::Review));
     assert_eq!(d.app.windows.left, None, "a click on an open window's icon hides it");
     d.click(Target::Icon(Pane::Project));
     assert_eq!((d.app.windows.left, d.app.focus), (Some(Left::Project), Pane::Project));
@@ -378,8 +380,8 @@ fn every_menu_key_opens_it_and_right_goes_all_the_way_round() {
     assert_eq!(seen, (0..menu::MENUS.len()).collect::<Vec<_>>());
     d.keys("Esc Ctrl+M Right Right Down Right");
     assert!(d.screen().contains("Review"));
-    d.keys("Enter");
-    assert_eq!(d.app.focus, Pane::Project);
+    d.keys("Down Enter");
+    assert_eq!(d.app.focus, Pane::Review);
 }
 
 #[test]
@@ -475,6 +477,7 @@ fn everything_works_with_only_the_keys_an_old_mac_terminal_can_send() {
 #[test]
 fn review_goes_change_by_change_and_only_edits_come_back() {
     let mut d = Desk::new();
+    d.keys("Alt+2");
     assert_eq!((d.app.focus, d.left("agent/a"), d.left("agent/b"), d.left("main")), (Pane::Review, 3, 1, 0));
     d.choose_work("agent/a");
     d.keys("F8");

@@ -1,0 +1,566 @@
+//! Creating, renaming and deleting files, and replacing text. Most of these tests try to lose something.
+mod desk;
+mod orchard;
+use desk::{Desk, Folder, git, init, put, save, start};
+use hexcomb_app::{Mode, Mouse, Pane, Stop, Target, keys::Cmd};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Goes to a file or folder in the Project window, opening those around it.
+fn at(d: &mut Desk, path: &str) {
+    d.app.go(Pane::Project);
+    let choose = |d: &mut Desk, p: &str| {
+        let i = d.app.project.tree.iter().position(|n| n.path == p).unwrap_or_else(|| panic!("{p} isn't in the tree"));
+        d.app.project.list.sel = i;
+        i
+    };
+    for (end, _) in path.match_indices('/') {
+        let i = choose(d, &path[..end]);
+        if !d.app.project.tree[i].open {
+            d.keys("Right")
+        }
+    }
+    choose(d, path);
+}
+fn tree(d: &Desk) -> Vec<&str> {
+    d.app.project.tree.iter().map(|n| n.path.as_str()).collect()
+}
+fn read(d: &Desk, path: &str) -> String {
+    String::from_utf8_lossy(&fs::read(d.home.join(path)).unwrap()).into_owned()
+}
+fn open(d: &Desk) -> String {
+    d.app.tab().unwrap().file().unwrap().buffer.text()
+}
+/// Everything below a folder.
+fn all(d: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for f in fs::read_dir(d).into_iter().flatten().flatten().map(|f| f.path()) {
+        if f.is_dir() { out.extend(all(&f)) } else { out.push(f) }
+    }
+    out.sort();
+    out
+}
+
+// ---- New files ---------------------------------------------------------------------------------------------------------
+#[test]
+fn a_new_file_is_made_where_the_user_is_and_opens() {
+    let mut d = Desk::new();
+    at(&mut d, "src");
+    d.keys("+");
+    assert!(d.asked().starts_with("New file or folder\nIn src."), "{}", d.asked());
+    d.write("water/plan.rs");
+    d.keys("Enter");
+    assert_eq!((read(&d, "src/water/plan.rs").as_str(), d.note()), ("", "Created src/water/plan.rs"));
+    assert_eq!((d.app.tab().unwrap().path.as_str(), d.app.focus), ("src/water/plan.rs", Pane::Editor));
+    assert!(tree(&d).contains(&"src/water/plan.rs"), "and its folders are open");
+    assert_eq!(d.app.project.tree[d.app.project.list.sel].path, "src/water/plan.rs");
+    // Beside a file means in the same folder. A folder is made with the other button, or with a line at its end.
+    at(&mut d, "src/tree.rs");
+    d.keys("+");
+    d.write("deep");
+    d.keys("Tab Right Enter");
+    assert!(d.home.join("src/deep").is_dir());
+    assert_eq!(d.app.focus, Pane::Project);
+    d.app.project.list.sel = d.app.project.tree.iter().position(|n| n.path == "README.md").unwrap();
+    d.keys("+");
+    d.write("notes/");
+    d.keys("Enter");
+    assert!(d.home.join("notes").is_dir());
+    // All of it can be taken back, one after the other, but nothing goes that has something in it.
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert!(!d.home.join("notes").exists());
+    put(&d.home, "src/deep/kept.txt", "kept");
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert!(d.note().contains("There is something in deep by now") && d.home.join("src/deep/kept.txt").exists(), "{}", d.note());
+    d.keys("Ctrl+Z");
+    assert!(!d.home.join("src/water/plan.rs").exists() && d.app.tabs.is_empty());
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!(d.note(), "There is nothing to take back here");
+}
+
+#[test]
+fn what_was_written_into_a_new_file_stays() {
+    let mut d = Desk::new();
+    for save in [false, true] {
+        at(&mut d, "README.md");
+        d.keys("+");
+        d.write(if save { "two.rs" } else { "one.rs" });
+        d.keys("Enter");
+        d.write("fn a() {}");
+        if save {
+            d.keys("Ctrl+S")
+        }
+        d.app.go(Pane::Project);
+        d.keys("Ctrl+Z");
+        assert!(d.note().contains("There is something in"), "{}", d.note());
+        assert_eq!(open(&d), "fn a() {}");
+    }
+    assert_eq!(read(&d, "two.rs"), "fn a() {}");
+}
+
+#[test]
+fn names_that_lead_elsewhere_are_refused_and_can_be_corrected() {
+    let mut d = Desk::new();
+    let outside = d.top.join("outside");
+    fs::create_dir(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, d.home.join("way out")).unwrap();
+    let before = all(&d.top);
+    let mut wrong = vec![
+        ("", "It needs a name"),
+        ("  ", "It needs a name"),
+        ("./", "It needs a name"),
+        ("../x", "outside the project"),
+        ("src/../../x", "outside the project"),
+        ("/x", "a place inside the project"),
+        (".git/hooks/pre-commit", "Git's own folder"),
+        ("src/.GIT/x", "Git's own folder"),
+        ("README.md", "README.md is there already"),
+        ("src", "src is there already"),
+        ("README.md/x", ""),
+    ];
+    if cfg!(unix) {
+        wrong.push(("way out/x", "outside the project"))
+    } else {
+        wrong.extend([("a:b", "doesn't allow"), ("nul.txt", "doesn't allow"), ("x.", "doesn't allow"), ("C:\\x", "inside the project")])
+    }
+    for (typed, why) in wrong {
+        d.app.go(Pane::Project);
+        d.app.project.list.sel = d.app.project.tree.iter().position(|n| n.path == "README.md").unwrap();
+        d.keys("+");
+        d.write(typed);
+        d.keys("Enter");
+        assert!(d.asked().contains(why) && d.app.dialog.is_some(), "{typed}: {}", d.asked());
+        // What was typed is still there to be corrected.
+        assert_eq!(d.app.dialog.as_ref().unwrap().field.as_ref().unwrap().value(), typed);
+        d.keys("Esc")
+    }
+    assert_eq!(all(&d.top), before, "and nothing was made anywhere");
+}
+
+// ---- Renaming ----------------------------------------------------------------------------------------------------------
+#[test]
+fn a_renamed_file_keeps_what_is_not_saved_yet() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    d.write("// mine\n");
+    let mine = open(&d);
+    at(&mut d, "src/tree.rs");
+    d.keys("Shift+F6");
+    // The name without its ending is selected, so typing replaces only that.
+    d.write("bush");
+    d.keys("Enter");
+    assert_eq!((d.note(), d.app.tab().unwrap().path.as_str()), ("Renamed to bush.rs", "src/bush.rs"));
+    assert_eq!((d.app.tab().unwrap().title.as_str(), open(&d) == mine), ("bush.rs", true));
+    assert!(!d.home.join("src/tree.rs").exists() && !read(&d, "src/bush.rs").contains("mine"));
+    d.keys("Esc Ctrl+S");
+    assert_eq!(read(&d, "src/bush.rs"), mine);
+    assert!(!d.home.join("src/tree.rs").exists(), "saving doesn't bring the old one back");
+    // It goes to another folder with all that is open, and comes back.
+    at(&mut d, "src/bush.rs");
+    d.keys("Shift+F6 Ctrl+A");
+    d.write("garden/low/bush.txt");
+    d.keys("Enter");
+    assert_eq!((d.note(), d.app.tab().unwrap().path.as_str()), ("Moved to garden/low/bush.txt", "garden/low/bush.txt"));
+    assert_eq!(d.app.tab().unwrap().file().unwrap().language, None);
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!((d.note(), d.app.tab().unwrap().path.as_str()), ("bush.rs is where it was", "src/bush.rs"));
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!((read(&d, "src/tree.rs"), d.app.tab().unwrap().path.as_str()), (mine, "src/tree.rs"));
+}
+
+#[test]
+fn a_renamed_folder_takes_everything_along_and_replaces_nothing() {
+    let mut d = Desk::new();
+    put(&d.home, "src/deep/a.rs", "a");
+    put(&d.home, "other/tree.rs", "not mine");
+    d.keys("F5");
+    at(&mut d, "src/deep/a.rs");
+    d.keys("Enter");
+    at(&mut d, "src");
+    d.keys("Shift+F6");
+    d.write("code");
+    d.keys("Enter");
+    assert_eq!(d.app.tab().unwrap().path, "code/deep/a.rs");
+    assert!(tree(&d).contains(&"code/deep/a.rs"), "folders that were open still are: {:?}", tree(&d));
+    let rename = |d: &mut Desk, from: &str, to: &str| {
+        at(d, from);
+        d.keys("Shift+F6 Ctrl+A");
+        d.write(to);
+        d.keys("Enter");
+        let asked = d.asked();
+        if d.app.dialog.is_some() {
+            d.keys("Esc")
+        }
+        asked
+    };
+    assert!(rename(&mut d, "code", "other").contains("other is there already"));
+    assert!(rename(&mut d, "code/tree.rs", "other/tree.rs").contains("other/tree.rs is there already"));
+    assert!(rename(&mut d, "code", "code/deep/more").contains("can't move into itself"));
+    assert!(rename(&mut d, "code", "../code").contains("outside the project"));
+    assert_eq!((read(&d, "other/tree.rs").as_str(), read(&d, "code/deep/a.rs").as_str()), ("not mine", "a"));
+    // Only the capital letters are different. On many computers that is the same file.
+    assert_eq!(rename(&mut d, "README.md", "Readme.md"), "");
+    assert!(fs::read_dir(&d.home).unwrap().flatten().any(|f| f.file_name() == "Readme.md"));
+    assert_eq!(rename(&mut d, "Readme.md", "Readme.md"), "", "the same name again changes nothing");
+}
+
+#[test]
+fn a_step_that_is_impossible_now_does_not_block_the_ones_before() {
+    let mut d = Desk::new();
+    at(&mut d, "README.md");
+    d.keys("Delete Left Enter");
+    at(&mut d, "log.txt");
+    d.keys("Shift+F6");
+    d.write("book");
+    d.keys("Enter");
+    fs::remove_file(d.home.join("book.txt")).unwrap();
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!(d.note(), "book.txt isn't there any more, so it can't go back");
+    d.keys("Ctrl+Z");
+    assert_eq!(read(&d, "README.md"), "# Trees\n");
+}
+
+#[test]
+fn what_is_open_from_elsewhere_has_nothing_to_do_with_a_file_of_the_same_name() {
+    let mut d = Desk::new();
+    // The agent's version of the same file, with something written into it.
+    d.choose_work("agent/a");
+    d.keys("F8 Space");
+    let of = |d: &Desk| d.app.tab().map(|t| (t.path.clone(), t.diff().is_some(), t.dirty()));
+    assert_eq!(of(&d), Some(("src/tree.rs".into(), true, false)));
+    d.keys("E");
+    d.write("x");
+    assert_eq!(of(&d), Some(("src/tree.rs".into(), true, true)));
+    at(&mut d, "src/tree.rs");
+    d.keys("Shift+F6");
+    d.write("bush");
+    d.keys("Enter");
+    assert_eq!((d.note(), of(&d)), ("Renamed to bush.rs", Some(("src/tree.rs".into(), true, true))));
+    at(&mut d, "src/bush.rs");
+    d.keys("Delete Left Enter");
+    assert_eq!(of(&d), Some(("src/tree.rs".into(), true, true)), "what was written there is still there");
+    assert!(d.agent("a").join("src/tree.rs").exists());
+}
+
+// ---- Deleting ----------------------------------------------------------------------------------------------------------
+#[test]
+fn what_is_deleted_comes_back_with_everything_in_it() {
+    let mut d = Desk::new();
+    put(&d.home, "src/deep/a.rs", "a");
+    put(&d.home, "src/build/x.o", "\0\u{1}");
+    put(&d.home, ".gitignore", "/build\n/src/build\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        fs::set_permissions(d.home.join("src/deep/a.rs"), fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("deep/a.rs", d.home.join("src/link")).unwrap();
+    }
+    d.keys("F5");
+    let before = all(&d.home.join("src"));
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    d.write("x");
+    at(&mut d, "src");
+    d.keys("Delete");
+    let files = if cfg!(unix) { 4 } else { 3 };
+    let asked = d.asked();
+    assert!(asked.contains(&format!("src, with {files} files")) && asked.contains("haven't saved in tree.rs would be lost"), "{asked}");
+    // A quick Enter does nothing.
+    d.keys("Enter");
+    assert!(d.home.join("src").exists() && d.app.tabs.len() == 1);
+    d.keys("Backspace Left Enter");
+    assert!(!d.home.join("src").exists() && d.app.tabs.is_empty() && d.note().starts_with("Deleted src."), "{}", d.note());
+    assert!(!tree(&d).contains(&"src"));
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!((all(&d.home.join("src")), d.note()), (before, "src is back"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(d.home.join("src/deep/a.rs")).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::read_link(d.home.join("src/link")).unwrap(), Path::new("deep/a.rs"));
+    }
+    assert_eq!(git(&d.home, &["status", "--short", "src/tree.rs"]), "");
+}
+
+#[test]
+fn nothing_new_is_covered_by_what_comes_back() {
+    let mut d = Desk::new();
+    at(&mut d, "README.md");
+    d.keys("Delete Left Enter");
+    // The same name again in the same second doesn't cover the first copy.
+    put(&d.home, "README.md", "second");
+    d.keys("F5");
+    at(&mut d, "README.md");
+    d.keys("Delete Left Enter");
+    put(&d.home, "README.md", "third");
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert!(d.asked().contains("There is something else at README.md now. The copy is in"), "{}", d.asked());
+    assert_eq!(read(&d, "README.md"), "third");
+    d.keys("Enter");
+    fs::remove_file(d.home.join("README.md")).unwrap();
+    d.keys("Ctrl+Z");
+    assert_eq!(read(&d, "README.md"), "second");
+    fs::remove_file(d.home.join("README.md")).unwrap();
+    d.keys("Ctrl+Z");
+    assert_eq!(read(&d, "README.md"), "# Trees\n");
+}
+
+#[test]
+fn files_can_be_managed_without_git_and_not_without_a_choice() {
+    let top = Folder::new("plain");
+    let home = top.join("project");
+    put(&home, "a.txt", "a");
+    let mut app = start(&home, None, &top.join("notes"));
+    assert_eq!(app.focus, Pane::Project);
+    app.go(Pane::Editor);
+    for c in [Cmd::Rename, Cmd::Delete] {
+        app.run(c);
+        assert!(app.dialog.is_none() && app.note.as_deref().is_some_and(|n| n.contains("Choose a file or folder")), "{:?}", app.note)
+    }
+    let mut d = Desk::open(&top, &home, false);
+    at(&mut d, "a.txt");
+    d.keys("Delete Left Enter");
+    assert!(!home.join("a.txt").exists(), "{}", d.asked());
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert_eq!(read(&d, "a.txt"), "a");
+}
+
+#[test]
+fn a_file_in_conflict_stays_where_it_is() {
+    let mut d = Desk::new();
+    git(&d.home, &["switch", "-qc", "x"]);
+    put(&d.home, "log.txt", "x\n");
+    save(&d.home, "x");
+    git(&d.home, &["switch", "-q", "main"]);
+    put(&d.home, "log.txt", "y\n");
+    save(&d.home, "y");
+    assert!(!desk::command(&d.home).args(["merge", "x"]).output().unwrap().status.success());
+    d = d.again();
+    at(&mut d, "log.txt");
+    for key in ["Delete", "Shift+F6"] {
+        d.keys(key);
+        assert!(d.app.dialog.is_none() && d.note().contains("Resolve its conflicts first"), "{key}: {}", d.note())
+    }
+}
+
+// ---- Replacing ---------------------------------------------------------------------------------------------------------
+#[test]
+fn replacing_in_the_open_file_is_one_step_that_undo_takes_back() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    d.write("// plant\n");
+    let before = open(&d);
+    let disk = read(&d, "src/tree.rs");
+    // From the question what to find, with the button beside it.
+    d.keys("Ctrl+F");
+    d.write("plant(");
+    d.keys("Tab Right Enter");
+    assert!(d.app.finder.replacing && d.app.finder.file().is_some());
+    d.keys("Enter");
+    d.write("sow(");
+    let screen = d.screen();
+    assert!(screen.contains(" Replace in tree.rs ") && screen.contains("plant(sow("), "{screen}");
+    // The first line stays as it is.
+    d.keys("Tab Space Enter");
+    let after = open(&d);
+    assert_eq!(after.matches("plant(").count(), 1, "{after}");
+    assert_eq!(after, {
+        let i = before.find("plant(").unwrap() + 1;
+        format!("{}{}", &before[..i], before[i..].replace("plant(", "sow("))
+    });
+    assert_eq!(read(&d, "src/tree.rs"), disk, "nothing is saved yet");
+    d.keys("Ctrl+Z");
+    assert_eq!(open(&d), before);
+    d.keys("Ctrl+Shift+Z");
+    assert_eq!(open(&d), after);
+    // What is selected is what goes.
+    d.keys("Ctrl+Home Shift+End Ctrl+Alt+R");
+    assert_eq!((d.app.finder.field.value().as_str(), d.app.finder.stop), ("// plant", Stop::With));
+}
+
+#[test]
+fn replacing_in_the_project_changes_only_what_was_chosen() {
+    let mut d = Desk::new();
+    // Files as they come from many programs: other line ends, a mark at the start, no line break at the end, and not even UTF-8.
+    let files: [(&str, &[u8], &[u8]); 6] = [
+        ("w/crlf.txt", b"old one\r\nkeep\r\nold two\r\n", b"new one\r\nkeep\r\nnew two\r\n"),
+        ("w/mark.txt", b"\xef\xbb\xbfold\nold", b"\xef\xbb\xbfnew\nnew"),
+        ("w/end.txt", b"a\n\n\nold", b"a\n\n\nnew"),
+        ("w/latin.txt", b"caf\xe9 old\nna\xefve\n", b"caf\xe9 new\nna\xefve\n"),
+        ("w/mixed.txt", b"old\r\nx\nold\n", b"new\r\nx\nnew\n"),
+        ("w/run.sh", b"#!/bin/sh\necho old old\n", b"#!/bin/sh\necho new new\n"),
+    ];
+    for (path, old, _) in files {
+        fs::create_dir_all(d.home.join("w")).unwrap();
+        fs::write(d.home.join(path), old).unwrap()
+    }
+    put(&d.home, "build/ignored.txt", "old");
+    put(&d.home, "w/binary", "old\0old");
+    put(&d.home, "w/left.txt", "old\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(d.home.join("w/run.sh"), fs::Permissions::from_mode(0o755)).unwrap()
+    }
+    d.keys("Ctrl+Shift+R");
+    d.write("old");
+    d.keys("Enter");
+    d.write("new");
+    // One file is left out.
+    let i = d.app.finder.hits.iter().position(|h| h.path == "w/left.txt").unwrap();
+    d.keys("Tab");
+    d.app.finder.sel = i;
+    d.keys("Space Enter");
+    assert!(d.asked().starts_with("Replace 10 places in 6 files?") && d.asked().contains("“old” becomes “new”"), "{}", d.asked());
+    d.keys("Enter");
+    let now = |d: &Desk| files.map(|f| fs::read(d.home.join(f.0)).unwrap());
+    assert_eq!(now(&d), files.map(|f| f.2.to_vec()));
+    assert!(d.note().starts_with("Replaced 10 places in 6 files."), "{}", d.note());
+    for (path, text) in [("build/ignored.txt", "old"), ("w/binary", "old\0old"), ("w/left.txt", "old\n")] {
+        assert_eq!(read(&d, path), text)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(d.home.join("w/run.sh")).unwrap().permissions().mode() & 0o777, 0o755)
+    }
+    // One of them changes again before all of it is taken back.
+    fs::write(d.home.join("w/end.txt"), "somebody was here").unwrap();
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z");
+    assert!(d.asked().starts_with("1 file left alone\n  w/end.txt: it changed again since then"), "{}", d.asked());
+    for (path, old, _) in files {
+        let want = if path == "w/end.txt" { b"somebody was here" } else { old };
+        assert_eq!(fs::read(d.home.join(path)).unwrap(), want, "{path}")
+    }
+}
+
+#[test]
+fn a_file_that_changed_since_the_search_is_left_alone() {
+    let mut d = Desk::new();
+    put(&d.home, "a.txt", "old\n");
+    put(&d.home, "b.txt", "x\nold\n");
+    put(&d.home, "c.txt", "old\n");
+    d.keys("Ctrl+Shift+R");
+    d.write("old");
+    d.keys("Enter");
+    d.write("new");
+    d.keys("Enter");
+    // An agent is quicker than the user.
+    put(&d.home, "b.txt", "old\nx\nold\n");
+    fs::remove_file(d.home.join("c.txt")).unwrap();
+    d.keys("Enter");
+    assert_eq!((read(&d, "a.txt").as_str(), read(&d, "b.txt").as_str()), ("new\n", "old\nx\nold\n"));
+    assert!(d.asked().contains("b.txt: it is different from what was found") && d.asked().contains("c.txt:"), "{}", d.asked());
+    assert!(!d.home.join("c.txt").exists());
+}
+
+#[test]
+fn unsaved_text_is_never_replaced_over() {
+    let mut d = Desk::new();
+    put(&d.home, "log.txt", "pine\n");
+    d.app.open_file("log.txt", None);
+    d.settle();
+    d.write("pine more ");
+    d.keys("Ctrl+Shift+R");
+    d.write("pine");
+    d.keys("Enter");
+    d.write("two");
+    d.keys("Enter");
+    assert!(d.asked().starts_with("Save first?\n  log.txt"), "{}", d.asked());
+    assert_eq!(read(&d, "log.txt"), "pine\n");
+    // After saving, it searches again, and then finds what was just written.
+    d.keys("Enter Enter");
+    assert!(d.asked().starts_with("Replace 2 places in 1 file?"), "{}", d.asked());
+    d.keys("Enter");
+    assert_eq!((read(&d, "log.txt").as_str(), open(&d).as_str()), ("two more two\n", "two more two\n"));
+}
+
+#[test]
+fn a_pattern_can_use_parts_and_mistakes_are_said_before_anything_happens() {
+    let mut d = Desk::new();
+    d.keys("Ctrl+Shift+R");
+    d.write(r"plant\((\d)\)");
+    // The switches are the last stop, and letters mean them there.
+    d.keys("Shift+Tab X Tab Enter");
+    d.write("$2");
+    d.keys("Enter");
+    assert!(d.app.dialog.is_none() && d.note().contains("The pattern has no part called $2"), "{}", d.note());
+    d.keys("Ctrl+A");
+    d.write("sow($1, $1)");
+    d.keys("Enter Enter");
+    assert!(read(&d, "src/tree.rs").contains("sow(1, 1);"), "{}", read(&d, "src/tree.rs"));
+    // Back to finding only, with the same key as in the hint, and Enter opens a place again.
+    d.keys("Ctrl+Shift+F");
+    assert!(!d.app.finder.replacing);
+    d.keys("Ctrl+R");
+    assert!(d.app.finder.replacing);
+    d.keys("Ctrl+R Enter");
+    assert_eq!(d.app.focus, Pane::Editor);
+}
+
+#[test]
+fn a_mouse_can_do_all_of_it_too() {
+    let mut d = Desk::new();
+    put(&d.home, "a.txt", "old\nold\n");
+    d.app.run(Cmd::ReplaceInFiles);
+    d.write("old");
+    d.click(Target::Typing(Stop::With));
+    d.write("new");
+    d.click(Target::Tick(1));
+    assert_eq!((d.app.finder.chosen().count(), d.app.finder.stop), (1, Stop::Hits));
+    d.click(Target::Choice(0));
+    assert!(matches!(d.app.mode, Mode::Find) && d.app.tabs.is_empty(), "a click on a line chooses it, and changes nothing");
+    d.click(Target::Switch(1));
+    assert_eq!((d.app.finder.query.word, d.app.finder.chosen().count()), (true, 2), "a new search starts with all lines");
+    d.click(Target::Tick(0));
+    d.keys("Enter");
+    d.button("Replace");
+    assert_eq!(read(&d, "a.txt"), "old\nnew\n");
+    // The actions for a file are where the right mouse button finds them.
+    d.keys("F5");
+    let row = d.app.project.tree.iter().position(|n| n.path == "a.txt").unwrap();
+    let (x, y) = d.cell(Target::Row(Pane::Project, row));
+    d.mouse(Mouse::Menu, x, y);
+    d.item(Cmd::Delete);
+    assert!(d.asked().starts_with("Delete a.txt?"), "{}", d.asked());
+    d.button("Delete");
+    assert!(!d.home.join("a.txt").exists());
+}
+
+// ---- The start ---------------------------------------------------------------------------------------------------------
+#[test]
+fn hexcomb_starts_with_the_files_and_says_what_waits() {
+    let mut d = Desk::new();
+    assert_eq!(d.app.focus, Pane::Project);
+    let screen = d.screen();
+    assert!(screen.contains("README.md") && !screen.contains("agent/a/"), "{screen}");
+    assert!(d.note().contains("4 changes in other branches to review. F8 goes to the first"), "{}", d.note());
+    // Work that comes later is noticed too, although the Review window isn't open.
+    put(&d.agent("b"), "more.txt", "more\n");
+    d.keys("F5");
+    assert_eq!((d.left("agent/b"), d.app.focus), (2, Pane::Project));
+    d.keys("F8");
+    assert!(d.app.tab().unwrap().diff().is_some());
+    // Where nothing waits, nothing is said.
+    let top = Folder::new("quiet");
+    let home = top.join("project");
+    init(&home);
+    put(&home, "a.txt", "a");
+    save(&home, "Start");
+    assert_eq!(Desk::open(&top, &home, true).note(), "");
+}

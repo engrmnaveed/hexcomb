@@ -61,11 +61,15 @@ pub static MENUS: &[(&str, &[Item])] = &[
     (
         "File",
         &[
+            Run(Cmd::NewFile),
             Run(Cmd::GoToFile),
             Run(Cmd::Recent),
             Line,
             Run(Cmd::Save),
             Run(Cmd::Reload),
+            Line,
+            Run(Cmd::Rename),
+            Run(Cmd::Delete),
             Line,
             Run(Cmd::Trust),
             Run(Cmd::Connect),
@@ -89,6 +93,9 @@ pub static MENUS: &[(&str, &[Item])] = &[
             Run(Cmd::FindNext),
             Run(Cmd::FindPrev),
             Run(Cmd::FindInFiles),
+            Line,
+            Run(Cmd::Replace),
+            Run(Cmd::ReplaceInFiles),
             Line,
             Run(Cmd::Duplicate),
             Run(Cmd::DeleteLine),
@@ -188,7 +195,18 @@ pub static MENUS: &[(&str, &[Item])] = &[
 /// What can be done with the thing under the cursor.
 pub fn here(p: Pane, shows: Shows) -> &'static [Item] {
     match p {
-        Pane::Project => &[Run(Cmd::GoToFile), Run(Cmd::FindInFiles), Run(Cmd::FilterPath), Line, Run(Cmd::Reload)],
+        Pane::Project => &[
+            Run(Cmd::NewFile),
+            Run(Cmd::Rename),
+            Run(Cmd::Delete),
+            Run(Cmd::Undo),
+            Line,
+            Run(Cmd::GoToFile),
+            Run(Cmd::FindInFiles),
+            Run(Cmd::FilterPath),
+            Line,
+            Run(Cmd::Reload),
+        ],
         Pane::Review => &[
             Run(Cmd::NextToReview),
             Run(Cmd::MarkFile),

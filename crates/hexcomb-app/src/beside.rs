@@ -24,7 +24,7 @@ const QUIET: Duration = Duration::from_secs(2);
 /// What to open by itself once it is known who changed what. After that, only the user moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opens {
-    /// The Review window, if agents have work waiting.
+    /// Nothing, but the user hears if agents have work waiting.
     Waiting,
     /// The first change of this folder to review. Hexcomb was opened for that.
     FirstChange,

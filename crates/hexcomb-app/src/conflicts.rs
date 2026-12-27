@@ -220,8 +220,11 @@ impl App {
         [clean(&ours), self.merging.unfinished.as_ref().map_or("the other side".into(), |u| clean(&u.theirs))]
     }
     /// Where copies go before something is overwritten.
-    pub(crate) fn safe_place(&self) -> Option<PathBuf> {
-        self.state.as_ref().map(|s| s.join("rolled-back").join(chrono::Local::now().format("%Y-%m-%d %H.%M.%S").to_string()))
+    pub(crate) fn safe_place(&self, kind: &str) -> Option<PathBuf> {
+        let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S").to_string();
+        let all = self.state.as_ref()?.join(kind);
+        // Two steps can happen in the same second, and the second one must not land on the first.
+        (1..).map(|n| all.join(if n == 1 { now.clone() } else { format!("{now} ({n})") })).find(|p| !p.exists())
     }
 
     /// Goes to the next file with conflicts. When there are none left, offers to finish.
@@ -273,7 +276,7 @@ impl App {
 
     fn ask_whole(&mut self, path: &str, s: Stages, why: Option<String>) {
         let [ours, theirs] = self.sides();
-        let act = |v: Stage| Then::Do(Act::Take { files: vec![(path.to_string(), s, v)], keep: self.safe_place() });
+        let act = |v: Stage| Then::Do(Act::Take { files: vec![(path.to_string(), s, v)], keep: self.safe_place("rolled-back") });
         let (title, body, buttons) = match (s.ours, s.theirs) {
             (Some(_), Some(_)) => (
                 format!("Which version of {}?", name(path)),
@@ -483,7 +486,7 @@ impl App {
         let Some(m) = t.merge().filter(|m| m.ready) else { return };
         match m.merge.result() {
             Some(text) => {
-                let act = Act::Resolve { path: t.path.clone(), stages: m.stages, mode: m.mode, text, keep: self.safe_place() };
+                let act = Act::Resolve { path: t.path.clone(), stages: m.stages, mode: m.mode, text, keep: self.safe_place("rolled-back") };
                 self.act(act)
             }
             None => {
@@ -516,7 +519,7 @@ impl App {
         if files.is_empty() {
             return self.say("Choose a file with conflicts in the Commit window first");
         }
-        self.act(Act::Take { files, keep: self.safe_place() })
+        self.act(Act::Take { files, keep: self.safe_place("rolled-back") })
     }
 
     pub(crate) fn ask_finish(&mut self) {
@@ -546,7 +549,10 @@ impl App {
             Dialog::new(
                 format!("Cancel merging {from}?"),
                 format!("{into} goes back to how it was before the merge.{lost}"),
-                vec![("Cancel the Merge", Then::Do(Act::CancelMerge { paths, keep: self.safe_place() })), ("Go On Merging", Then::Close)],
+                vec![
+                    ("Cancel the Merge", Then::Do(Act::CancelMerge { paths, keep: self.safe_place("rolled-back") })),
+                    ("Go On Merging", Then::Close),
+                ],
             )
             .careful(),
         )

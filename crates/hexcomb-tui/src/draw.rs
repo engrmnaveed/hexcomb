@@ -13,8 +13,8 @@ use bars::{bottom, strip, top};
 use compare::compare;
 use editor::{alarm, broken, code, editor, found, selected, tabs, told};
 use hexcomb_app::{
-    App, Area, Body, BranchRow, Dialog, DiffLine, Doings, MergeLine, MergeView, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Target,
-    Tick, ToolView, Wrong, count,
+    App, Area, Body, BranchRow, Dialog, DiffLine, Doings, MergeLine, MergeView, Mode, NONE, Pane, Picking, ReviewRow, Root, Spot, Stop,
+    Target, Tick, ToolView, Wrong, count,
     diff::{From, How, Side, Take, words},
     full_date,
     git::{FileChange, Kind, NONE as NOWHERE, RefKind, What},

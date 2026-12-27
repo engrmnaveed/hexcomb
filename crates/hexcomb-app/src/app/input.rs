@@ -74,8 +74,15 @@ impl App {
                 }
             }
             Mode::Find => {
-                self.finder.field.paste(s);
-                self.search()
+                let f = &mut self.finder;
+                match f.stop {
+                    Stop::With if f.replacing => f.with.paste(s),
+                    Stop::Hits | Stop::Switches if f.replacing => {}
+                    _ => {
+                        f.field.paste(s);
+                        self.search()
+                    }
+                }
             }
             Mode::Leads => self.leads_paste(s),
             Mode::Work => match self.focus {
@@ -254,6 +261,12 @@ impl App {
                 .or_else(|| also(Scope::Diff, typed(p), &[Cmd::Unified]))
                 .or_else(|| also(Scope::Text, p, &[Cmd::Undo, Cmd::Redo]));
             if let Some(c) = c {
+                return self.run(c);
+            }
+        }
+        if self.focus == Pane::Project && (self.find.is_empty() || p.key != Key::Backspace) {
+            let undo = || self.keymap.find(Scope::Text, p).filter(|c| *c == Cmd::Undo);
+            if let Some(c) = self.keymap.find(Scope::Tree, typed(p)).or_else(undo) {
                 return self.run(c);
             }
         }

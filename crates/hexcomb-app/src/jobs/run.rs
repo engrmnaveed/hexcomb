@@ -67,6 +67,10 @@ impl Bench {
             }
             Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, &self.toolbox, send),
             Job::Tool(o) => return self.toolbox.run(o, send),
+            Job::Change(c) => {
+                let r = c.run(&self.root);
+                return send(Event::Changed(c, r));
+            }
             _ => {}
         }
         let Some(repo) = self.repo.clone() else { return };
@@ -146,7 +150,7 @@ impl Bench {
                 }
             }
             Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Tables { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
-            Job::Hosts(..) | Job::Connect(..) => {}
+            Job::Hosts(..) | Job::Connect(..) | Job::Change(_) => {}
         }
     }
 }

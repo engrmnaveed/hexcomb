@@ -28,7 +28,7 @@ fn lane(j: &Job) -> usize {
         Job::Pulse { .. } | Job::Ignored => 2,
         Job::Find { .. } | Job::Files => 3,
         Job::Colour { .. } => 4,
-        Job::Act(_) => 5,
+        Job::Act(_) | Job::Change(_) => 5,
         Job::Ask(_) => 6,
         Job::Fetch { .. } | Job::Tool(Order::Get(..)) | Job::Hosts(..) | Job::Connect(..) => 7,
         Job::Tool(_) => 8,
@@ -51,6 +51,7 @@ fn replaces(j: &Job) -> Option<u8> {
         | Job::Colour { .. }
         | Job::Tables { .. }
         | Job::Act(_)
+        | Job::Change(_)
         | Job::Fetch { .. }
         | Job::Tool(_)
         | Job::Hosts(..)
@@ -123,6 +124,10 @@ fn without_answer(job: &Job) -> Box<dyn FnOnce(String) -> Vec<Event>> {
         Job::Act(act) => {
             let act = act.clone();
             Box::new(|why| vec![Event::Done(act, Err(why))])
+        }
+        Job::Change(c) => {
+            let c = c.clone();
+            Box::new(|why| vec![Event::Changed(c, Err(why))])
         }
         Job::Files => Box::new(|why| vec![Event::Broke(Some(Doing::Files), why)]),
         Job::Ignored | Job::Colour { .. } | Job::Hosts(..) | Job::Tool(Order::Seek(_) | Order::Stop(_)) => {

@@ -306,6 +306,10 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     if let Some(p) = problem {
         app.say(p)
     }
+    if let Some(s) = state_folder() {
+        // There may be a lot to remove, and nobody has to wait for that.
+        thread::spawn(move || hexcomb_app::disk::forget_old_copies(&s));
+    }
     // Whoever comes from an agent's program has the plugin already.
     app.places = connect::Places::here();
     if !matches!(start, Start::Review(Some(_))) {

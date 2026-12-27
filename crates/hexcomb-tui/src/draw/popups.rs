@@ -145,27 +145,70 @@ pub(super) fn pick(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     at
 }
 
+/// Finding in files, and with `replacing` a second line for what comes in the place of what was found.
 pub(super) fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     let f = &a.finder;
-    let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), " Find in Files ");
-    if i.height < 4 {
+    let title = match (f.replacing, f.file()) {
+        (false, _) => " Find in Files ".to_string(),
+        (true, None) => " Replace in Files ".into(),
+        (true, Some(id)) => {
+            let t = a.tabs.iter().find(|t| t.id == id).map_or(String::new(), |t| cut(&t.title, 40));
+            format!(" Replace in {t} ")
+        }
+    };
+    let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), &title);
+    if i.height < 5 {
         return None;
     }
-    let sw = |t: &str, on: bool| Span::styled(format!(" {t} "), if on { s(WHITE).bg(SELECT) } else { s(DIM) });
+    let here = |s: Stop| f.replacing && f.stop == s;
+    let walks = here(Stop::Switches);
+    let sw = |t: &str, on: bool| {
+        let st = if on { s(WHITE).bg(SELECT) } else { s(if walks { TEXT } else { DIM }) };
+        Span::styled(format!(" {t} "), if walks { st.add_modifier(Modifier::UNDERLINED) } else { st })
+    };
     let flags = Line::from(vec![sw("Cc", f.query.case), sw("W", f.query.word), sw(".*", f.query.regex)]);
     let fw = flags.width() as u16;
     put(b, i.x + 1, i.y, 2, Span::styled("⌕", s(HONEY)));
-    let at = field(b, R::new(i.x + 3, i.y, i.width.saturating_sub(fw + 5), 1), &f.field, true);
+    let what = R::new(i.x + 3, i.y, i.width.saturating_sub(fw + 5), 1);
+    a.pointer.hot(area(what), Target::Typing(Stop::What));
+    let mut at = field(b, what, &f.field, !f.replacing || here(Stop::What));
     let mut x = i.right().saturating_sub(fw);
     for (n, t) in flags.spans.iter().enumerate() {
         a.pointer.hot(area(R::new(x, i.y, t.width() as u16, 1)), Target::Switch(n as u8));
         x += t.width() as u16
     }
     right(b, R::new(i.x, i.y, i.width, 1), i.y, flags);
-    let info = if let Some(p) = &f.problem {
-        Span::styled(format!(" {p} "), s(RED))
+    let mut y = i.y + 1;
+    let swap = f.replacing.then(|| f.swap());
+    if f.replacing {
+        put(b, i.x + 1, y, 2, Span::styled("→", s(HONEY)));
+        let with = R::new(i.x + 3, y, i.width.saturating_sub(4), 1);
+        a.pointer.hot(area(with), Target::Typing(Stop::With));
+        if f.with.value().is_empty() {
+            put(b, with.x + 1, y, with.width, Span::styled("Nothing, so what was found goes away", s(FAINT)))
+        }
+        at = field(b, with, &f.with, here(Stop::With)).or(at);
+        y += 1
+    }
+    let wrong = swap.as_ref().and_then(|w| w.as_ref().err()).filter(|_| !f.query.text.is_empty());
+    let info = if let Some(p) = f.problem.as_ref().or(wrong) {
+        Span::styled(format!(" {} ", clean(p)), s(RED))
     } else if f.busy {
         Span::styled(format!(" Searching… {} so far ", f.hits.len()), s(HONEY))
+    } else if f.replacing {
+        let n = f.chosen().count();
+        let lines = if n == f.hits.len() { count(n, "line") } else { format!("{n} of {}", count(f.hits.len(), "line")) };
+        Span::styled(
+            match f.stop {
+                Stop::Switches => " C matches capitals, W finds whole words, X takes the text as a pattern ".to_string(),
+                _ if f.query.text.is_empty() => " Type what goes. Tab leads to what comes instead, to the list and to the switches ".into(),
+                _ if f.hits.is_empty() => " Nothing found ".into(),
+                Stop::What => format!(" {lines}. Enter goes on to what comes instead "),
+                Stop::With => format!(" {lines}. Enter replaces, and Tab goes to the list "),
+                Stop::Hits => format!(" {lines}. Space leaves one out, A all of them. Enter replaces "),
+            },
+            s(DIM),
+        )
     } else if f.query.text.is_empty() {
         Span::styled(" Tab changes: match case, whole words, pattern ", s(DIM))
     } else {
@@ -174,26 +217,66 @@ pub(super) fn finder(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
                 " {} in {}{} ",
                 count(f.total.hits, "match").replace("matchs", "matches"),
                 count(f.total.files, "file"),
-                if f.total.more { ". There are more, so try a longer text" } else { "" }
+                if f.total.more { ". There are more, so try a longer text" } else { ". Ctrl+R replaces" }
             ),
             s(DIM),
         )
     };
-    put(b, i.x, i.y + 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
-    put(b, i.x + 2, i.y + 1, i.width.saturating_sub(2), info);
-    let list = R::new(i.x, i.y + 2, i.width, i.height.saturating_sub(2));
+    put(b, i.x, y, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+    put(b, i.x + 2, y, i.width.saturating_sub(2), info);
+    let list = R::new(i.x, y + 1, i.width, i.bottom().saturating_sub(y + 1));
     let (mut sel, mut top) = (f.sel, 0);
     for (y, k) in window(&mut sel, &mut top, f.hits.len(), list.height as usize).enumerate() {
         let h = &f.hits[k];
-        a.pointer.hot(area(R::new(list.x, list.y + y as u16, list.width, 1)), Target::Choice(k));
-        let place = format!("{}:{} ", cut(&clean(&h.path), list.width as usize / 2), h.line);
+        let yy = list.y + y as u16;
+        a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(k));
+        let place = if f.file().is_some() {
+            format!("{} ", h.line)
+        } else {
+            format!("{}:{} ", cut(&clean(&h.path), list.width as usize / 2), h.line)
+        };
         let pw = width(&place) as u16;
-        row(b, list, y, k == sel, true, "");
-        let marks: Vec<_> = h.ranges.iter().map(|r| (r.0 as usize..r.1 as usize, s(BACK).bg(HONEY))).collect();
-        found(b, R::new(list.x + 1, list.y + y as u16, list.width.saturating_sub(pw + 3), 1), &h.text, &marks);
-        right(b, R::new(list.x, list.y, list.width, 1), list.y + y as u16, Line::styled(place, s(DIM)))
+        row(b, list, y, k == sel, !f.replacing || here(Stop::Hits), "");
+        let mut lead = 1;
+        let mut marks: Vec<_> = h.ranges.iter().map(|r| (r.0 as usize..r.1 as usize, s(BACK).bg(HONEY))).collect();
+        let mut text = std::borrow::Cow::from(&h.text);
+        if let Some(swap) = &swap {
+            lead = 4;
+            let off = f.is_off(h);
+            put(b, list.x + 1, yy, 2, Span::styled(if off { "·" } else { "✓" }, s(if off { FAINT } else { GREEN })));
+            a.pointer.hot(area(R::new(list.x, yy, 3, 1)), Target::Tick(k));
+            if let (Ok(swap), false) = (swap, off) { (text, marks) = becomes(h, swap) } else { marks = vec![] }
+        }
+        found(b, R::new(list.x + lead, yy, list.width.saturating_sub(pw + lead + 2), 1), &text, &marks);
+        right(b, list, yy, Line::styled(place, s(DIM)))
     }
     at
+}
+
+/// A line with what goes, crossed out, and what comes in its place right behind it.
+fn becomes(
+    h: &hexcomb_app::search::Hit,
+    swap: &hexcomb_app::search::Swap,
+) -> (std::borrow::Cow<'static, str>, Vec<(std::ops::Range<usize>, Style)>) {
+    let (line, from) = (h.line_text.as_str(), h.from as usize);
+    let end = from + h.text.len();
+    let (mut text, mut marks, mut at) = (String::new(), vec![], from);
+    for (r, new) in swap.parts(line.as_bytes()) {
+        if r.start < at || r.end > end {
+            continue;
+        }
+        text += &line[at..r.start];
+        let old = text.len();
+        text += &line[r.clone()];
+        marks.push((old..text.len(), s(RED).add_modifier(Modifier::CROSSED_OUT)));
+        let start = text.len();
+        text += &clean(&String::from_utf8_lossy(&new));
+        marks.push((start..text.len(), s(BACK).bg(GREEN)));
+        at = r.end
+    }
+    text += &line[at..end];
+    marks.retain(|m| !m.0.is_empty());
+    (text.into(), marks)
 }
 
 /// The places a name leads to: the code on the left, where it is on the right.
@@ -485,6 +568,7 @@ pub(super) fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
     for (title, scope) in [
         ("ANYWHERE", Scope::Always),
         ("IN ANY WINDOW", Scope::Work),
+        ("IN THE PROJECT WINDOW", Scope::Tree),
         ("WHILE EDITING", Scope::Text),
         ("IN A COMPARISON", Scope::Diff),
         ("WHILE RESOLVING CONFLICTS", Scope::Merge),

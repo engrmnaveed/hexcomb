@@ -207,7 +207,7 @@ impl App {
         if files.iter().any(|s| s.kind == Kind::Conflict) {
             return self.say("Resolve the conflicts first, or cancel the merge");
         }
-        let Some(keep) = self.safe_place() else {
+        let Some(keep) = self.safe_place("rolled-back") else {
             return self.say("There is no place to keep safety copies, so nothing was rolled back");
         };
         let (mut tracked, mut new) = (vec![], vec![]);

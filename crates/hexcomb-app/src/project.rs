@@ -91,6 +91,28 @@ impl ProjectWindow {
         self.list.sel =
             was.and_then(|w| self.tree.iter().position(|n| n.path == w)).unwrap_or(self.list.sel).min(self.tree.len().saturating_sub(1))
     }
+    /// Opens the folders around a file or folder, and selects it.
+    pub(crate) fn reveal(&mut self, path: &str) {
+        for end in path.match_indices('/').map(|m| m.0) {
+            let Some(i) = self.tree.iter().position(|n| n.path == path[..end]) else { return };
+            if !self.tree[i].open {
+                let kids = self.children(&path[..end], self.tree[i].depth + 1);
+                self.tree[i].open = true;
+                self.tree.splice(i + 1..i + 1, kids);
+            }
+        }
+        if let Some(i) = self.tree.iter().position(|n| n.path == path) {
+            self.list.sel = i
+        }
+    }
+    /// A file or folder has a new place. What was open inside it stays open.
+    pub(crate) fn follow(&mut self, from: &str, to: &str) {
+        for n in &mut self.tree {
+            if let Some(rest) = n.path.strip_prefix(from).filter(|r| r.is_empty() || r.starts_with('/')) {
+                n.path = format!("{to}{rest}")
+            }
+        }
+    }
     /// How a file or folder differs from the last commit, taking its parent folders into account.
     pub fn colour_of(&self, path: &str) -> Option<Option<Kind>> {
         if let Some(k) = self.colours.get(path) {

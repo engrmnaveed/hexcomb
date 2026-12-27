@@ -143,6 +143,7 @@ pub(super) fn editor(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<(
         let k = |x: Cmd| a.key_for(x);
         let nav = a.keymap.shown(Cmd::Nav, &a.term).unwrap_or("Esc").to_string();
         let tips = [
+            ("The project's files", format!("{nav}, then 1")),
             ("Move between windows", format!("{nav}, then arrows")),
             ("Open the menu", format!("{nav}, then M")),
             ("Find a file", k(Cmd::GoToFile)),
