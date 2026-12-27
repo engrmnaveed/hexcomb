@@ -108,4 +108,4 @@ The list of the languages' own tools, `tools.json`, comes from `scripts/tools.py
 | `scripts/check-install.sh http://127.0.0.1:8000 curl` | Installs, updates and removes it in a home folder of its own |
 | `scripts/grammars.sh <target>`, `scripts/reader.sh <target>` | Build the helper programs |
 
-`check-install.ps1` does the same on Windows, but in the account of whoever runs it. Use a test machine for that.
+`check-install.ps1` does the same on Windows, with folders of its own. Only the PATH is the real one, so it puts that back, and it stops if somebody uses Hexcomb on that computer.
