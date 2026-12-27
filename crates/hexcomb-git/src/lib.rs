@@ -17,7 +17,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -84,7 +84,6 @@ pub struct Repo {
     git_dir: PathBuf,
     common: PathBuf,
     trusted: Arc<AtomicBool>,
-    guards: Arc<OnceLock<Vec<String>>>,
 }
 
 /// Reads stored history on one thread, keeping recently used objects at hand.
@@ -125,7 +124,6 @@ impl Repo {
             common: full(repo.common_dir()),
             shared: repo.into_sync(),
             trusted: Arc::default(),
-            guards: Arc::default(),
         })
     }
 

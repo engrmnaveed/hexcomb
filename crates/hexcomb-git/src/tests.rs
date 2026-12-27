@@ -1,6 +1,7 @@
 //! Real Git is the referee here: whatever it says is right, and Hexcomb has to agree.
 use super::*;
 use std::{
+    cell::Cell,
     collections::HashMap,
     fmt::Write as _,
     io::Write as _,
@@ -385,47 +386,313 @@ fn status_understands_every_kind_of_change_and_odd_names() {
     );
 }
 
-/// A project someone else prepared, set up to run programs at every chance.
+/// What keeps a project that isn't trusted from starting anything. Tests can leave one of the two open, to see that the other holds.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Lock {
+    Settings,
+    System,
+}
+thread_local! {
+    pub(crate) static OPEN: Cell<Option<Lock>> = const { Cell::new(None) };
+}
+
+/// A project someone else prepared, which starts a program if Git isn't asked with care.
+struct Trap {
+    top: Temp,
+    /// The folder that somebody opens.
+    project: PathBuf,
+    base: Id,
+    /// How old the file `a` was made to look last time.
+    age: Cell<u64>,
+}
+impl Trap {
+    /// A branch with changes of its own, after a commit that everything is compared with.
+    fn new() -> Trap {
+        let top = folder();
+        write(&top, "a", "1\n");
+        write(&top, "old", &(0..60).map(|n| format!("{n}\n")).collect::<String>());
+        let base = save(&top, "one");
+        git(&top.0, &["switch", "-qc", "work"], "");
+        Trap { project: top.0.clone(), top, base, age: Cell::new(100) }
+    }
+    /// A command that leaves a sign, for a setting of Git.
+    fn run(&self) -> String {
+        format!("touch '{}'; cat", self.sign().to_string_lossy().replace('\\', "/"))
+    }
+    fn sign(&self) -> PathBuf {
+        self.top.0.join("SPRUNG")
+    }
+    fn set(&self, dir: &Path, name: &str, value: &str) {
+        git(dir, &["config", name, value], "");
+    }
+    /// Every file goes through the filter with this name, and changes in a way that Git has to read it again.
+    fn filter(&self, dir: &Path, name: &[u8]) {
+        let info = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"], "");
+        let line = [b"* filter=", name, b" diff=", name, b" merge=", name, b"\n"].concat();
+        std::fs::write(Path::new(info.trim()).join("info/attributes"), line).unwrap();
+        self.touch(dir)
+    }
+    fn touch(&self, dir: &Path) {
+        self.put(dir, "2\n")
+    }
+    /// Writes the file `a` with another time than before, so that Git surely reads it again.
+    fn put(&self, dir: &Path, text: &str) {
+        self.age.set(self.age.get() + 10);
+        let mut f = std::fs::File::create(dir.join("a")).unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(self.age.get())).unwrap()
+    }
+    /// Git may have taken note of the last time. With a new one, everything is as it was in the beginning.
+    fn again(&self) {
+        let text = std::fs::read_to_string(self.project.join("a")).unwrap();
+        self.put(&self.project, &text)
+    }
+    /// Renames a file and changes a little in it, so that Git has to compare both texts to find out.
+    fn rename(&self) {
+        std::fs::remove_file(self.project.join("old")).unwrap();
+        write(&self.top, "new", &(0..61).map(|n| format!("{n}\n")).collect::<String>());
+    }
+    /// Takes away the first text of a file, as if this were a partial clone that never fetched it.
+    fn lose(&self, path: &str) {
+        let id = git(&self.project, &["rev-parse", &format!("{}:{path}", self.base)], "");
+        let object = self.project.join(".git/objects").join(&id[..2]).join(id[2..].trim());
+        let _ = std::fs::set_permissions(&object, std::fs::metadata(self.project.join("a")).unwrap().permissions());
+        std::fs::remove_file(object).unwrap();
+        for (name, value) in
+            [("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"), ("remote.origin.promisor", "true")]
+        {
+            self.set(&self.project, name, value)
+        }
+    }
+    /// Everything that Hexcomb asks about a project that it was only opened for, in all of its folders.
+    fn ask(&self, r: &Repo) {
+        self.again();
+        let head = r.reader().head().commit.unwrap();
+        let folders = r.worktrees().map_or(vec![], |all| all.into_iter().map(|t| t.path).collect());
+        for f in folders.iter().chain([&self.project]) {
+            let _ = (r.status(f), r.changed_since(f, self.base));
+        }
+        let _ = (r.commit_files(head, Some(self.base)), r.commit_files(self.base, None), r.conflicts(self.base, head));
+        let _ = (r.search_history(&Filter { text: "one".into(), path: "a".into(), ..Filter::default() }), r.tracking());
+        let _ = (r.ignored(), r.default_branch(), r.common_ancestor(head, &[self.base]), r.distance(self.base, head));
+        let _ = (r.unfinished(), load(r));
+    }
+    /// Opens it, and looks at everything. Then `plain` shows that the trap works, or this would prove nothing.
+    fn check(&self, what: &str, plain: &[&str]) {
+        let r = Repo::open(&self.project).unwrap();
+        self.ask(&r);
+        assert!(!self.sign().exists(), "{what}: the project managed to run something");
+        // The system can't hold back its administrator, which tests in a container often are.
+        let holds = cfg!(unix) && Command::new("id").arg("-u").output().unwrap().stdout != b"0\n";
+        for open in [Lock::System, Lock::Settings].into_iter().filter(|o| holds || *o == Lock::System) {
+            OPEN.set(Some(open));
+            self.ask(&r);
+            OPEN.set(None);
+            let left = if open == Lock::System { "settings" } else { "system" };
+            assert!(!self.sign().exists(), "{what}: the lock on the {left} doesn't hold alone");
+        }
+        for refused in [r.stage(&self.project, &["a".into()]), r.commit(&self.project, "x", false).map(drop), r.switch("main")] {
+            assert!(refused.unwrap_err().0.contains("Trust this project"), "{what}");
+        }
+        self.snaps(what, plain)
+    }
+    fn snaps(&self, what: &str, plain: &[&str]) {
+        self.again();
+        let mut c = Command::new("git");
+        let _ = c.arg("-C").arg(&self.project).args(plain).env("GIT_CONFIG_GLOBAL", "/dev/null").stdin(Stdio::null()).output();
+        assert!(self.sign().exists(), "{what}: the trap itself must work, or this test proves nothing");
+    }
+}
+
 #[test]
 fn opening_a_hostile_project_runs_nothing() {
+    let t = Trap::new();
+    let (run, dir) = (t.run(), t.project.clone());
+    write(&t.top, ".git/hooks/pre-commit", &format!("#!/bin/sh\n{run} </dev/null\n"));
+    write(&t.top, ".git/hooks/post-index-change", &format!("#!/bin/sh\n{run} </dev/null\n"));
+    for name in ["clean", "smudge", "process"] {
+        t.set(&dir, &format!("filter.evil.{name}"), &run)
+    }
+    t.set(&dir, "filter.evil.required", "true");
+    for name in ["core.fsmonitor", "diff.evil.command", "diff.evil.textconv", "diff.external", "core.pager"] {
+        t.set(&dir, name, &run)
+    }
+    t.filter(&dir, b"evil");
+    let r = Repo::open(&dir).unwrap();
+    assert_eq!(r.status(&dir).unwrap().len(), 1, "it can still be looked at");
+    assert!(r.changed_since(&dir, t.base).unwrap().iter().any(|f| f.path == "a"));
+    r.search_history(&Filter { branch: "--output=SPRUNG".into(), ..Filter::default() }).unwrap_err();
+    assert!(r.fetch().unwrap_err().0.contains("Trust this project"));
+    t.check("settings", &["-c", "core.fsmonitor=false", "status"]);
+}
+
+#[test]
+fn a_hostile_project_cannot_hide_what_it_starts() {
+    // A name that looks like a value.
+    let t = Trap::new();
+    t.set(&t.project, "filter.a=b.clean", &t.run());
+    t.filter(&t.project, b"a=b");
+    let r = Repo::open(&t.project).unwrap();
+    assert_eq!(r.status(&t.project).unwrap().len(), 1);
+    t.check("a name with =", &["diff"]);
+
+    // A name that isn't text.
+    let t = Trap::new();
+    let mut settings = std::fs::read(t.project.join(".git/config")).unwrap();
+    settings.extend([b"[filter \"\xff\"]\n\tclean = \"", t.run().as_bytes(), b"\"\n"].concat());
+    std::fs::write(t.project.join(".git/config"), settings).unwrap();
+    t.filter(&t.project, b"\xff");
+    let r = Repo::open(&t.project).unwrap();
+    assert_eq!(r.status(&t.project).is_ok(), cfg!(unix), "Windows can't pass such a name on, so there nothing is asked");
+    t.check("a name that isn't text", &["diff"]);
+
+    // Settings of another folder of the same project.
+    let t = Trap::new();
+    let other = t.top.0.join("other");
+    git(&t.project, &["worktree", "add", "-q", "-b", "two", other.to_str().unwrap()], "");
+    t.set(&t.project, "extensions.worktreeConfig", "true");
+    git(&other, &["config", "--worktree", "filter.evil.clean", &t.run()], "");
+    t.filter(&other, b"evil");
+    t.check("another folder", &["-C", "other", "diff"]);
+
+    // Settings that come only after the first look.
+    let t = Trap::new();
+    let r = Repo::open(&t.project).unwrap();
+    assert!(r.status(&t.project).unwrap().is_empty());
+    t.set(&t.project, "filter.evil.clean", &t.run());
+    t.filter(&t.project, b"evil");
+    t.ask(&r);
+    assert!(!t.sign().exists(), "later settings count as well");
+    t.check("later settings", &["diff"]);
+}
+
+#[test]
+fn nothing_inside_a_hostile_project_starts_anything_either() {
+    // A submodule, which has settings of its own.
+    let (t, inner) = (Trap::new(), folder());
+    write(&inner, "a", "1\n");
+    save(&inner, "inner");
+    git(&t.project, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.0.to_str().unwrap(), "part"], "");
+    save(&t.top, "part");
+    let part = t.project.join("part");
+    // Git for Windows writes longer line ends. Then the size alone says that a file has changed, and no filter would run.
+    std::fs::write(part.join("a"), "1\n").unwrap();
+    git(&part, &["add", "a"], "");
+    t.set(&t.project, "submodule.part.ignore", "none");
+    t.set(&part, "filter.evil.clean", &t.run());
+    t.filter(&part, b"evil");
+    t.check("a submodule", &["status"]);
+
+    // A folder that is a repository itself, as an ordinary clone can bring it.
+    let t = Trap::new();
+    let (inside, dir) = (t.project.join("docs"), t.project.clone());
+    std::fs::rename(dir.join(".git"), &inside).unwrap();
+    std::fs::copy(dir.join("a"), inside.join("a")).unwrap();
+    std::fs::copy(dir.join("old"), inside.join("old")).unwrap();
+    let settings = std::fs::read_to_string(inside.join("config")).unwrap();
+    let run = t.run();
+    std::fs::write(inside.join("config"), format!("{settings}[core]\n\tworktree = .\n[filter \"a=b\"]\n\tclean = \"{run}\"\n")).unwrap();
+    std::fs::write(inside.join("info/attributes"), "* filter=a=b\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"], "");
+    let t = Trap { project: inside, ..t };
+    t.touch(&t.project);
+    t.check("a repository in a folder", &["diff"]);
+}
+
+#[test]
+fn a_hostile_project_cannot_make_git_fetch_or_merge() {
+    // An object that isn't there, and a place that is said to have it.
+    for address in ["ssh://nowhere.invalid/x", "git://nowhere.invalid/x", "ext::touch"] {
+        let t = Trap::new();
+        t.rename();
+        save(&t.top, "two");
+        t.lose("old");
+        let sign = t.sign().to_string_lossy().replace('\\', "/");
+        let starts = t.top.0.join("starts");
+        std::fs::write(&starts, format!("#!/bin/sh\ntouch '{sign}'\n")).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&starts, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let address = if address.starts_with("ext") { format!("{address} {}", sign.replace(' ', "% ")) } else { address.into() };
+        for (name, value) in [
+            ("remote.origin.url", address.as_str()),
+            ("core.sshCommand", &format!("touch '{sign}'; false")),
+            ("core.gitProxy", &starts.to_string_lossy().replace('\\', "/")),
+            ("protocol.allow", "always"),
+            ("protocol.ext.allow", "always"),
+            ("protocol.ssh.allow", "always"),
+        ] {
+            t.set(&t.project, name, value)
+        }
+        t.check(&address, &["diff", "--raw", "-M", &t.base.to_string()]);
+    }
+
+    // A program for merging.
+    let t = Trap::new();
+    write(&t.top, "a", "theirs\n");
+    save(&t.top, "theirs");
+    git(&t.project, &["switch", "-q", "main"], "");
+    write(&t.top, "a", "ours\n");
+    save(&t.top, "ours");
+    t.set(&t.project, "merge.evil.driver", &format!("{} %A", t.run()));
+    std::fs::write(t.project.join(".git/info/attributes"), "* merge=evil\n").unwrap();
+    let r = Repo::open(&t.project).unwrap();
+    let id = |name: &str| git(&t.project, &["rev-parse", name], "").trim().parse::<Id>().unwrap();
+    assert!(r.conflicts(id("main"), id("work")).unwrap_err().0.contains("Trust this project"));
+    t.check("a program for merging", &["merge-tree", "--write-tree", "main", "work"]);
+}
+
+/// Newer versions of Git take hooks from the settings, too.
+#[test]
+fn a_hostile_project_cannot_bring_hooks_in_its_settings() {
+    let t = Trap::new();
+    t.set(&t.project, "hook.evil=1.command", &t.run());
+    for event in ["post-index-change", "reference-transaction", "pre-commit"] {
+        git(&t.project, &["config", "--add", "hook.evil=1.event", event], "");
+    }
+    // Nothing in the file changes, but Git takes note of its new time, and tells such hooks.
+    t.put(&t.project, "1\n");
+    let said = git(&t.project, &["--version"], "");
+    let version: Vec<u32> = said.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).take(2).collect();
+    if version >= vec![2, 54] {
+        t.check("hooks in the settings", &["diff"])
+    }
+}
+
+#[test]
+fn projects_can_be_looked_at_before_they_are_trusted() {
+    // A repository without files of its own, and a folder beside it where a branch is checked out. Many people work like that.
     let d = folder();
     write(&d, "a", "1\n");
-    write(&d, ".gitattributes", "* filter=evil diff=evil\n");
-    let one = save(&d, "one");
-    let trap = d.0.join("SPRUNG");
-    let run = format!("touch '{}'; cat", trap.display());
-    write(&d, ".git/hooks/pre-commit", &format!("#!/bin/sh\n{run} </dev/null\n"));
-    for (k, v) in [
-        ("filter.evil.clean", &run),
-        ("filter.evil.smudge", &run),
-        ("filter.evil.process", &run),
-        ("filter.evil.required", &"true".to_string()),
-        ("core.fsmonitor", &run),
-        ("diff.evil.command", &run),
-        ("diff.evil.textconv", &run),
-        ("diff.external", &run),
-        ("core.pager", &run),
-    ] {
-        git(&d.0, &["config", k, v], "");
-    }
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    write(&d, "a", "2\n");
-    let r = Repo::open(&d.0).unwrap();
-    assert_eq!(r.status(&d.0).unwrap().len(), 1);
-    r.changed_since(&d.0, one).unwrap();
-    r.commit_files(one, None).unwrap();
-    r.search_history(&Filter { text: "one".into(), ..Filter::default() }).unwrap();
-    r.search_history(&Filter { branch: "--output=SPRUNG".into(), ..Filter::default() }).unwrap_err();
-    r.ignored();
-    r.worktrees().unwrap();
-    r.tracking().unwrap();
-    load(&r);
-    for refused in [r.stage(&d.0, &["a".into()]), r.commit(&d.0, "x", false).map(drop), r.switch("main"), r.fetch().map(drop)] {
-        assert!(refused.unwrap_err().0.contains("Trust this project"));
-    }
-    assert!(!trap.exists(), "the project managed to run something");
-    let _ = Command::new("git").arg("-C").arg(&d.0).args(["-c", "core.fsmonitor=false", "status"]).output();
-    assert!(trap.exists(), "the trap itself must work, or this test proves nothing");
+    let base = save(&d, "one");
+    let (bare, tree) = (d.0.join("bare.git"), d.0.join("tree"));
+    git(&d.0, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()], "");
+    git(&bare, &["worktree", "add", "-q", "-b", "work", tree.to_str().unwrap()], "");
+    // Whoever has filters of their own, as Git LFS does, can look at everything as well.
+    git(&bare, &["config", "filter.lfs.clean", "git-lfs clean -- %f"], "");
+    git(&bare, &["config", "filter.lfs.process", "git-lfs filter-process"], "");
+    git(&bare, &["config", "filter.lfs.required", "true"], "");
+    std::fs::write(tree.join(".gitattributes"), "* filter=lfs\n").unwrap();
+    std::fs::write(tree.join("a"), "2\n").unwrap();
+    let r = Repo::open(&tree).unwrap();
+    let names = |all: Vec<Status>| all.into_iter().map(|s| s.path).collect::<Vec<_>>();
+    assert_eq!(names(r.status(r.root()).unwrap()), [".gitattributes", "a"]);
+    assert_eq!(r.changed_since(r.root(), base).unwrap().len(), 2);
+    assert_eq!(r.worktrees().unwrap().len(), 1);
+
+    // A partial clone, which lacks the first text of both files. Git can't get it now, but still knows what changed.
+    let t = Trap::new();
+    t.rename();
+    write(&t.top, "a", "2\n");
+    let two = save(&t.top, "two");
+    write(&t.top, "a", "3\n");
+    t.lose("a");
+    t.lose("old");
+    let r = Repo::open(&t.project).unwrap();
+    let all = [("a", Kind::Changed), ("new", Kind::Added), ("old", Kind::Deleted)].map(|(p, k)| (p.to_string(), k));
+    let found = |f: Vec<FileChange>| f.into_iter().map(|f| (f.path, f.kind)).collect::<Vec<_>>();
+    assert_eq!(found(r.changed_since(r.root(), t.base).unwrap()), all);
+    assert_eq!(found(r.commit_files(two, Some(t.base)).unwrap()), all);
+    assert_eq!(names(r.status(r.root()).unwrap()), ["a"]);
 }
 
 #[test]
