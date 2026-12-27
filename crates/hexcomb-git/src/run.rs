@@ -27,6 +27,11 @@ fn git(program: &Path, folder: &Path) -> Command {
         "GIT_COMMON_DIR",
         "GIT_PREFIX",
         "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_GRAFT_FILE",
         "GIT_EXTERNAL_DIFF",
         "GIT_CONFIG",
     ] {
