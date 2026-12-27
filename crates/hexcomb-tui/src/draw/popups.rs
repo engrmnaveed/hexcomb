@@ -499,7 +499,7 @@ pub(super) fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         }
         l.push(Default::default())
     }
-    if a.mouse {
+    if a.settings.mouse {
         let lines = [
             ("Click, double click", "Choose something, or open it"),
             ("Right click", "What can be done with it"),

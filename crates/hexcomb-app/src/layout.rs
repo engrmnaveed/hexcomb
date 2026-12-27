@@ -113,8 +113,8 @@ pub struct Windows {
 }
 
 impl Windows {
-    pub(crate) fn new() -> Self {
-        Windows { size: (120, 40), left: Some(Left::Project), last_left: Left::Project, show_git: true, max: None, moved: Moved::default() }
+    pub(crate) fn new(moved: Moved) -> Self {
+        Windows { size: (120, 40), left: Some(Left::Project), last_left: Left::Project, show_git: true, max: None, moved }
     }
     pub(crate) fn show_left(&mut self, l: Left) {
         (self.left, self.last_left) = (Some(l), l)

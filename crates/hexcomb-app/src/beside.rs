@@ -294,7 +294,7 @@ impl App {
         let silent = all.iter().find(|f| f.added && !f.allowed).map(|f| f.host);
         let without: Vec<Found> = all.into_iter().filter(|f| !f.added).collect();
         if !wanted {
-            self.ask_hosts = without.into_iter().filter(|f| !self.asked_hosts.iter().any(|a| a == f.host.name())).collect();
+            self.ask_hosts = without.into_iter().filter(|f| !self.settings.asked.iter().any(|a| a == f.host.name())).collect();
             return self.offer_hosts();
         }
         if there.is_empty() {
@@ -320,8 +320,8 @@ impl App {
     }
     fn ask_to_connect(&mut self, by_itself: bool) {
         let names = connect::names(&self.ask_hosts);
-        let new: Vec<String> = self.ask_hosts.iter().map(|f| f.host.name().into()).filter(|n| !self.asked_hosts.contains(n)).collect();
-        self.asked_hosts.extend(new);
+        let new: Vec<String> = self.ask_hosts.iter().map(|f| f.host.name().into()).filter(|n| !self.settings.asked.contains(n)).collect();
+        self.settings.asked.extend(new);
         self.keep_settings();
         let text = format!(
             "You have {names} on this computer, and Hexcomb can work right beside {}.\n\n{}\n\nIts plugin comes from Hexcomb's page on GitHub, for your user account only. You can remove it at any time. If you don't want it now, you'll find it under File later.",

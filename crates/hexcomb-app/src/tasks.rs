@@ -152,7 +152,7 @@ impl App {
     pub(crate) fn need(&mut self, p: Pack) {
         let Some(size) = self.shop.size(p) else { return };
         let under_way = self.doing(Doing::Grammar(p)).is_some();
-        if !self.downloads || under_way || self.gave_up.contains(&p) || self.grammars.folder().is_none() || self.grammars.has(p) {
+        if !self.settings.downloads || under_way || self.gave_up.contains(&p) || self.grammars.folder().is_none() || self.grammars.has(p) {
             return;
         }
         let stop: Arc<AtomicBool> = Arc::default();

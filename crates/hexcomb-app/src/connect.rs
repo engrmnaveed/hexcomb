@@ -2,6 +2,7 @@
 //!
 //! Hexcomb never writes into their settings. It runs their own commands for plugins, only after a yes, and never inside a project,
 //! because a project can have settings for these programs too.
+use crate::settings::{self, Settings};
 use hexcomb_text::clean;
 use hexcomb_tools::on_the_computer;
 use std::{
@@ -221,24 +222,13 @@ fn run(program: &Path, args: &[&str], home: &Path) -> Result<(), String> {
     Err(last(&err).or_else(|| last(&out)).unwrap_or_else(|| format!("it ended with {status}")))
 }
 
-/// The programs that the user has been asked about already. It is kept with the other settings.
+/// The programs that the user has been asked about already.
 pub fn asked(state: &Path) -> Vec<String> {
-    let all = settings_of_hexcomb(state);
-    all["asked"].as_array().into_iter().flatten().filter_map(|a| Some(a.as_str()?.to_string())).collect()
+    Settings::read(Some(state)).asked
 }
 pub fn remember(state: &Path, all: &[Found]) {
-    let mut names = asked(state);
-    names.extend(all.iter().map(|f| f.host.name().to_string()));
-    names.sort();
-    names.dedup();
-    let mut s = settings_of_hexcomb(state);
-    s["asked"] = names.into();
     // If it can't be kept, the question comes once more. That is no reason to stop.
-    let _ = fs::create_dir_all(state).and_then(|()| crate::disk::write(&state.join("settings.json"), s.to_string().as_bytes()));
-}
-fn settings_of_hexcomb(state: &Path) -> serde_json::Value {
-    let s = fs::read(state.join("settings.json")).ok().and_then(|t| serde_json::from_slice(&t).ok());
-    s.filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}))
+    let _ = settings::remember(state, all.iter().map(|f| f.host.name().to_string()));
 }
 
 /// "Claude", "Codex", or "Claude and Codex".

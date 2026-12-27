@@ -7,8 +7,8 @@ mod lists;
 pub use lists::{tree, view, window};
 
 use crate::{
-    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, Moved, NONE, Pane, Picking,
-    Pointer, ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
+    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, NONE, Pane, Picking, Pointer,
+    ProjectWindow, ReviewWindow, Root, Settings, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
     beside::Opens,
     connect::{Found, Places},
     count, edit,
@@ -70,8 +70,6 @@ pub struct App {
     pub grammars: Arc<Grammars>,
     /// Where grammars that aren't part of Hexcomb come from.
     pub shop: Arc<Shop>,
-    /// Whether Hexcomb may get them by itself.
-    pub downloads: bool,
     /// Those that didn't come, or that the user stopped. They are left alone until the next start.
     pub(crate) gave_up: HashSet<Pack>,
     pub toolbox: Arc<Toolbox>,
@@ -88,8 +86,7 @@ pub struct App {
     pub(crate) clipboard: String,
     pub(crate) ids: u64,
     pub windows: Windows,
-    /// Whether the mouse may be used. Off, the terminal keeps it for its own selection.
-    pub mouse: bool,
+    pub settings: Settings,
     pub pointer: Pointer,
     /// Letters typed to jump within a list.
     pub find: String,
@@ -127,8 +124,6 @@ pub struct App {
     pub places: Option<Places>,
     /// The programs without the plugin that the user will be asked about at a quiet moment.
     pub(crate) ask_hosts: Vec<Found>,
-    /// Those that the user has been asked about. Nobody is asked twice.
-    pub(crate) asked_hosts: Vec<String>,
 }
 
 /// How often Hexcomb looks for changes made by others, at most. It slows down if looking takes long.
@@ -150,6 +145,7 @@ impl App {
         let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
         let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
         let agents = state.as_ref().map(|s| agents::all(s, chrono::Utc::now().timestamp())).unwrap_or_default();
+        let settings = Settings::read(state.as_deref());
         let mut a = App {
             log: LogWindow::new(repo.as_ref()),
             commit: CommitWindow {
@@ -177,7 +173,6 @@ impl App {
             tasks: vec![],
             grammars: Arc::new(Grammars::new(helpers)),
             shop: Arc::new(Shop::ours()),
-            downloads: true,
             gave_up: HashSet::new(),
             toolbox: Arc::new(toolbox),
             tools: vec![],
@@ -188,8 +183,8 @@ impl App {
             effects: vec![],
             clipboard: String::new(),
             ids: 0,
-            windows: Windows::new(),
-            mouse: true,
+            windows: Windows::new(settings.moved),
+            settings,
             pointer: Pointer::default(),
             find: String::new(),
             last_find: String::new(),
@@ -216,9 +211,7 @@ impl App {
             asked_trust: false,
             places: None,
             ask_hosts: vec![],
-            asked_hosts: vec![],
         };
-        a.read_settings();
         a.read_names();
         if a.repo.is_none() {
             a.windows.show_git = false;
@@ -289,34 +282,10 @@ impl App {
         self.dialog = Some(Dialog { at, ..d });
     }
 
-    // ---- Settings -----------------------------------------------------------------------------------------------
-    /// The sizes of the windows and the use of the mouse are remembered for all projects.
-    fn read_settings(&mut self) {
-        let Some(f) = self.state.as_ref().map(|s| s.join("settings.json")) else { return };
-        let v: serde_json::Value = std::fs::read(f).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
-        let n = |k: &str| v["sizes"][k].as_i64().unwrap_or(0).clamp(-1000, 1000) as i16;
-        self.mouse = v["mouse"].as_bool().unwrap_or(true);
-        self.downloads = v["downloads"].as_bool().unwrap_or(true);
-        self.asked_hosts = v["asked"].as_array().into_iter().flatten().filter_map(|a| Some(a.as_str()?.into())).collect();
-        self.windows.moved = Moved {
-            left: n("left"),
-            git: n("git"),
-            branches: n("branches"),
-            files: n("files"),
-            message: n("message"),
-            details: n("details"),
-        }
-    }
     pub(crate) fn keep_settings(&mut self) {
         let Some(d) = &self.state else { return };
-        let m = self.windows.moved;
-        let sizes = serde_json::json!({
-            "left": m.left, "git": m.git, "branches": m.branches, "files": m.files, "message": m.message, "details": m.details
-        });
-        let text =
-            serde_json::json!({ "mouse": self.mouse, "downloads": self.downloads, "asked": self.asked_hosts, "sizes": sizes }).to_string();
-        let done = std::fs::create_dir_all(d).and_then(|()| crate::disk::write(&d.join("settings.json"), text.as_bytes()));
-        if let Err(e) = done {
+        self.settings.moved = self.windows.moved;
+        if let Err(e) = self.settings.keep(d) {
             self.say(format!("Your settings could not be saved: {e}"))
         }
     }

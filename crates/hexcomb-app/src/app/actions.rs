@@ -166,10 +166,10 @@ impl App {
             Cmd::Trust => self.ask_trust(),
             Cmd::Connect => self.find_hosts(true),
             Cmd::Mouse => {
-                self.mouse = !self.mouse;
+                self.settings.mouse = !self.settings.mouse;
                 self.pointer = Pointer::default();
                 self.keep_settings();
-                self.say(if self.mouse {
+                self.say(if self.settings.mouse {
                     "The mouse works in Hexcomb again"
                 } else {
                     "The mouse is off here, so your terminal can use it to select text"
@@ -239,15 +239,15 @@ impl App {
             Cmd::Tasks => self.mode = Mode::Tasks { sel: 0 },
             Cmd::Tools => self.show_tools(),
             Cmd::Downloads => {
-                self.downloads = !self.downloads;
+                self.settings.downloads = !self.settings.downloads;
                 self.keep_settings();
-                if self.downloads {
+                if self.settings.downloads {
                     self.gave_up.clear();
                     self.read_names()
                 } else {
                     self.stop_grammars()
                 }
-                self.say(if self.downloads {
+                self.say(if self.settings.downloads {
                     "Hexcomb gets what it needs to read a project's files, in the background"
                 } else {
                     "Hexcomb downloads nothing by itself any more. Files in languages it doesn't have stay plain"

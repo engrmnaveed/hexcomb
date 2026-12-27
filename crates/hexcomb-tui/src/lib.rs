@@ -321,8 +321,8 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     let mut end = Ok(());
     let (mut listening, mut later) = (false, None);
     while !app.quit {
-        if listening != app.mouse {
-            listening = app.mouse;
+        if listening != app.settings.mouse {
+            listening = app.settings.mouse;
             listen(listening)
         }
         for j in app.jobs.drain(..) {

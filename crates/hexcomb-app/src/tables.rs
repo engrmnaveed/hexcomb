@@ -278,9 +278,9 @@ impl App {
         self.gave_up.remove(&Pack::Reader);
         // The last try may still be listed as failed.
         self.end(crate::Doing::Grammar(Pack::Reader));
-        let was = std::mem::replace(&mut self.downloads, true);
+        let was = std::mem::replace(&mut self.settings.downloads, true);
         self.need(Pack::Reader);
-        self.downloads = was
+        self.settings.downloads = was
     }
 
     /// Enter on a line of a table. Returns false if the open tab has none.

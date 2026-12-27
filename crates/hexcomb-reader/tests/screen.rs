@@ -359,7 +359,7 @@ fn nothing_comes_against_the_users_will() {
     let mut d = Desk::new("ask", false, |h| sql(&h.join("a.db"), TREES));
     let program = fs::read(PROGRAM).unwrap();
     d.app.shop = shop(&s, &program, Some(&"0".repeat(64)));
-    d.app.downloads = false;
+    d.app.settings.downloads = false;
     d.until("the files", |a| a.names_ready);
     d.app.open_file("a.db", None);
     let t = d.screen();
@@ -372,7 +372,7 @@ fn nothing_comes_against_the_users_will() {
     d.app.shop = shop(&s, &program, None);
     d.keys("Enter");
     d.until("the tables", |a| a.tab().unwrap().file().unwrap().buffer.lines().len() > 5);
-    assert!(!d.app.downloads, "this was only about the reader");
+    assert!(!d.app.settings.downloads, "this was only about the reader");
 }
 
 /// The program as it will be published for this computer.

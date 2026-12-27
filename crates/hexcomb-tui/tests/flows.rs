@@ -331,8 +331,8 @@ fn windows_tabs_and_menus_answer_to_clicks() {
     assert_eq!(d.app.focus, Pane::Log, "a click also chooses in navigation mode");
 
     d.app.run(Cmd::Mouse);
-    assert!(!d.app.mouse && !d.screen().contains('×'));
-    assert!(!d.again().app.mouse, "the choice is remembered");
+    assert!(!d.app.settings.mouse && !d.screen().contains('×'));
+    assert!(!d.again().app.settings.mouse, "the choice is remembered");
 }
 
 // ---- Moving around -----------------------------------------------------------------------------------------------------

@@ -133,7 +133,7 @@ fn nothing_is_fetched_without_need_or_against_the_users_will() {
     d.rest();
     assert_eq!(s.asked.load(Relaxed), 0);
     let mut d = Desk::open(shop, &[("a.kt", FARM), ("b.sql", "SELECT 1;\n")]);
-    d.app.downloads = false;
+    d.app.settings.downloads = false;
     d.rest();
     assert_eq!((s.asked.load(Relaxed), d.app.tasks.len()), (0, 0));
     d.app.open_file("a.kt", None);
