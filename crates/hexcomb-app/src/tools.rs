@@ -868,6 +868,7 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("a.py"), "x = 1\n").unwrap();
         let mut a = App::new(d.clone(), None, None, Terminal::default(), Keymap::default());
+        a.shop = Arc::default();
         let orders = |a: &mut App| a.jobs.drain(..).filter_map(|j| if let Job::Tool(o) = j { Some(o) } else { None }).collect::<Vec<_>>();
         let found = Found {
             program: "ty".into(),

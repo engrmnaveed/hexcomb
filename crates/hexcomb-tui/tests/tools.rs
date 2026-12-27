@@ -1,59 +1,31 @@
 //! The languages' own tools: the offer, the answers to it, getting a tool, and everything that can go wrong on the way.
 //!
 //! The last tests get the real tools from their makers and use them: `cargo test -p hexcomb-tui --test tools -- --ignored`
+mod desk;
 mod server;
+use desk::{Desk, Folder, How, git, init, put, save};
 use server::Server;
 
 use hexcomb_app::{
     App, Body, Checked, Doings, Mode, Order, Target, Toolbox,
     fetch::Makers,
-    git::{Repo, real},
-    jobs::{Bench, Event, Job, Runner},
-    keys::{Cmd, Key, Keymap, Press, Terminal},
+    jobs::{Bench, Event, Job},
+    keys::{Cmd, Key},
     langs::{Found, Problem, Rust, Tool, Weight, Whose, find, go},
 };
-use hexcomb_tui::draw;
-use ratatui::{Terminal as Screen, backend::TestBackend, style::Color};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
-        mpsc::{Receiver, channel},
     },
     thread,
     time::{Duration, Instant},
 };
 
-/// A project with files, and Hexcomb working on it with its real threads.
-struct Desk {
-    top: PathBuf,
-    app: App,
-    /// Only some tests let the jobs run. The others play the part of the background themselves.
-    runner: Option<Runner>,
-    rx: Receiver<Event>,
-}
-impl Drop for Desk {
-    fn drop(&mut self) {
-        self.runner = None;
-        self.app.toolbox = Arc::new(Toolbox::new(None, Makers::default(), PathBuf::new(), false));
-        for _ in 0..50 {
-            if fs::remove_dir_all(&self.top).is_ok() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-fn git(at: &Path, args: &[&str]) {
-    let mut c = Command::new("git");
-    c.current_dir(at).args(["-c", "user.name=Sam", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false"]);
-    let o = c.args(args).output().unwrap();
-    assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr))
-}
 const MAIN: &str = "import { plant, gone } from \"./tree\";\nimport \"./style.css\";\nexport const t = plant(\"apple\");\nexport const n: number = t.kind;\ngone;\n";
 const TREE: &str = "export interface Tree {\n  kind: string;\n}\nexport function plant(kind: string): Tree {\n  return { kind };\n}\n";
 const FILES: [(&str, &str); 10] = [
@@ -75,83 +47,30 @@ const FILES: [(&str, &str); 10] = [
     ("tools/tree.py", "def plant(kind: str) -> str:\n    return kind\n"),
 ];
 impl Desk {
+    /// A project with files. Only some tests let the jobs run. The others play the part of the background themselves.
     fn open(makers: Makers, work: bool) -> Desk {
         Desk::with(&FILES, makers, work)
     }
     fn with(files: &[(&str, &str)], makers: Makers, work: bool) -> Desk {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let top = std::env::temp_dir().join(format!("hexcomb-tools-{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-        for (p, t) in files {
-            let p = top.join("project").join(p);
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, t).unwrap()
-        }
+        let top = Folder::new("tools");
         let home = top.join("project");
-        git(&home, &["init", "-q", "-b", "main"]);
-        git(&home, &["add", "-A"]);
-        git(&home, &["commit", "-qm", "Start"]);
-        Desk::again(real(&top).unwrap(), makers, work)
+        init(&home);
+        files.iter().for_each(|(p, t)| put(&home, p, t));
+        save(&home, "Start");
+        Desk::again(&top, makers, work)
     }
-    fn again(top: PathBuf, makers: Makers, work: bool) -> Desk {
+    fn again(top: &Arc<Folder>, makers: Makers, work: bool) -> Desk {
         let home = top.join("project");
-        let term = Terminal { every_key: true, ..Terminal::default() };
-        let repo = Repo::open(&home).unwrap();
-        let mut app = App::new(home.clone(), Some(repo.clone()), Some(top.join("notes")), term, Keymap::default());
-        app.size = (150, 40);
-        app.toolbox = Arc::new(Toolbox::new(Some(top.join("notes/tools")), makers, home.clone(), true));
-        let (tx, rx) = channel();
-        let runner = work.then(|| Runner::new(home, Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e))));
-        Desk { top, app, runner, rx }
-    }
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let t = Instant::now();
-        while !done(&self.app) {
-            if t.elapsed() > Duration::from_secs(300) {
-                let screen = self.screen();
-                panic!("waited too long for {what}: {:?}\n{screen}", self.app.tools)
-            }
-            for j in self.app.jobs.drain(..) {
-                self.runner.as_ref().unwrap().submit(j)
-            }
-            if let Ok(e) = self.rx.recv_timeout(Duration::from_millis(10)) {
-                self.app.take(e)
-            }
-            if self.app.next_tick() <= Instant::now() {
-                self.app.tick()
-            }
-        }
-    }
-    fn screen(&mut self) -> String {
-        let (w, h) = self.app.size;
-        let mut s = Screen::new(TestBackend::new(w, h)).unwrap();
-        s.draw(|f| draw(f, &mut self.app)).unwrap();
-        let b = s.backend().buffer();
-        (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
-    }
-    /// The colour of some text on the screen.
-    fn colour(&mut self, what: &str) -> Color {
-        let (w, h) = self.app.size;
-        let mut s = Screen::new(TestBackend::new(w, h)).unwrap();
-        s.draw(|f| draw(f, &mut self.app)).unwrap();
-        let b = s.backend().buffer();
-        for y in 0..h {
-            let line: Vec<&str> = (0..w).map(|x| b[(x, y)].symbol()).collect();
-            let all = line.concat();
-            if let Some(i) = all.find(what) {
-                let x = all[..i].chars().count() as u16;
-                return b[(x, y)].fg;
-            }
-        }
-        panic!("{what} is not on the screen")
+        let mut d = Desk::at(top, &home, if work { How::Threads } else { How::Nobody }, |a| {
+            a.size = (150, 40);
+            a.toolbox = Arc::new(Toolbox::new(Some(top.join("notes/tools")), makers, home.clone(), true))
+        });
+        // Some tests get a tool from its makers.
+        d.patience = Duration::from_secs(300);
+        d
     }
     fn top_line(&mut self) -> String {
         self.screen().lines().next().unwrap().to_string()
-    }
-    fn note(&self) -> &str {
-        self.app.note.as_deref().unwrap_or("")
-    }
-    fn keys(&mut self, all: &str) {
-        all.split(' ').for_each(|k| self.app.press(Press::parse(k).unwrap()))
     }
     fn trust(&mut self) {
         self.keys("Enter");
@@ -228,8 +147,8 @@ fn the_offer_blocks_nobody_and_the_answer_is_kept() {
     assert!(d.top_line().contains("TypeScript tool: starting   Python tool: off"), "{}", d.top_line());
     // The next time, nobody is asked again.
     let top = d.top.clone();
-    std::mem::forget(d);
-    let mut d = Desk::again(top, Makers::default(), false);
+    drop(d);
+    let mut d = Desk::again(&top, Makers::default(), false);
     d.app.take(Event::Files(Default::default(), vec![], vec![Tool::TypeScript, Tool::Python]));
     d.app.take(Event::Sought(vec![(Tool::TypeScript, there("7.1.2"), None), (Tool::Python, there("1.5.0"), None)], None));
     assert!(!d.app.offering() && d.top_line().contains("TypeScript tool: on   Python tool: off"), "{}", d.top_line());

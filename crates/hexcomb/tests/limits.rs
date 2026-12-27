@@ -2,20 +2,17 @@
 //!
 //! Each test measures its whole process, so run them one at a time and optimised:
 //! `cargo test --release -p hexcomb --test limits -- --ignored --test-threads=1 <name>`
-use hexcomb_app::{
-    App,
-    git::Repo,
-    jobs::Runner,
-    keys::{Key, Keymap, Press, Terminal},
-};
-use ratatui::{Terminal as Screen, backend::TestBackend};
+#[path = "../../hexcomb-tui/tests/desk/mod.rs"]
+mod desk;
+use desk::{Desk, Folder, How, command, git, init};
+
+use hexcomb_app::keys::Key;
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::{
     fmt::Write as _,
-    fs,
     io::Write as _,
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -71,20 +68,12 @@ fn note(step: &str) {
     println!("  {:>4.0} MB after {step}", peak())
 }
 
-struct Temp(PathBuf);
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A project with this many files and commits, made quickly through Git's own import format.
-fn project(name: &str, files: usize, commits: usize) -> Temp {
-    let d = std::env::temp_dir().join(format!("hexcomb-limit-{name}-{}", std::process::id()));
-    fs::create_dir_all(&d).unwrap();
-    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&d).args(args).stdin(Stdio::null()).status().unwrap().success());
-    git(&["init", "-q", "-b", "main"]);
-    let mut c = Command::new("git").arg("-C").arg(&d).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
+fn project(name: &str, files: usize, commits: usize) -> Desk {
+    let top = Folder::new(name);
+    let d = top.join("project");
+    init(&d);
+    let mut c = command(&d).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
     {
         let mut i = std::io::BufWriter::new(c.stdin.take().unwrap());
         let body: String = (0..40).fold(String::new(), |mut s, i| {
@@ -119,56 +108,22 @@ fn project(name: &str, files: usize, commits: usize) -> Temp {
         }
     }
     assert!(c.wait().unwrap().success());
-    git(&["reset", "-q", "--hard"]);
-    git(&["gc", "-q"]);
-    Temp(hexcomb_app::git::real(&d).unwrap())
+    git(&d, &["reset", "-q", "--hard"]);
+    git(&d, &["gc", "-q"]);
+    note("making the project");
+    let mut d = Desk::at(&top, &d, How::Threads, |a| {
+        a.size = (220, 60);
+        a.press(Key::Enter.into())
+    });
+    (d.draws, d.patience) = (true, Duration::from_secs(120));
+    d
 }
 
-struct Desk {
-    app: App,
-    runner: Runner,
-    rx: Receiver<hexcomb_app::jobs::Event>,
-    screen: Screen<TestBackend>,
-}
-impl Desk {
-    fn open(d: &Path) -> Desk {
-        let repo = Repo::open(d).unwrap();
-        let mut app = App::new(
-            d.into(),
-            Some(repo.clone()),
-            Some(d.join(".git/notes-for-test")),
-            Terminal { every_key: true, ..Terminal::default() },
-            Keymap::default(),
-        );
-        app.size = (220, 60);
-        app.press(Key::Enter.into());
-        let (tx, rx) = channel();
-        let runner = Runner::new(d.into(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
-        Desk { app, runner, rx, screen: Screen::new(TestBackend::new(220, 60)).unwrap() }
-    }
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) -> Duration {
-        let t = Instant::now();
-        while !done(&self.app) {
-            assert!(t.elapsed() < Duration::from_secs(120), "waited too long for {what}");
-            for j in self.app.jobs.drain(..) {
-                self.runner.submit(j)
-            }
-            if let Ok(e) = self.rx.recv_timeout(Duration::from_millis(20)) {
-                self.app.take(e)
-            }
-            self.draw()
-        }
-        t.elapsed()
-    }
-    fn draw(&mut self) {
-        self.screen.draw(|f| hexcomb_tui::draw(f, &mut self.app)).unwrap();
-    }
-    fn key(&mut self, k: &str) -> Duration {
-        let t = Instant::now();
-        self.app.press(Press::parse(k).unwrap());
-        self.draw();
-        t.elapsed()
-    }
+/// How long it takes from a key to the new picture.
+fn key(d: &mut Desk, k: &str) -> Duration {
+    let t = Instant::now();
+    d.keys(k);
+    t.elapsed()
 }
 fn within(what: &str, limit: f64) {
     let p = peak();
@@ -179,9 +134,7 @@ fn within(what: &str, limit: f64) {
 #[test]
 #[ignore = "measures the whole process, so it runs on its own"]
 fn a_typical_project_fits_in_50_mb() {
-    let p = project("typical", 1000, 3000);
-    note("making the project");
-    let mut d = Desk::open(&p.0);
+    let mut d = project("typical", 1000, 3000);
     let first = d.until("the first commits", |a| a.log.loaded);
     d.until("everything", |a| a.log.history.complete && a.review.loaded && a.names_ready && a.commit.loaded);
     note("loading everything");
@@ -194,9 +147,7 @@ fn a_typical_project_fits_in_50_mb() {
 #[test]
 #[ignore = "measures the whole process, so it runs on its own"]
 fn a_huge_project_fits_in_150_mb() {
-    let p = project("huge", 50_000, 300_000);
-    note("making the project");
-    let mut d = Desk::open(&p.0);
+    let mut d = project("huge", 50_000, 300_000);
     let first = d.until("the first commits", |a| a.log.loaded);
     let all = d.until("the whole history", |a| a.log.history.complete);
     assert_eq!(d.app.log.graph.len(), 300_000);
@@ -217,7 +168,7 @@ fn a_huge_project_fits_in_150_mb() {
     d.until("the search", |a| !a.finder.busy);
     note("searching");
     println!("first match after {hits:?}, search done after {:?}", t.elapsed());
-    d.key("Esc");
+    key(&mut d, "Esc");
     // A name that every file defines, and one that none does.
     for (name, at) in [("handler_7", 28), ("compute", 1)] {
         d.app.open_file("mod3/file301.rs", Some(at));
@@ -227,16 +178,16 @@ fn a_huge_project_fits_in_150_mb() {
             d.app.run(if usages { hexcomb_app::keys::Cmd::Usages } else { hexcomb_app::keys::Cmd::Definition });
             d.until("the name", |a| a.tasks.iter().all(|t| t.what != hexcomb_app::Doing::Ask));
             println!("{} of {name}: {:?}, {} places", if usages { "usages" } else { "definition" }, t.elapsed(), d.app.leads.places.len());
-            d.key("Esc");
+            key(&mut d, "Esc");
         }
     }
     note("following names");
     d.app.go(hexcomb_app::Pane::Log);
     let mut slow = Duration::ZERO;
     for _ in 0..300 {
-        slow = slow.max(d.key("Page Down"))
+        slow = slow.max(key(&mut d, "Page_Down"))
     }
     println!("slowest of 300 pages through the log: {slow:?}");
-    d.key("End");
+    key(&mut d, "End");
     within("A huge project", 150.0)
 }

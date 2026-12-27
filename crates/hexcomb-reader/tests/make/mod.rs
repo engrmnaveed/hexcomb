@@ -1,23 +1,5 @@
 //! Makes files for tests, from nothing but made-up content.
-use std::{
-    fmt::Write as _,
-    fs,
-    path::{Path, PathBuf},
-};
-
-pub struct Temp(pub PathBuf);
-impl Temp {
-    pub fn new(name: &str) -> Temp {
-        let d = std::env::temp_dir().join(format!("hexcomb-reader-{name}-{}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        Temp(d)
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use std::{fmt::Write as _, fs, path::Path};
 
 /// The cells of a sheet, one string per row with commas between them. A number, `=a formula`, `date:1.5`, `true:1` or text.
 pub fn sheet(rows: &[(u32, &str)]) -> String {

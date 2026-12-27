@@ -16,11 +16,18 @@ impl Drop for Temp {
     }
 }
 
-fn git(dir: &Path, args: &[&str], input: &str) -> String {
+/// Git in a folder, without the settings of whoever runs the tests, and without a hook that they may run in.
+fn plain(dir: &Path) -> Command {
     let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "core.quotePath=false"])
+    for (name, _) in std::env::vars_os().filter(|v| v.0.to_string_lossy().starts_with("GIT_")) {
+        c.env_remove(name);
+    }
+    c.arg("-C").arg(dir).env("GIT_CONFIG_GLOBAL", "/dev/null");
+    c
+}
+fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    let mut c = plain(dir);
+    c.args(["-c", "commit.gpgsign=false", "-c", "core.quotePath=false"])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -31,7 +38,6 @@ fn git(dir: &Path, args: &[&str], input: &str) -> String {
         ("GIT_COMMITTER_NAME", "Cal Committer"),
         ("GIT_COMMITTER_EMAIL", "cal@example.com"),
         ("GIT_AUTHOR_DATE", "1700000000 +0500"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ] {
         c.env(k, v);
     }
@@ -52,6 +58,9 @@ fn folder() -> Temp {
     }
     // Git for Windows changes line endings unless told otherwise, and these tests compare exact bytes.
     git(&d, &["config", "core.autocrlf", "false"], "");
+    // Hooks that somebody has for all projects don't belong here.
+    let hooks = d.join(".git/hooks").to_string_lossy().replace('\\', "/");
+    git(&d, &["config", "core.hooksPath", &hooks], "");
     Temp(crate::real(&d).unwrap())
 }
 
@@ -555,8 +564,7 @@ impl Trap {
     }
     fn snaps(&self, what: &str, plain: &[&str]) {
         self.again();
-        let mut c = Command::new("git");
-        let _ = c.arg("-C").arg(&self.project).args(plain).env("GIT_CONFIG_GLOBAL", "/dev/null").stdin(Stdio::null()).output();
+        let _ = self::plain(&self.project).args(plain).stdin(Stdio::null()).output();
         assert!(self.sign().exists(), "{what}: the trap itself must work, or this test proves nothing");
     }
 }
@@ -799,7 +807,7 @@ fn merging_checks_first_and_never_leaves_a_mess() {
     assert_eq!(r.conflicts(ours, at("clash")).unwrap(), ["a"]);
     assert!(r.merge(&d.0, "clash", false).is_err());
     assert_eq!((r.reader().head().commit, r.status(&d.0).unwrap().len()), (Some(ours), 0));
-    let _ = Command::new("git").arg("-C").arg(&d.0).args(["merge", "-q", "clash"]).output();
+    let _ = plain(&d.0).args(["merge", "-q", "clash"]).output();
     assert!(r.merge(&d.0, "clean", true).unwrap_err().0.contains("already in progress"));
     assert!(d.0.join(".git/MERGE_HEAD").exists(), "a merge the user started is left alone");
     git(&d.0, &["merge", "--abort"], "");

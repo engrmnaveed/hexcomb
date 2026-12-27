@@ -1,8 +1,11 @@
 //! What the reader says about databases and spreadsheets, also those that are in use, very large, strange or damaged.
+#[path = "../../hexcomb-tui/tests/desk/mod.rs"]
+mod desk;
 mod make;
+use desk::Folder;
 use hexcomb_reader::answer;
 use hexcomb_tables::{Answer, Book, Changed, Count, Difference, Input, Is, Kind, Part, Question, Row};
-use make::{Temp, sheet, workbook};
+use make::{sheet, workbook};
 use rusqlite::{Connection, params};
 use std::{
     fs,
@@ -84,8 +87,8 @@ const ORCHARD: &str = "
 
 #[test]
 fn a_database_shows_its_tables_and_how_they_are_made() {
-    let d = Temp::new("look");
-    let p = d.0.join("a.db");
+    let d = Folder::new("look");
+    let p = d.join("a.db");
     drop(database(&p, ORCHARD));
     let b = look(&p);
     assert_eq!(b.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["photos", "prices", "trees", "visits", "words"]);
@@ -106,8 +109,8 @@ fn a_database_shows_its_tables_and_how_they_are_made() {
 
 #[test]
 fn rows_that_changed_are_found_by_their_key() {
-    let d = Temp::new("compare");
-    let (a, b) = (d.0.join("a.db"), d.0.join("b.db"));
+    let d = Folder::new("compare");
+    let (a, b) = (d.join("a.db"), d.join("b.db"));
     drop(database(&a, ORCHARD));
     let c = database(&b, ORCHARD);
     c.execute_batch(
@@ -140,8 +143,8 @@ fn rows_that_changed_are_found_by_their_key() {
 
 #[test]
 fn a_new_column_is_not_a_change_in_every_row() {
-    let d = Temp::new("column");
-    let (a, b) = (d.0.join("a.db"), d.0.join("b.db"));
+    let d = Folder::new("column");
+    let (a, b) = (d.join("a.db"), d.join("b.db"));
     drop(database(&a, ORCHARD));
     let c = database(&b, ORCHARD);
     c.execute_batch(
@@ -165,9 +168,9 @@ fn a_new_column_is_not_a_change_in_every_row() {
 
 #[test]
 fn text_is_sorted_as_the_database_sorts_it() {
-    let d = Temp::new("utf16");
+    let d = Folder::new("utf16");
     let make = |name: &str, letters: &str, change: &str| {
-        let p = d.0.join(name);
+        let p = d.join(name);
         let c = database(&p, &format!("pragma encoding = '{letters}'; create table t(k text primary key, v int);"));
         for (i, k) in ["ā", "z", "Ā", "a", "𝄞", "柿", "ÿ", "b", "\u{ffee}"].iter().enumerate() {
             c.execute("insert into t values (?, ?)", params![k, i as i64]).unwrap();
@@ -181,14 +184,14 @@ fn text_is_sorted_as_the_database_sorts_it() {
         let r = compare(&a, &b);
         assert_eq!(table(&r, "t").count, Count { gone: 1, ..Count::default() }, "{letters}");
     }
-    let r = compare(&d.0.join("UTF-8-a.db"), &d.0.join("UTF-16le-a.db"));
+    let r = compare(&d.join("UTF-8-a.db"), &d.join("UTF-16le-a.db"));
     assert_eq!(table(&r, "t").count.changed, 0, "{:?}", r.tables);
 }
 
 #[test]
 fn a_large_table_shows_its_first_and_last_rows() {
-    let d = Temp::new("large");
-    let p = d.0.join("a.db");
+    let d = Folder::new("large");
+    let p = d.join("a.db");
     let c = database(&p, "create table t(id integer primary key, x int); create table small(x);");
     c.execute_batch("with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000) insert into t select i * 2, i from n")
         .unwrap();
@@ -207,15 +210,15 @@ fn a_large_table_shows_its_first_and_last_rows() {
 
 #[test]
 fn a_database_in_use_is_read_without_touching_it() {
-    let d = Temp::new("live");
-    let p = d.0.join("a.db");
+    let d = Folder::new("live");
+    let p = d.join("a.db");
     let c = database(&p, "pragma journal_mode = wal; pragma wal_autocheckpoint = 0; create table t(id integer primary key, x text);");
     c.execute_batch("insert into t values (1, 'one'); pragma wal_checkpoint(truncate); insert into t values (2, 'two')").unwrap();
     c.execute_batch("begin; insert into t values (3, 'nobody knows yet')").unwrap();
     let files = || {
         // Windows lets nobody read the third file while the database is open. Its name and size still count there.
         let one = |f: PathBuf| (fs::read(&f).ok(), fs::metadata(&f).unwrap().len(), f);
-        let mut all: Vec<_> = fs::read_dir(&d.0).unwrap().map(|f| one(f.unwrap().path())).collect();
+        let mut all: Vec<_> = fs::read_dir(&**d).unwrap().map(|f| one(f.unwrap().path())).collect();
         all.sort();
         all
     };
@@ -235,8 +238,8 @@ fn a_database_in_use_is_read_without_touching_it() {
 
 #[test]
 fn one_broken_table_does_not_hide_the_others() {
-    let d = Temp::new("odd");
-    let p = d.0.join("a.db");
+    let d = Folder::new("odd");
+    let p = d.join("a.db");
     let c = database(&p, "create table fine(x); insert into fine values (1); pragma writable_schema = on;");
     c.execute_batch(
         "insert into sqlite_schema values ('table', 'geo', 'geo', 0, 'CREATE VIRTUAL TABLE geo USING spatial(x)');
@@ -252,8 +255,8 @@ fn one_broken_table_does_not_hide_the_others() {
     assert_eq!(b.tables[2].rows.iter().map(say).collect::<Vec<_>>(), ["a", "b"], "with an order that only its own program knows");
     let mut bytes = fs::read(&p).unwrap();
     for (name, len) in [("cut.db", bytes.len() / 2), ("head.db", 16)] {
-        fs::write(d.0.join(name), &bytes[..len]).unwrap();
-        assert!(trouble(&d.0.join(name)).starts_with("This database can't be read"), "{name}");
+        fs::write(d.join(name), &bytes[..len]).unwrap();
+        assert!(trouble(&d.join(name)).starts_with("This database can't be read"), "{name}");
     }
     // Whatever a file contains, there is an answer.
     let mut seed = 7u32;
@@ -263,7 +266,7 @@ fn one_broken_table_does_not_hide_the_others() {
             let at = 100 + seed as usize % (bytes.len() - 100);
             bytes[at] = (seed >> 24) as u8
         }
-        let bad = d.0.join(format!("bad-{i}.db"));
+        let bad = d.join(format!("bad-{i}.db"));
         fs::write(&bad, &bytes).unwrap();
         ask(Question::Look { kind: Kind::Database, file: bad.to_str().unwrap().into(), more: vec![] }, vec![]);
         ask(
@@ -275,8 +278,8 @@ fn one_broken_table_does_not_hide_the_others() {
 
 #[test]
 fn a_spreadsheet_shows_values_dates_and_formulas() {
-    let d = Temp::new("sheet");
-    let p = d.0.join("a.xlsx");
+    let d = Folder::new("sheet");
+    let p = d.join("a.xlsx");
     let rows = [(1, "Kind,Height"), (2, "apple,3.5"), (3, "pear,0.30000000000000004"), (7, "date:46381.5,=SUM(B2:B3)")];
     workbook(&p, &[("Trees", &sheet(&rows), false), ("Rates", &sheet(&[(2, ",true:1")]), true)]);
     let b = look(&p);
@@ -297,8 +300,8 @@ fn a_spreadsheet_shows_values_dates_and_formulas() {
 
 #[test]
 fn a_deleted_row_does_not_change_the_formulas_below() {
-    let d = Temp::new("formulas");
-    let (a, b) = (d.0.join("a.xlsx"), d.0.join("b.xlsx"));
+    let d = Folder::new("formulas");
+    let (a, b) = (d.join("a.xlsx"), d.join("b.xlsx"));
     let line = |i: usize, row: usize| format!("tree {i},{i},=B{row}*2");
     let (old, mut new): (Vec<String>, Vec<String>) = ((1..=20).map(|i| line(i, i)).collect(), vec![]);
     for i in (1..=20).filter(|i| *i != 5) {
@@ -334,8 +337,8 @@ fn ask_the_program(q: &Question) -> Answer {
 /// 8 KB on the disk can stand for 10 GB of zeros. SQLite makes them only when somebody reads that column.
 #[test]
 fn a_small_database_cannot_fill_the_memory() {
-    let d = Temp::new("bomb");
-    let p = d.0.join("a.db");
+    let d = Folder::new("bomb");
+    let p = d.join("a.db");
     let columns: String = (0..12).map(|i| format!(", b{i} blob as (zeroblob(900000000))")).collect();
     let c = Connection::open(&p).unwrap();
     c.execute_batch(&format!(
