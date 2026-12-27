@@ -1,12 +1,12 @@
 # Hexcomb product direction
 
-*December 24, 2026. The first version described here now exists and passes its tests. People outside the project haven't used it yet, so stage 1 is not finished.*
+*December 28, 2026. The first version described here now exists and passes its tests, and so does much of what was planned for later. People outside the project haven't used it yet, so stage 1 is not finished.*
 
 ## The direction in short
 
-Hexcomb will become one lean IDE for all kinds of projects. It lives in the terminal, and works the same on macOS, Linux and Windows. It starts with the part of the job that has grown most since AI agents began writing code: **understanding, checking and landing changes you didn't type yourself.**
+Hexcomb is one lean IDE for all kinds of projects. It lives in the terminal, and works the same on macOS, Linux and Windows. It started with the part of the job that has grown most since AI agents began writing code: **understanding, checking and landing changes you didn't type yourself.**
 
-The first version is a terminal app that brings JetBrains-quality history, branches and diffs to that job, across every agent's work at once. Language intelligence comes later.
+The first version brought JetBrains-quality history, branches and diffs to that job, across every agent's work at once. Language intelligence followed: definitions, usages and errors, and exact answers from the languages' own tools.
 
 ## Who it is for first
 
@@ -49,7 +49,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **What it leaves out:** a plugin system and a built-in AI agent. Hexcomb works beside any agent and doesn't replace it. Building, running and debugging stay out for good, because agents do that work, and those tools are most of what makes an IDE heavy.
 
-Until language intelligence arrives, we won't call Hexcomb a full IDE in public. We'll describe what it does today, and present the IDE as where it is heading.
+**We call it an IDE since December 28, 2026.** Until language intelligence arrived, we didn't. It is here now, and calling Hexcomb a review tool described only a part of it. Two basics are still missing, and we say so: creating, renaming and deleting files, and find and replace.
 
 ## The roadmap
 

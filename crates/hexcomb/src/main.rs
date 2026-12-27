@@ -2,7 +2,7 @@
 use hexcomb_tui::{Start, State, ask, beside, connect::Host};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "Hexcomb: review, history and quick edits for people who work with coding agents
+const HELP: &str = "Hexcomb: the lean IDE in your terminal, made for coding with agents
 
 Usage: hexcomb [folder or file[:line]]
        hexcomb --review [folder]

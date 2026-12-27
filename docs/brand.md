@@ -83,12 +83,14 @@ Big pages can use the idea too: ink on the left, honey on the right, a narrow ga
 ## Words
 
 - **The name** is Hexcomb in a sentence. It is all lowercase only in the logo and as a command: `hexcomb`, or `hxc` for short.
-- **The promise:** Review what your coding agents did, and land it, without leaving the chat.
-- **The line below it:** Beside Claude and Codex, in their desktop apps or in any terminal. Use it wherever there is room. "The chat" is where people talk to an agent, in an app or in a terminal.
+- **The promise:** The lean IDE in your terminal, made for coding with agents.
+- **The line below it:** Code, search, Git and review in one light program. Beside Claude and Codex, or on its own. Use it wherever there is room.
+- **What comes first:** Hexcomb is an IDE. Reviewing the work of agents is what it does best, and the plugins for Claude and Codex are how it gets next to the chat. Never call it a review tool, a Git tool or a plugin. Where the plugins are the topic, this line fits: Review what your coding agents did, and land it, without leaving the chat.
 - **Keyboard and mouse:** everything works with the keyboard alone. If there is a mouse, it works too, and adds something. Never suggest that something needs one.
 - **Systems:** always name all three: macOS, Linux and Windows. Give each command its own box, so it is easy to copy.
-- **Not a full IDE yet.** Say what it does today, and that an IDE is where it is heading.
-- **Our own identity.** Never use another product's name, logo, colours or style to describe the brand. Claude and Codex may be named where it says what Hexcomb works with, but not in the promise.
+- **A lean IDE, not a mini one.** What is left out is left out on purpose: the debugger is out, your agent is in. Say so openly, together with what Hexcomb has instead.
+- **An early version.** Say what is still missing, and don't promise what isn't there.
+- **Our own identity.** Never use another product's name, logo, colours or style to describe the brand. Claude and Codex may be named where it says what Hexcomb works with, but not in the promise. A comparison with other editors is fine if it is true, fair, and says what they do better.
 - Plain, short sentences. No claims we haven't measured.
 
 ## Pictures
