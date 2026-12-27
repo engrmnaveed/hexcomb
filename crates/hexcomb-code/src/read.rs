@@ -230,15 +230,17 @@ fn is_function(mut n: Node) -> bool {
 
 /// The names a pattern introduces, as in `const { a, b: [c] } = …`.
 fn pattern<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
+    // Values that only stand in for a missing one, as `1` in `[a = 1]`. The last one here is always the next to come. This function
+    // must not call itself, because code can be nested deeper than that would allow.
+    let mut values: Vec<usize> = vec![];
     walk(n, &mut |x| {
+        if values.last() == Some(&x.id()) {
+            values.pop();
+            return false;
+        }
         match x.kind() {
             "identifier" | "shorthand_property_identifier_pattern" | "type_identifier" => out.push(x),
-            "assignment_pattern" | "object_assignment_pattern" => {
-                if let Some(l) = x.child_by_field_name("left") {
-                    pattern(l, out)
-                }
-                return false;
-            }
+            "assignment_pattern" | "object_assignment_pattern" => values.extend(x.child_by_field_name("right").map(|v| v.id())),
             "attribute" | "subscript" | "member_expression" => return false,
             _ => {}
         }

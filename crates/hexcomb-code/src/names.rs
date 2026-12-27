@@ -754,7 +754,7 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
 // ---- Names from other files --------------------------------------------------------------------------------------------
 
 /// The name something has here, and where it comes from.
-fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> {
+pub(crate) fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> {
     let mut out = vec![];
     let t = |n: Node| text[n.byte_range()].to_string();
     let field = |n: Node, f: &str| n.child_by_field_name(f).map(t);
@@ -826,7 +826,7 @@ fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> 
             }
             "use_declaration" if language == Language::Rust => {
                 if let Some(a) = n.child_by_field_name("argument") {
-                    rust_use(a, &[], text, &mut out)
+                    rust_use(a, &[], 0, text, &mut out)
                 }
                 false
             }
@@ -944,7 +944,11 @@ fn script_path(quoted: &str) -> (Vec<String>, usize, String) {
     (path, up, says)
 }
 
-fn rust_use(n: Node, so_far: &[String], text: &str, out: &mut Vec<(String, Import)>) {
+fn rust_use(n: Node, so_far: &[String], deep: usize, text: &str, out: &mut Vec<(String, Import)>) {
+    // Nobody writes this many braces inside each other, and without a limit they could end Hexcomb.
+    if deep > 100 {
+        return;
+    }
     let parts = |n: Node| text[n.byte_range()].split("::").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect::<Vec<_>>();
     let with = |more: Vec<String>| so_far.iter().cloned().chain(more).collect::<Vec<_>>();
     let mut add = |mut path: Vec<String>, here: Option<String>| {
@@ -956,13 +960,13 @@ fn rust_use(n: Node, so_far: &[String], text: &str, out: &mut Vec<(String, Impor
         "scoped_use_list" => {
             let path = with(n.child_by_field_name("path").map(parts).unwrap_or_default());
             if let Some(l) = n.child_by_field_name("list") {
-                rust_use(l, &path, text, out)
+                rust_use(l, &path, deep + 1, text, out)
             }
         }
         "use_list" => {
             let mut c = n.walk();
             for x in n.named_children(&mut c) {
-                rust_use(x, so_far, text, out)
+                rust_use(x, so_far, deep + 1, text, out)
             }
         }
         "use_as_clause" => {

@@ -70,6 +70,26 @@ mod tests {
     use super::*;
     use hexcomb_text::Language::*;
 
+    /// An agent or a machine can write code that nobody would. It may not be understood, but it must not end Hexcomb.
+    #[test]
+    fn code_can_be_nested_as_deep_as_it_likes() {
+        let deep = |before: &str, open: &str, middle: &str, close: &str, after: &str| {
+            format!("{before}{}{middle}{}{after}", open.repeat(20_000), close.repeat(20_000))
+        };
+        for (language, text) in [
+            (JavaScript, deep("const ", "[", "a", "=1]", " = b\nlet last = 1\n")),
+            (Tsx, deep("function f(", "{a: ", "a", "}", ") {}\nlet last = 1\n")),
+            (JavaScript, deep("x = ", "(", "a", ")", "\nlet last = 1\n")),
+            (Rust, deep("use a::", "{", "b", "}", ";\nfn last() {}\n")),
+            (Rust, deep("use ", "a::{", "b", "}", ";\nfn last() {}\n")),
+            (Python, deep("", "(", "a", ")", " = 1\nlast = 1\n")),
+        ] {
+            let r = read(&text, language).unwrap();
+            assert!(r.items.iter().any(|i| i.name == "last"), "{language:?}: what follows is still found");
+            names::imports(parse(&text, language).unwrap().root_node(), &text, language);
+        }
+    }
+
     /// The quick look must never rule out what the thorough one finds.
     #[test]
     fn no_definition_is_ruled_out_by_what_stands_before_it() {
