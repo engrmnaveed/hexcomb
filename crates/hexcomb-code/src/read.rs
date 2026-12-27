@@ -1,5 +1,9 @@
 //! What is known about a file: what it contains, and where it breaks the rules of its language.
-use crate::{items::items, parse, walk};
+use crate::{
+    habits::{Trust, habits},
+    items::items,
+    parse, walk,
+};
 use hexcomb_text::Language;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -138,7 +142,7 @@ fn wrong(root: Node, text: &str, language: Language) -> Vec<Mistake> {
         out.truncate(MOST);
         return out;
     }
-    let trust = trust(language);
+    let trust = habits(language).trust;
     if !root.has_error() || trust == Trust::Nothing {
         return out;
     }
@@ -174,26 +178,6 @@ fn wrong(root: Node, text: &str, language: Language) -> Vec<Mistake> {
     out.sort_by_key(|m| (m.line, m.at.start));
     out.dedup_by_key(|m| m.line);
     out
-}
-
-/// How far a grammar can be trusted to know what is wrong. Measured on tens of thousands of files that are known to work.
-#[derive(PartialEq)]
-enum Trust {
-    /// Reports less than 1 in 100 of them.
-    Full,
-    /// Knows too little of the language, but a forgotten bracket is still a forgotten bracket.
-    Brackets,
-    /// Macros and templates make correct files look wrong.
-    Nothing,
-}
-fn trust(l: Language) -> Trust {
-    use Language::*;
-    match l {
-        // One grammar for all dialects of SQL can't know what is right in any of them.
-        C | Cpp | Html | Markdown | Sql | Cypher => Trust::Nothing,
-        Css | Swift | Kotlin | Scala | CSharp | Ruby | Dart | GraphQl | Prisma => Trust::Brackets,
-        _ => Trust::Full,
-    }
 }
 
 fn is_marked(text: &str) -> bool {

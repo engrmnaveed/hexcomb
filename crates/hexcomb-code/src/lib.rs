@@ -4,6 +4,7 @@
 //! It goes by names and structure alone and never runs anything, so it works in every project and on every branch. The price is
 //! that it can't always tell two things with the same name apart. This crate must never write anything.
 mod grammars;
+mod habits;
 mod imports;
 mod items;
 mod names;
@@ -64,8 +65,7 @@ fn role<'a>(n: Node<'a>, parent: Node<'a>) -> &'a str {
 
 /// Whether this is code, where names lead somewhere. Data and prose have only an outline or errors.
 pub fn is_code(l: Language) -> bool {
-    use Language::*;
-    !matches!(l, Css | Html | Json | Toml | Yaml | Markdown | Cypher)
+    habits::habits(l).code
 }
 
 #[cfg(test)]

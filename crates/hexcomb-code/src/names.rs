@@ -1,6 +1,7 @@
 //! What a name in a file refers to, as far as that file can tell.
 use crate::{
     Import, Item,
+    habits::habits,
     imports::{brings_in, imports},
     parse, read, role, walk,
 };
@@ -250,8 +251,7 @@ pub(crate) fn form(n: Node, text: &str, language: Language) -> (Form, Vec<String
     let call = after.starts_with('(') || after.starts_with("::<") || n.kind() == "word";
     let mark = |b: &str| -> Option<usize> {
         let b = if language == Language::Php { b.strip_suffix('$').unwrap_or(b) } else { b };
-        // Elsewhere, an arrow stands before a result.
-        let arrows = matches!(language, Language::C | Language::Cpp | Language::Php);
+        let arrows = habits(language).arrows;
         let all = if arrows { &["?->", "->", "::", "."][..] } else { &["::", "?.", "!.", "."] };
         all.iter().find(|m| b.ends_with(**m)).map(|m| b.len() - m.len())
     };
@@ -591,7 +591,7 @@ fn is_body(k: &str, language: Language) -> bool {
 
 /// The part of the file that can see what is declared here, if this isn't the whole file or a type.
 pub(crate) fn declared_scope(n: Node, text: &str, language: Language) -> Option<Range<usize>> {
-    if matches!(language, Language::Php | Language::Shell) {
+    if habits(language).first_use {
         let variable = n.kind() == "variable_name" || n.parent().is_some_and(|p| p.kind() == "variable_name");
         return (variable && language == Language::Php).then(|| n.byte_range());
     }
@@ -607,7 +607,7 @@ fn defines_function(n: Node) -> bool {
 
 /// Finds where a name used here is declared, if only a part of the file can see it.
 fn local(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
-    if matches!(language, Language::Php | Language::Shell) {
+    if habits(language).first_use {
         return first_use(root, n, text, language);
     }
     seen_from(n, &declarations(root, &text[n.byte_range()], text, language), text, language)
@@ -726,7 +726,7 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
     let mut out = vec![];
     let Some(tree) = parse(text, language) else { return out };
     let root = tree.root_node();
-    let first = matches!(language, Language::Php | Language::Shell);
+    let first = habits(language).first_use;
     let all = if first { vec![] } else { declarations(root, &l.spot.name, text, language) };
     // In PHP and shell scripts, the answer is the same for all uses in one function.
     let mut firsts: HashMap<usize, Option<Local>> = HashMap::new();
