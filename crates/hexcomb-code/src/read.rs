@@ -771,7 +771,7 @@ fn wrong(root: Node, text: &str, language: Language) -> Vec<Mistake> {
         return out;
     }
     // Everything after a forgotten bracket looks wrong to a parser, so that comes first.
-    out = brackets(root, text);
+    out = brackets(root, text, language);
     if out.is_empty() && trust == Trust::Full {
         walk(root, &mut |n| {
             if n.is_missing() {
@@ -830,11 +830,13 @@ fn is_marked(text: &str) -> bool {
 }
 
 /// Brackets without a partner. Where several could be the guilty one, the indentation decides, as people would.
-fn brackets(root: Node, text: &str) -> Vec<Mistake> {
+fn brackets(root: Node, text: &str, language: Language) -> Vec<Mistake> {
     let lines: Vec<&str> = text.lines().collect();
     let indent = |row: usize| lines.get(row).map_or(0, |l| l.len() - l.trim_start().len());
     let mut all: Vec<(char, usize, usize)> = vec![];
+    let mut patterns = false;
     walk(root, &mut |n| {
+        patterns |= language == Language::Shell && n.kind() == "case";
         if n.child_count() == 0 && !n.is_missing() && !n.is_named() {
             let p = n.start_position();
             let c = match n.kind() {
@@ -848,6 +850,10 @@ fn brackets(root: Node, text: &str) -> Vec<Mistake> {
         }
         true
     });
+    // In a shell script, each pattern of a `case` ends with `)`, and nothing opens it. They can't be told from others for sure.
+    if patterns {
+        all.retain(|b| !"()".contains(b.0))
+    }
     let close = |c: char| match c {
         '(' => ')',
         '[' => ']',

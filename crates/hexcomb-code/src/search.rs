@@ -127,11 +127,13 @@ pub(crate) fn may_define(language: Language, before: &[u8]) -> bool {
         b':' => c_like || script || language == Python,
         b'>' => !b.ends_with(b"->"),
         // Pointers, generators, embedded types and functions that return a reference.
-        b'*' | b'&' => c_like || script || matches!(language, Go | Php),
+        b'*' | b'&' => c_like || script || matches!(language, Go | Php | CSharp),
         b'[' => script,
-        b'/' | b'!' => b.ends_with(b"*/") || b.ends_with(b"macro_rules!"),
-        // `case class Tree(age: Int)`.
-        b'(' if language == Scala => true,
+        b'/' | b'!' => b.ends_with(b"*/") || b.ends_with(b"macro_rules!") || language == GraphQl && *last == b'!',
+        // `case class Tree(age: Int)` and `CREATE TABLE trees (id INT)`.
+        b'(' if matches!(language, Scala | Sql) => true,
+        // The type before can say that a value may be missing: `string? name`.
+        b'?' if matches!(language, CSharp | Dart) => true,
         b'=' | b'(' | b'+' | b'-' | b'%' | b'<' | b'|' | b'^' | b'~' | b'?' => language == Cpp && *last == b'~',
         c if c.is_ascii_alphabetic() => {
             let word = b.rsplit(|c| !c.is_ascii_alphanumeric() && *c != b'_').next().unwrap_or(b);

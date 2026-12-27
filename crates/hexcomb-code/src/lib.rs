@@ -70,6 +70,33 @@ mod tests {
     use super::*;
     use hexcomb_text::Language::*;
 
+    /// One forgotten word must not make the rest of a correct script look wrong.
+    #[test]
+    fn patterns_in_a_shell_script_are_no_lost_brackets() {
+        let wrong = |t: &str| mistakes(t, Shell).into_iter().map(|m| (m.line + 1, m.what)).collect::<Vec<_>>();
+        let case = "case $1 in\n  a) one ;;\n  b|c) two ;;\nesac\n";
+        assert_eq!(wrong(&format!("{case}if true; then\n  three\n")), [(6, "Something is missing here: “fi”".to_string())]);
+        assert_eq!(wrong(&format!("f() {{\n{case}")), [(1, "This “{” is never closed".to_string())]);
+        assert_eq!(wrong("a=$(ls\necho 1\n"), [(1, "This “(” is never closed".to_string())]);
+        assert_eq!(wrong(case), []);
+    }
+
+    /// Other tools know most languages better, but none helps with these.
+    #[test]
+    fn all_kinds_of_types_can_stand_before_a_name() {
+        for (language, before) in [
+            (CSharp, "class A { public string? "),
+            (CSharp, "unsafe class A { int* "),
+            (Dart, "  final String? "),
+            (GraphQl, "type Tree { age: Int! "),
+            (Sql, "CREATE TABLE trees ("),
+        ] {
+            assert!(search::may_define(language, before.as_bytes()), "{before}");
+        }
+        assert!(!search::may_define(Tsx, b"a ? "), "a condition");
+        assert!(!search::may_define(CSharp, b"plant("), "a value");
+    }
+
     /// An agent or a machine can write code that nobody would. It may not be understood, but it must not end Hexcomb.
     #[test]
     fn code_can_be_nested_as_deep_as_it_likes() {
