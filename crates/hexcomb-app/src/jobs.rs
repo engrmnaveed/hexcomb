@@ -334,7 +334,8 @@ pub struct Bench {
     known: Known,
 }
 
-type Known = HashMap<(PathBuf, String), (u64, Vec<Print>, usize)>;
+/// For a state of a file: its changes and how many syntax errors are new, or `None` if it is as it was at the start.
+type Known = HashMap<(PathBuf, String), (u64, Option<(Vec<Print>, usize)>)>;
 
 fn words<T>(r: hexcomb_git::Result<T>) -> Result<T, String> {
     r.map_err(|e| e.0)
@@ -567,14 +568,16 @@ impl Bench {
             problem: None,
         };
         let Some(base) = base else { return w };
+        let loose = tree.and_then(|t| repo.status(&t.path).ok());
+        w.loose = loose.as_ref().map_or(0, Vec::len);
         let files = match &folder {
-            Some(f) => repo.changed_since(f, base),
+            Some(f) => repo.changed_since(f, base, tip, loose.as_deref()),
             None => tip.map_or(Ok(vec![]), |t| repo.commit_files(t, Some(base))),
         };
         match files {
             Ok(files) => {
                 let at = folder.unwrap_or_default();
-                for f in files {
+                let state = |f: FileChange| {
                     let mut h = DefaultHasher::new();
                     (
                         f.old.map(|i| i.to_string()),
@@ -588,10 +591,21 @@ impl Bench {
                         self.grammars.has(Pack::Reader),
                     )
                         .hash(&mut h);
-                    let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
-                    let (p, wrong) = match self.known.get(&key) {
-                        Some((k, p, wrong)) if *k == now => (p.clone(), Some(*wrong)),
-                        _ => {
+                    ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish(), f)
+                };
+                let files: Vec<_> = files.into_iter().map(state).collect();
+                let is_news = |(key, now, _): &&(_, u64, _)| self.known.get(key).is_none_or(|k| k.0 != *now);
+                let news: Vec<&FileChange> = files.iter().filter(is_news).map(|f| &f.2).collect();
+                let back = repo.back_again(&at, &news, loose.as_deref().unwrap_or_default());
+                for (key, now, f) in files {
+                    let known = self.known.get(&key).filter(|k| k.0 == now).map(|k| k.1.clone());
+                    let (p, wrong) = match known.or_else(|| back.contains(&f.path).then_some(None)) {
+                        Some(None) => {
+                            used.insert(key, (now, None));
+                            continue;
+                        }
+                        Some(Some((p, wrong))) => (p, Some(wrong)),
+                        None => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
                             let c = compare(repo, &self.grammars, &source, &f, stop);
                             let known = Language::of(&f.path).filter(|l| self.grammars.works(*l));
@@ -604,7 +618,7 @@ impl Bench {
                     }
                     // Where nobody could say what is wrong, the next look asks again.
                     if let Some(n) = wrong {
-                        used.insert(key, (now, p.clone(), n));
+                        used.insert(key, (now, Some((p.clone(), n))));
                     }
                     w.files.push((f, p));
                 }
@@ -615,9 +629,6 @@ impl Bench {
             && t != base
         {
             w.commits = repo.distance(base, t)
-        }
-        if let Some(t) = tree {
-            w.loose = repo.status(&t.path).map_or(0, |s| s.len())
         }
         w
     }
