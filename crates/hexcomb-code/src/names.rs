@@ -474,7 +474,7 @@ fn encloses(k: &str, language: Language, whole: bool) -> bool {
                 | "generator_expression"
         );
     }
-    let function = crate::read::runs(k)
+    let function = crate::items::runs(k)
         || matches!(
             k,
             "function_signature_item"
@@ -588,7 +588,7 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
     }
     // A function's own name can be seen around it, not only in it. The same goes for what `guard let` finds.
     let own = (role(at, by) == "name" || language == Language::Kotlin)
-        && (crate::read::runs(k) || matches!(k, "class_declaration" | "class_definition" | "struct_item" | "enum_item"));
+        && (crate::items::runs(k) || matches!(k, "class_declaration" | "class_definition" | "struct_item" | "enum_item"));
     // In Dart, what `catch` finds is used in the block after it.
     let after = k == "guard_statement" || k == "catch_clause" && language == Language::Dart;
     let mut s = if own || after { by.parent()? } else { by };
@@ -656,7 +656,7 @@ fn seen_from(n: Node, all: &[Declaration], text: &str, language: Language) -> Op
     for &(x, by, scope) in all.iter().filter(|d| d.2.byte_range().contains(&n.start_byte())) {
         // `let x = x + 1` uses the older `x`.
         let early = x.start_byte() > n.start_byte()
-            || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::read::runs(by.kind()) && is_value(by, n);
+            || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::items::runs(by.kind()) && is_value(by, n);
         // The smallest scope wins, then what was declared last before this place.
         let rank = |s: Node, early: bool| (usize::from(early), s.byte_range().len());
         if best.is_none_or(|b| {

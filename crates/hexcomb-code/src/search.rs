@@ -4,8 +4,9 @@
 //! keeps nothing in memory, and is never out of date while agents are changing files.
 use crate::{
     Form, Import, Item, Kind, LARGEST, Use, is_code,
+    items::items,
     names::{brings_in, declared_scope, form, is_name},
-    parse, read, walk,
+    parse, walk,
 };
 use hexcomb_search::Names;
 use hexcomb_text::Language;
@@ -64,7 +65,7 @@ pub fn look_in(path: &str, text: &str, language: Language, name: &str, beside: &
     if found.is_empty() {
         return out;
     }
-    let items = read::items(tree.root_node(), text, language);
+    let items = items(tree.root_node(), text, language);
     let kin = |owner: &str| beside.iter().filter(|b| items.iter().any(|i| i.name == **b && i.owner.as_deref() == Some(owner))).count();
     let at: HashMap<usize, &Item> = items.iter().filter(|i| i.kind != Kind::Part).map(|i| (i.start, i)).collect();
     let scopes: Vec<Range<usize>> = found.iter().filter_map(|n| declared_scope(*n, text, language)).collect();

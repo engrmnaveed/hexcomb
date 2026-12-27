@@ -4,6 +4,7 @@
 //! It goes by names and structure alone and never runs anything, so it works in every project and on every branch. The price is
 //! that it can't always tell two things with the same name apart. This crate must never write anything.
 mod grammars;
+mod items;
 mod names;
 mod read;
 mod search;
