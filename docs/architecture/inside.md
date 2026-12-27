@@ -46,7 +46,7 @@ flowchart LR
     subgraph around["Around them"]
         direction TB
         layout["<b>layout</b>: places, borders"] ~~~ leads["<b>leads</b>: names in code"] ~~~ tools["<b>tools</b>: languages' tools"]
-        tools ~~~ beside["<b>beside, connect</b>: agents"] ~~~ tasks["<b>tasks, fetch</b>: downloads"] ~~~ disk["<b>disk</b>: saving files"]
+        tools ~~~ beside["<b>beside, connect</b>: agents"] ~~~ tasks["<b>tasks, fetch</b>: downloads"] ~~~ disk["<b>disk, settings</b>: our files"]
     end
     jobsm["<b>jobs</b><br/>everything<br/>slow"]
 
@@ -59,23 +59,27 @@ flowchart LR
     class input,windows,around group
 ```
 
-The groups are for reading. In the code, most modules add their own methods to `App` (`impl App` stands in 21 files), so each can call the others.
+The groups are for reading. In the code, there are two kinds of modules:
+
+- **Some keep what they know to themselves.** `LogWindow` (the Git window), `ProjectWindow`, `Merging`, `Windows` (which windows are open, and how large) and `Settings` have their own fields and functions. These don't see `App`, so they can't change anything else. What the Git window wants to know goes into the list of jobs that it is given.
+- **The others add methods to `App`** (`impl App` stands in 20 files), so each can call the others. Most of what a key does needs that: it opens a tab, says something and starts a job.
 
 | Module | What is in it |
 |---|---|
-| `app` | `App` itself, the settings, and the rhythm of looking for changes (`tick`). In its folder: `input`, what each key does in each window (`work_key`); `actions`, every action (`run`), and why one can't be used (`why_not`); `lists`, choosing and opening rows; `answers`, what each answer from the background changes (`take`) |
+| `app` | `App` itself, and the rhythm of looking for changes (`tick`). In its folder: `input`, what each key does in each window (`work_key`); `actions`, every action (`run`), and why one can't be used (`why_not`); `lists`, choosing and opening rows; `answers`, what each answer from the background changes (`take`) |
 | `keys`, `menu` | All actions with their names, keys and scopes in one table, the keymap with the user's own keys, and the menus. A test checks that every action is in a menu |
 | `mouse` | What sits where on the screen, and what a click, a drag or the wheel does. Every click ends in the same actions as a key |
 | `popups`, `picking`, `questions` | What can lie over the windows, lists to pick from, search in files, and what each button of a dialog does (`Then`) |
-| `project`, `review`, `commit`, `log` | One window each |
+| `project`, `review`, `commit`, `log` | One window each. `log` is the whole Git window, with the branches, the files and the message of a commit |
 | `tabs`, `inplace` | The editor's tabs: files and comparisons, saving, writing in the middle of a comparison, and taking back a change |
-| `conflicts` | The merge window, and finishing or cancelling a merge |
+| `conflicts` | The merge window, finishing or cancelling a merge, and what Hexcomb remembers while one is waiting (`Merging`) |
 | `tables`, `paper` | Talking to the reader, and laying databases and spreadsheets out as lines of text |
 | `leads` | Where a name leads, the way back, and what is wrong on a line |
 | `tools` | The languages' own tools: offering, starting, asking, resting |
 | `beside`, `connect` | The answers for other programs (`--status`, `--hook`), what agents are doing, and adding the plugins |
 | `tasks`, `fetch` | What goes on in the background, and downloads |
-| `layout`, `disk` | Where each window sits, and reading and saving files with care |
+| `layout`, `disk` | Where each window sits, worked out from the screen's size and what the user chose, and reading and saving files with care |
+| `settings` | The only place that reads or writes `settings.json` |
 | `jobs` | All slow work: the kinds of jobs and answers. In its folder: `threads`, `run` (what each job does), `work` (what everybody changed), `compare`, and `act` (what changes the project). [Threads and jobs](threads.md) has the details |
 
 ## Who may change what
