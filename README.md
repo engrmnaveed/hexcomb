@@ -233,7 +233,7 @@ On Windows, in PowerShell:
 
 ## For contributors
 
-[The architecture](docs/architecture.md) explains how it is built and the rules it follows. To run all checks:
+[The architecture](docs/architecture/README.md) explains how it is built and the rules it follows. To run all checks:
 
 ```bash
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace

@@ -1,4 +1,4 @@
-//! The memory limits from docs/architecture.md, checked on projects of a known size.
+//! The memory limits from docs/architecture/decisions.md, checked on projects of a known size.
 //!
 //! Each test measures its whole process, so run them one at a time and optimised:
 //! `cargo test --release -p hexcomb --test limits -- --ignored --test-threads=1 <name>`

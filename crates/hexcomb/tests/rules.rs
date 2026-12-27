@@ -1,4 +1,4 @@
-//! The rules from docs/architecture.md that a program can check.
+//! The rules from docs/architecture/crates.md that a program can check.
 use std::{collections::BTreeSet, process::Command};
 
 /// The systems Hexcomb is made for.
