@@ -2158,8 +2158,16 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         ("Any letters, in a list".into(), "Jump to a match. Up and Down go to the next one".into()),
         ("Enter".into(), "Open what is selected".into()),
         ("Space".into(), "Mark as reviewed, or tick for the next commit".into()),
-        Default::default(),
     ];
+    if a.term.mac {
+        let (k, t) = if a.term.command {
+            ("Cmd instead of Ctrl", "Works for all keys that this terminal doesn't use itself")
+        } else {
+            ("Ctrl instead of Cmd", "Most terminals keep Cmd. Ghostty and kitty pass it on")
+        };
+        l.push((k.into(), t.into()))
+    }
+    l.push(Default::default());
     for (title, scope) in [
         ("ANYWHERE", Scope::Always),
         ("IN ANY WINDOW", Scope::Work),
@@ -2170,7 +2178,7 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
     ] {
         l.push((title.into(), String::new()));
         for c in Cmd::ALL.iter().filter(|c| c.scope() == scope) {
-            let keys: Vec<&str> = a.keymap.all(*c).iter().filter(|k| a.term.passes(k.0)).map(|k| k.1.as_str()).collect();
+            let keys: Vec<&str> = a.keymap.arriving(*c, &a.term).collect();
             if !keys.is_empty() {
                 l.push((keys.join(", "), c.name().into()))
             }
@@ -2191,8 +2199,7 @@ fn help(b: &mut Buffer, a: &App, full: R, top: usize) -> usize {
         l.extend(lines.map(|(k, t)| (k.into(), t.into())));
         l.push(Default::default())
     }
-    let hidden = Cmd::ALL.iter().any(|c| a.keymap.all(*c).iter().any(|k| !a.term.passes(k.0)));
-    if hidden {
+    if Cmd::ALL.iter().any(|c| a.keymap.some_missing(*c, &a.term)) {
         l.push(("Some other keys don't reach apps in this terminal, so they are left out here.".into(), String::new()))
     }
     l.push(("Every action is also in the menu, and Find Action finds it by name.".into(), String::new()));

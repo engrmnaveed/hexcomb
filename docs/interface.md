@@ -276,6 +276,14 @@ No simple key is free everywhere. We checked the default shortcuts of JetBrains 
 | **Ctrl+Alt+Left** | JetBrains' key for going back. Some Linux desktops use it to change workspaces, and Mac terminals type something else | Back, and Ctrl+O works everywhere |
 | **Alt+1 to Alt+9** | JetBrains' keys for its windows. GNOME Terminal uses them for its tabs, and Mac terminals type characters | Kept, and the plain numbers work in navigation mode |
 
+### Command on a Mac
+
+A program in a terminal only gets the keys that the terminal hands on. Most Mac terminals use Command for themselves, and Apple's Terminal has no way to pass it on at all. So Hexcomb shows Ctrl there, because that is what works.
+
+- **Ghostty and kitty pass Command on,** except for the keys they use themselves. There, Hexcomb shows Cmd+S, Cmd+X, Cmd+B and so on. A key that they keep, such as Cmd+W for closing a window, stays Ctrl in Hexcomb.
+- **Cmd+V pastes in every Mac terminal.** The terminal does that by itself.
+- **Wherever Command arrives, it does the same as Ctrl,** also in a terminal where Hexcomb shows Ctrl, for example because you have set the terminal up for it.
+
 Two rules follow from this, and tests check both:
 
 - No key has two meanings in the same place.
