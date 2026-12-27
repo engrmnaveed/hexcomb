@@ -47,7 +47,7 @@ It needs no sudo and no administrator rights. [Other ways to install, updating a
 <td width="50%" valign="top">
 <img src="docs/images/readme/project.png" alt="The Project window with folders and files, one of them blue and one red, and an open file beside it" width="100%">
 <br><br><b>Look through your project</b><br>
-Folders and files, as in any IDE. Colours show which ones are new or changed, and typing a few letters jumps to a name.
+Create, rename, move and delete files, and take it back if you change your mind. Colours show what is new or changed.
 <br><br>
 </td>
 <td width="50%" valign="top">
@@ -60,8 +60,8 @@ Several files in tabs, with the code in colour. You just type, with undo and red
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/readme/find.png" alt="Find in Files with 24 matches for the word limit" width="100%">
-<br><br><b>Find anything</b><br>
-Search file names, file contents and actions.
+<br><br><b>Find and replace anything</b><br>
+Search file names, file contents and actions. Before you replace something in the project, you see every line that changes.
 <br><br>
 </td>
 <td width="50%" valign="top">
@@ -206,17 +206,17 @@ codex plugin add hexcomb@hexcomb
 | **A desktop IDE or VS Code** | It runs in any terminal, also on another computer over SSH, and starts in a moment | Completion while you type, refactorings, plugins, and tools to build, run and debug |
 
 > [!NOTE]
-> **This is an early version.** Two basics are still missing: creating, renaming and deleting files, and find and replace. [Where Hexcomb is heading](docs/product-direction.md)
+> **This is an early version,** and nothing completes words while you type. [Where Hexcomb is heading](docs/product-direction.md)
 
 ## The keys to know
 
 | Key | What it does |
 |---|---|
 | <kbd>Ctrl</kbd> <kbd>N</kbd> | Navigation mode: arrows choose a window, Enter goes in |
-| <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>1</kbd> | The project's files |
+| <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>1</kbd> | The project's files. There, <kbd>+</kbd> makes a new one |
 | <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>M</kbd> | The menu, which has every action |
 | <kbd>Ctrl</kbd> <kbd>P</kbd> | Open a file by its name |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Search in all files |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Search in all files, and from there <kbd>Ctrl</kbd> <kbd>R</kbd> to replace |
 | <kbd>Ctrl</kbd> <kbd>B</kbd> | Go to the definition, or from there to its usages |
 | <kbd>Ctrl</kbd> <kbd>O</kbd> | Go back |
 | <kbd>F8</kbd> | Next change to review |
@@ -235,7 +235,7 @@ Most actions have more than one key, because terminals and other tools keep some
 
 - **Opening a project runs nothing from it.** Until you trust it, you can look but not change anything with Git.
 - **It uses your own Git for every change,** so your hooks, signing and settings apply.
-- **It asks before anything that is hard to undo,** and keeps copies of files it rolls back.
+- **It asks before anything that is hard to undo,** and keeps copies of files that you delete, replace text in or roll back.
 - **It uses the network only** when you fetch, update or push, and to get the grammar for a language it doesn't have yet, or what reads databases and spreadsheets. It tells you when it does, and you can turn that off. The plugin for Claude or Codex comes only after you said yes, through their own command. A language's own tool comes only after you said yes, and some of them get the packages that your project needs. There is no tracking, and no checking for new versions.
 
 ## More about installing

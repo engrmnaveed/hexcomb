@@ -1,5 +1,18 @@
 # Changes
 
+## 0.9.0
+
+Hexcomb is a lean IDE in the terminal, and now it has the basics that were still missing.
+
+- **Create, rename, move and delete files** in the Project window: **+** for a new one, **Shift+F6** to rename or move, **Delete** to delete. Open files go along with everything you haven't saved
+- **Find and replace,** in the open file and in the whole project, with **Ctrl+Shift+R**, from the Edit menu, or with **Ctrl+R** from Find in Files. You see every line before anything changes, and can leave some out
+- **Ctrl+Z in the Project window** takes all of that back. Hexcomb keeps what you delete, and a copy of what you replace, for 30 days
+- **Hexcomb starts with your project's files,** also if your agents have work waiting. The bottom line says so then, and the dot on the Review window appears without opening it
+- **Ctrl+A** selects everything in every field that you can type in
+- **`hexcomb --disconnect`** also takes Hexcomb's list of plugins out of Claude and Codex, unless another plugin comes from it
+- **Macros in Swift** are in the outline, and Go to Definition finds them
+- **Under the hood,** the large files of code are split up, and what was one tangle is now separate windows with clear borders. That changes nothing you can see, and makes the next steps quicker
+
 ## 0.8.6
 
 This version comes from an audit of all of Hexcomb. It fixes what was found.

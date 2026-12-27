@@ -93,6 +93,6 @@ flowchart LR
 
 From `Nav`, letters lead straight to the others: M to the menu, / to files, F to text in files, T to tasks and L to language tools.
 
-**Which key wins,** in this order: the offer in the corner takes the first Esc, then an open dialog, then keys that work everywhere (`Scope::Always`), then the mode. In `Work`, the window with the focus decides, with the scopes `Text`, `Diff`, `Merge` and `Log`, and after them `Work`.
+**Which key wins,** in this order: the offer in the corner takes the first Esc, then an open dialog, then keys that work everywhere (`Scope::Always`), then the mode. In `Work`, the window with the focus decides, with the scopes `Text`, `Diff`, `Merge`, `Log` and `Tree` (the Project window), and after them `Work`.
 
 **Esc steps out one level at a time:** search letters, a selection, writing in a comparison, the full screen, back to the editor, and then into navigation mode.
