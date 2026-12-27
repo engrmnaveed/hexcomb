@@ -180,7 +180,7 @@ impl Window {
         let mut size = libc::winsize { ws_row: 40, ws_col: 150, ws_xpixel: 0, ws_ypixel: 0 };
         // SAFETY: the system fills in two numbers that we own, and each of them becomes a file exactly once.
         let (ours, theirs) = unsafe {
-            assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut size), 0);
+            assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size), 0);
             (std::fs::File::from_raw_fd(ours), std::fs::File::from_raw_fd(theirs))
         };
         c.stdin(theirs.try_clone().unwrap()).stdout(theirs.try_clone().unwrap()).stderr(theirs).env("TERM", "xterm-256color");
