@@ -112,7 +112,7 @@ fn project(name: &str, files: usize, commits: usize) -> Desk {
     git(&d, &["gc", "-q"]);
     note("making the project");
     let mut d = Desk::at(&top, &d, How::Threads, |a| {
-        a.size = (220, 60);
+        a.windows.size = (220, 60);
         a.press(Key::Enter.into())
     });
     (d.draws, d.patience) = (true, Duration::from_secs(120));

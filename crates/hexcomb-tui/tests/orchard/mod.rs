@@ -35,7 +35,7 @@ impl Desk {
         Desk::open(&top, &home, true)
     }
     pub fn open(top: &Arc<Folder>, home: &Path, trust: bool) -> Desk {
-        let mut d = Desk::at(top, home, How::AtOnce, |a| a.size = (200, 56));
+        let mut d = Desk::at(top, home, How::AtOnce, |a| a.windows.size = (200, 56));
         if trust && d.app.dialog.is_some() {
             d.keys("Enter")
         }
@@ -53,7 +53,7 @@ impl Desk {
     pub fn beside(of: &Desk, name: &str, who: Option<&str>) -> Desk {
         drop(Desk::open(&of.top, &of.agent(name), true));
         let mut d = Desk::at(&of.top, &of.agent(name), How::AtOnce, |a| {
-            a.size = (200, 56);
+            a.windows.size = (200, 56);
             a.start_with_review(who)
         });
         d.settle();

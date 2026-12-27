@@ -91,7 +91,7 @@ fn a_double_click_cannot_answer_the_question_it_opened() {
 #[test]
 fn a_double_click_stays_with_what_it_first_hit() {
     let mut d = Desk::new();
-    d.app.size = (120, 30);
+    d.app.windows.size = (120, 30);
     // Going to the log makes it taller, which moves its rows away from under the pointer.
     d.app.go(Pane::Review);
     let first = d.find(Target::Row(Pane::Log, 0));
@@ -299,17 +299,17 @@ fn windows_tabs_and_menus_answer_to_clicks() {
     assert_eq!(d.app.tabs.len(), 1);
 
     d.click(Target::Icon(Pane::Review));
-    assert_eq!(d.app.left, None, "a click on an open window's icon hides it");
+    assert_eq!(d.app.windows.left, None, "a click on an open window's icon hides it");
     d.click(Target::Icon(Pane::Project));
-    assert_eq!((d.app.left, d.app.focus), (Some(Left::Project), Pane::Project));
+    assert_eq!((d.app.windows.left, d.app.focus), (Some(Left::Project), Pane::Project));
     d.click(Target::Hide(Area::Git));
-    assert!(!d.app.show_git);
+    assert!(!d.app.windows.show_git);
     d.click(Target::Icon(Pane::Log));
-    assert!(d.app.show_git);
+    assert!(d.app.windows.show_git);
     d.twice(Target::Title(Pane::Log));
-    assert_eq!(d.app.max, Some(Area::Git));
+    assert_eq!(d.app.windows.max, Some(Area::Git));
     d.twice(Target::Title(Pane::Log));
-    assert_eq!(d.app.max, None);
+    assert_eq!(d.app.windows.max, None);
 
     d.click(Target::Run(Cmd::Menu));
     for (i, (name, _)) in menu::MENUS.iter().enumerate().skip(1) {
@@ -392,9 +392,9 @@ fn arrows_reach_every_window_from_every_other_at_every_size() {
                     if from.left().is_some_and(|l| l != left) {
                         continue;
                     }
-                    d.app.left = Some(left);
-                    d.app.last_left = left;
-                    d.app.size = (w, h);
+                    d.app.windows.left = Some(left);
+                    d.app.windows.last_left = left;
+                    d.app.windows.size = (w, h);
                     let (mut seen, mut todo) = (HashSet::from([from]), vec![from]);
                     while let Some(p) = todo.pop() {
                         for k in ARROWS {
@@ -419,7 +419,7 @@ fn escape_always_leads_out() {
     for p in Pane::ALL {
         let mut d = Desk::new();
         d.app.go(p);
-        d.app.max = Some(p.area());
+        d.app.windows.max = Some(p.area());
         if p != Pane::Editor && p != Pane::Message {
             d.app.find = "x".into()
         }
@@ -629,14 +629,14 @@ fn the_review_window_shows_what_each_agent_is_doing() {
     assert!(d.app.note.is_none(), "{:?}", d.app.note);
     tell(&mut d, "b", "2", Some(State::Waiting), "");
     // In a narrow window, the name stays whole and the words get shorter.
-    d.app.size = (110, 40);
+    d.app.windows.size = (110, 40);
     d.app.go(Pane::Review);
     assert!(
         row(&mut d, "agent/b").contains("! agent/b") && d.screen().contains(" waits ") && d.screen().contains("agent/a"),
         "{}",
         d.screen()
     );
-    d.app.size = (200, 56);
+    d.app.windows.size = (200, 56);
     // A second session in the same folder doesn't hide the one that waits.
     tell(&mut d, "b", "3", Some(State::Working), "");
     assert!(d.app.is_awaited());
@@ -1006,7 +1006,7 @@ fn a_merge_can_be_cancelled_and_everything_is_as_before() {
     assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.merging.unfinished.is_none()), (before, true));
     assert_eq!((d.on_disk("notes.md"), d.on_disk("src/tree.rs")), ("ours\n".into(), OURS.into()));
     assert_eq!(d.on_disk("log.txt"), "loose\n", "work that had nothing to do with it stays");
-    assert_eq!(d.app.max, None, "the other windows are back");
+    assert_eq!(d.app.windows.max, None, "the other windows are back");
     assert!(!d.app.tabs.iter().any(|t| t.merge().is_some()));
     let kept = d.top.join("notes/rolled-back");
     assert_eq!(fs::read_dir(&kept).unwrap().count(), 1, "the resolved file was kept");
@@ -1109,7 +1109,7 @@ fn deleted_and_binary_files_are_kept_or_taken_whole() {
 #[test]
 fn a_narrow_window_shows_both_versions_below_each_other() {
     let mut d = Desk::torn();
-    d.app.size = (80, 30);
+    d.app.windows.size = (80, 30);
     d.start_merge();
     let s = d.screen();
     let at = |t: &str| s.lines().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} is missing\n{s}"));
@@ -1121,7 +1121,7 @@ fn a_narrow_window_shows_both_versions_below_each_other() {
     let s = d.screen();
     assert!(s.contains("✓ Taken: agent/a · theirs"), "{s}");
     d.keys("U");
-    d.app.size = (200, 50);
+    d.app.windows.size = (200, 50);
     d.screen();
     assert!(d.merge().narrow, "one column stays when the user asked for it");
     d.keys("U");
@@ -1686,7 +1686,7 @@ fn long_lines() -> Desk {
     git(&far, &["reset", "-q", "--hard"]);
     fs::remove_dir_all(d.top.join("notes")).unwrap();
     let mut d = Desk::open(&d.top, &far, true);
-    d.app.size = (160, 40);
+    d.app.windows.size = (160, 40);
     d.app.go(Pane::Log);
     d
 }
@@ -2063,11 +2063,11 @@ fn random_edits_in_a_comparison(part: u64) {
     let mut d = Desk::beds();
     let endings = if part.is_multiple_of(2) { "\n" } else { "\r\n" };
     for round in 0..5 {
-        d.app.size = (next(180) as u16 + 20, next(40) as u16 + 10);
+        d.app.windows.size = (next(180) as u16 + 20, next(40) as u16 + 10);
         for step in 0..160 {
             if next(5) == 0 {
                 let m = [Mouse::Press, Mouse::Press, Mouse::Press, Mouse::Drag, Mouse::Release, Mouse::Wheel(3), Mouse::Wheel(-3)][next(7)];
-                let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                let (x, y) = (next(d.app.windows.size.0 as usize) as u16, next(d.app.windows.size.1 as usize) as u16);
                 d.app.mouse(m, x, y, next(5) == 0);
                 d.settle()
             } else {
@@ -2209,7 +2209,7 @@ fn random_keys(part: u64, trust: bool) {
     let refs = git(&d.home, &["for-each-ref"]);
     'all: for _ in 0..12 {
         let (w, h) = if next(3) == 0 { (45, 16) } else { (240, 70) };
-        d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
+        d.app.windows.size = (next(w) as u16 + 1, next(h) as u16 + 1);
         for _ in 0..350 {
             let key = if next(3) == 0 { Key::Char(chars[next(chars.len())]) } else { keys[next(keys.len())] };
             let p = Press { key, ctrl: next(7) == 0, alt: next(12) == 0, shift: next(6) == 0 };
@@ -2230,7 +2230,7 @@ fn random_keys(part: u64, trust: bool) {
                     Mouse::Wheel(by),
                     Mouse::Sideways(by),
                 ][next(10)];
-                let (x, y) = (next(d.app.size.0 as usize + 2) as u16, next(d.app.size.1 as usize + 2) as u16);
+                let (x, y) = (next(d.app.windows.size.0 as usize + 2) as u16, next(d.app.windows.size.1 as usize + 2) as u16);
                 d.app.mouse(m, x, y, p.shift);
                 d.settle()
             } else {
@@ -2310,12 +2310,12 @@ fn random_keys_in_a_merge(part: u64) {
     for _ in 0..3 {
         let mut d = Desk::torn();
         d.start_merge();
-        d.app.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
+        d.app.windows.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
         for _ in 0..250 {
             match next(5) {
                 0 => {
                     let m = [Mouse::Press, Mouse::Press, Mouse::Release, Mouse::Menu, Mouse::Wheel(3), Mouse::Wheel(-3)][next(6)];
-                    let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                    let (x, y) = (next(d.app.windows.size.0 as usize) as u16, next(d.app.windows.size.1 as usize) as u16);
                     d.app.mouse(m, x, y, false);
                     d.settle()
                 }
@@ -2432,7 +2432,7 @@ fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
     let d = Desk::new();
     let repo = Repo::open(&d.home).unwrap();
     let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
-    app.size = (200, 56);
+    app.windows.size = (200, 56);
     let (tx, rx) = channel();
     let broken = std::sync::Arc::new(Mutex::new(HashSet::new()));
     let seen = broken.clone();
@@ -2456,7 +2456,7 @@ fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
         all && log && a.review.works.len() == 3 && a.review.problem.is_none() && a.tasks.is_empty()
     };
     // Only then is the review asked for more than once.
-    app.left = Some(Left::Review);
+    app.windows.left = Some(Left::Review);
     let mut looked = false;
     // Everything is asked for again and again, as a person would.
     while !whole(&app) {
@@ -2486,7 +2486,7 @@ fn threads_deliver_everything_and_stop_when_asked() {
     let d = Desk::new();
     let repo = Repo::open(&d.home).unwrap();
     let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
-    app.size = (200, 56);
+    app.windows.size = (200, 56);
     let (tx, rx) = channel();
     let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
     let started = Instant::now();

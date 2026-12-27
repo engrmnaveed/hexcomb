@@ -163,7 +163,7 @@ impl App {
                 }
             }
             Mouse::Drag => match self.pointer.drag {
-                Some(Drag::Edge(e, grip)) => self.pull(e, if e.upright() { x } else { y } as i32 - grip),
+                Some(Drag::Edge(e, grip)) => self.windows.pull(self.here(), e, if e.upright() { x } else { y } as i32 - grip),
                 Some(Drag::Text(p, from)) => self.stretch_selection(p, from, x, y),
                 None => {}
             },

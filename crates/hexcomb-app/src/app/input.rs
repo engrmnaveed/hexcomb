@@ -93,11 +93,11 @@ impl App {
             Key::Enter => self.go(at),
             Key::Esc => {}
             Key::Up | Key::Down | Key::Left | Key::Right => {
-                let to = self.neighbour(at, p.key).unwrap_or(at);
+                let to = self.windows.neighbour(at, p.key).unwrap_or(at);
                 stay(self, to)
             }
             Key::Tab => {
-                let all: Vec<Pane> = self.layout_at(at);
+                let all: Vec<Pane> = self.windows.layout(at).into_iter().map(|p| p.0).collect();
                 let i = all.iter().position(|x| *x == at).unwrap_or(0);
                 let n = all.len().max(1);
                 let to = all.get((i + if p.shift { n - 1 } else { 1 }) % n).copied().unwrap_or(at);
@@ -124,7 +124,7 @@ impl App {
                     self.run(Cmd::Context)
                 }
                 'z' => {
-                    self.max = if self.max.is_some() { None } else { Some(at.area()) };
+                    self.windows.maximise(at.area());
                     stay(self, at)
                 }
                 'x' => {
@@ -137,19 +137,14 @@ impl App {
                     stay(self, to)
                 }
                 c @ ('+' | '=' | '-') => {
-                    // What is on screen depends on the window pointed at, so that comes first.
                     stay(self, at);
-                    self.grow(at, if c == '-' { -2 } else { 2 });
+                    self.windows.grow(at, if c == '-' { -2 } else { 2 });
                     self.keep_settings()
                 }
                 _ => stay(self, at),
             },
             _ => stay(self, at),
         }
-    }
-    pub(crate) fn layout_at(&mut self, at: Pane) -> Vec<Pane> {
-        self.mode = Mode::Nav { at };
-        self.layout().into_iter().map(|p| p.0).collect()
     }
 
     pub(crate) fn menu_key(&mut self, root: Root, mut path: Vec<usize>, key: Key) {
@@ -396,8 +391,8 @@ impl App {
         if self.focus == Pane::Editor && self.tab().and_then(Tab::diff).is_some_and(crate::DiffView::writes) {
             return self.stop_writing();
         }
-        if self.max.is_some() {
-            self.max = None
+        if self.windows.max.is_some() {
+            self.windows.max = None
         } else if self.focus != Pane::Editor {
             self.go(Pane::Editor)
         } else {

@@ -8,7 +8,7 @@ pub use lists::{tree, view, window};
 
 use crate::{
     Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, Moved, NONE, Pane, Picking,
-    Pointer, ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    Pointer, ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow, Windows,
     beside::Opens,
     connect::{Found, Places},
     count, edit,
@@ -60,7 +60,6 @@ pub struct App {
     pub(crate) state: Option<PathBuf>,
     pub term: Terminal,
     pub keymap: Keymap,
-    pub size: (u16, u16),
     pub focus: Pane,
     pub mode: Mode,
     pub dialog: Option<Dialog>,
@@ -88,11 +87,7 @@ pub struct App {
     pub effects: Vec<Effect>,
     pub(crate) clipboard: String,
     pub(crate) ids: u64,
-    pub left: Option<Left>,
-    pub last_left: Left,
-    pub show_git: bool,
-    pub max: Option<Area>,
-    pub moved: Moved,
+    pub windows: Windows,
     /// Whether the mouse may be used. Off, the terminal keeps it for its own selection.
     pub mouse: bool,
     pub pointer: Pointer,
@@ -174,7 +169,6 @@ impl App {
             state,
             term,
             keymap,
-            size: (120, 40),
             focus: Pane::Project,
             mode: Mode::Work,
             dialog: None,
@@ -194,11 +188,7 @@ impl App {
             effects: vec![],
             clipboard: String::new(),
             ids: 0,
-            left: Some(Left::Project),
-            last_left: Left::Project,
-            show_git: true,
-            max: None,
-            moved: Moved::default(),
+            windows: Windows::new(),
             mouse: true,
             pointer: Pointer::default(),
             find: String::new(),
@@ -231,7 +221,7 @@ impl App {
         a.read_settings();
         a.read_names();
         if a.repo.is_none() {
-            a.show_git = false;
+            a.windows.show_git = false;
             a.log.loaded = true
         } else {
             a.focus = Pane::Log;
@@ -308,7 +298,7 @@ impl App {
         self.mouse = v["mouse"].as_bool().unwrap_or(true);
         self.downloads = v["downloads"].as_bool().unwrap_or(true);
         self.asked_hosts = v["asked"].as_array().into_iter().flatten().filter_map(|a| Some(a.as_str()?.into())).collect();
-        self.moved = Moved {
+        self.windows.moved = Moved {
             left: n("left"),
             git: n("git"),
             branches: n("branches"),
@@ -319,7 +309,7 @@ impl App {
     }
     pub(crate) fn keep_settings(&mut self) {
         let Some(d) = &self.state else { return };
-        let m = self.moved;
+        let m = self.windows.moved;
         let sizes = serde_json::json!({
             "left": m.left, "git": m.git, "branches": m.branches, "files": m.files, "message": m.message, "details": m.details
         });
@@ -366,7 +356,7 @@ impl App {
         self.jobs.push(Job::Pulse {
             seen: self.log.seen,
             status: true,
-            review: self.left == Some(Left::Review)
+            review: self.windows.left == Some(Left::Review)
                 || !self.review.loaded
                 || self.tabs.iter().any(|t| t.diff().is_some_and(|d| matches!(d.source, Source::Review { .. }))),
         })

@@ -116,11 +116,10 @@ impl App {
             // If agents have work waiting, open on it. Otherwise start with the project, as JetBrains does.
             Opens::Waiting
                 if self.focus == Pane::Log
-                    && self.left == Some(Left::Project)
+                    && self.windows.left == Some(Left::Project)
                     && self.review.works.iter().any(|w| Some(&w.branch) != self.review.into.as_ref() && self.work_todo(w).1 > 0) =>
             {
-                self.left = Some(Left::Review);
-                self.last_left = Left::Review;
+                self.windows.show_left(Left::Review);
                 self.focus = Pane::Review
             }
             _ => {}

@@ -62,7 +62,7 @@ impl Desk {
     fn again(top: &Arc<Folder>, makers: Makers, work: bool) -> Desk {
         let home = top.join("project");
         let mut d = Desk::at(top, &home, if work { How::Threads } else { How::Nobody }, |a| {
-            a.size = (150, 40);
+            a.windows.size = (150, 40);
             a.toolbox = Arc::new(Toolbox::new(Some(top.join("notes/tools")), makers, home.clone(), true))
         });
         // Some tests get a tool from its makers.

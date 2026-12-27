@@ -268,7 +268,7 @@ impl App {
         }
         self.go(Pane::Editor);
         // Three columns need all the room there is.
-        self.max = Some(Area::Editor)
+        self.windows.max = Some(Area::Editor)
     }
 
     fn ask_whole(&mut self, path: &str, s: Stages, why: Option<String>) {
@@ -559,8 +559,8 @@ impl App {
         let ended = |t: &Tab| t.merge().is_some_and(|m| !left.iter().any(|(p, s)| *p == t.path && *s == Some(m.stages)));
         while let Some(i) = self.tabs.iter().position(ended) {
             self.drop_tab(i);
-            if self.max == Some(Area::Editor) && !self.tabs.iter().any(|t| t.merge().is_some()) {
-                self.max = None
+            if self.windows.max == Some(Area::Editor) && !self.tabs.iter().any(|t| t.merge().is_some()) {
+                self.windows.max = None
             }
         }
         if left.is_empty() {

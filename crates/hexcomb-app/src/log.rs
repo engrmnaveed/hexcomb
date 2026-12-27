@@ -345,7 +345,7 @@ impl App {
 
     pub(crate) fn filter(&mut self, f: Filter) {
         if self.log.set_filter(f, &mut self.jobs) {
-            self.show_git = true;
+            self.windows.show_git = true;
             self.focus = Pane::Log
         }
     }

@@ -46,7 +46,7 @@ use unicode_segmentation::UnicodeSegmentation;
 /// Draws everything. Afterwards the app knows how large the screen is.
 pub fn draw(f: &mut Frame, a: &mut App) {
     let full = f.area();
-    a.size = (full.width, full.height);
+    a.windows.size = (full.width, full.height);
     let b = f.buffer_mut();
     Block::new().style(s(TEXT).bg(BACK)).render(full, b);
     let panes = a.layout();

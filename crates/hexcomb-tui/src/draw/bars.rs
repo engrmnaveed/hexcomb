@@ -116,7 +116,7 @@ pub(super) fn strip(b: &mut Buffer, a: &App, r: R) {
         }
     };
     use hexcomb_app::Left;
-    let l = |x: Left| (a.left == Some(x) || here.left() == Some(x), here.left() == Some(x));
+    let l = |x: Left| (a.windows.left == Some(x) || here.left() == Some(x), here.left() == Some(x));
     let (p, v, m) = (l(Left::Project), l(Left::Review), l(Left::Commit));
     let todo = a.review.works.iter().any(|w| a.work_todo(w).1 > 0);
     let dot = |yes: bool| if yes { "•" } else { " " };
@@ -124,7 +124,7 @@ pub(super) fn strip(b: &mut Buffer, a: &App, r: R) {
     if git {
         item(4, Pane::Review, "2", "◎", v.0, v.1, if a.is_awaited() { "!" } else { dot(todo) });
         item(6, Pane::Commit, "0", "✓", m.0, m.1, dot(!a.commit.status.is_empty()));
-        item(r.height.saturating_sub(3), Pane::Log, "9", "⎇", a.show_git, here.area() == Area::Git, " ")
+        item(r.height.saturating_sub(3), Pane::Log, "9", "⎇", a.windows.show_git, here.area() == Area::Git, " ")
     }
 }
 

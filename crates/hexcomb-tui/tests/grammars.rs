@@ -58,7 +58,7 @@ impl Desk {
         Desk::again(&top, shop)
     }
     fn again(top: &Arc<Folder>, shop: Arc<Shop>) -> Desk {
-        Desk::at(top, &top.join("project"), How::Threads, |a| (a.size, a.shop) = ((160, 40), shop))
+        Desk::at(top, &top.join("project"), How::Threads, |a| (a.windows.size, a.shop) = ((160, 40), shop))
     }
     fn rest(&mut self) {
         self.until("everything", |a| a.jobs.is_empty() && a.names_ready && a.tasks.iter().all(|t| t.failed.is_some()));

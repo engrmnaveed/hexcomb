@@ -78,12 +78,7 @@ impl App {
     }
 
     pub(crate) fn hide(&mut self, a: Area) {
-        match a {
-            Area::Left => self.left = None,
-            Area::Git => self.show_git = false,
-            Area::Editor => {}
-        }
-        self.max = None;
+        self.windows.hide(a);
         if self.focus.area() == a {
             self.focus = Pane::Editor
         }
@@ -91,18 +86,9 @@ impl App {
     pub fn go(&mut self, p: Pane) {
         self.find.clear();
         self.focus = p;
-        if self.max.is_some_and(|m| m != p.area()) {
-            self.max = None
-        }
-        if let Some(l) = p.left() {
-            self.left = Some(l);
-            self.last_left = l;
-            if l != Left::Project {
-                self.look_soon()
-            }
-        }
-        if p.area() == Area::Git {
-            self.show_git = true
+        self.windows.show(p);
+        if p.left().is_some_and(|l| l != Left::Project) {
+            self.look_soon()
         }
     }
     /// Goes to a window. If it is already in use, hides it, as in JetBrains.
@@ -160,12 +146,9 @@ impl App {
                     self.hide(self.focus.area())
                 }
             }
-            Cmd::Maximise => self.max = if self.max.is_some() { None } else { Some(self.focus.area()) },
+            Cmd::Maximise => self.windows.maximise(self.focus.area()),
             Cmd::Restore => {
-                self.max = None;
-                self.left = Some(self.last_left);
-                self.show_git = self.repo.is_some();
-                self.moved = Moved::default();
+                self.windows.restore(self.repo.is_some());
                 self.keep_settings()
             }
             Cmd::NextTab | Cmd::PrevTab => {

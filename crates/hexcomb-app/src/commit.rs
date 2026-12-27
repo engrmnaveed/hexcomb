@@ -198,7 +198,7 @@ impl App {
 
     pub(crate) fn roll_back(&mut self) {
         let files: Vec<Status> = match self.commit.rows.get(self.commit.list.sel) {
-            Some(r) if self.left == Some(crate::Left::Commit) => r.files.iter().map(|f| self.commit.status[*f].clone()).collect(),
+            Some(r) if self.windows.left == Some(crate::Left::Commit) => r.files.iter().map(|f| self.commit.status[*f].clone()).collect(),
             _ => return self.say("Choose files in the Commit window first"),
         };
         if files.is_empty() {

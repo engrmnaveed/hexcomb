@@ -256,8 +256,9 @@ impl App {
     /// Starts with what changed in this folder instead of the project. `who` is the program that the user came from.
     pub fn start_with_review(&mut self, who: Option<&str>) {
         self.opens = Opens::FirstChange;
-        (self.left, self.last_left) = (Some(Left::Review), Left::Review);
-        (self.focus, self.show_git) = (Pane::Review, false);
+        self.windows.show_left(Left::Review);
+        self.windows.show_git = false;
+        self.focus = Pane::Review;
         if let Some(who) = who {
             let who = clean(who);
             self.say(format!("C writes a comment for {who}. You can send your comments from the chat"))
