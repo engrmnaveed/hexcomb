@@ -176,6 +176,8 @@ impl App {
             self.log.graph = l.graph
         } else {
             self.log.whole = Some(l.graph);
+            // The search has to run again. Until it answers, nobody knows where the selected commit is.
+            self.log.seek = was;
             self.log.graph = Graph::new(&self.log.history, Some(vec![]));
             if self.log.history.complete {
                 self.log.busy = true;
@@ -207,6 +209,8 @@ impl App {
         self.log.problem = None;
         self.log.busy = !self.log.filter.is_empty();
         if self.log.busy {
+            // What fits a new filter is read from the top.
+            self.log.seek = None;
             self.log.graph = Graph::new(&self.log.history, Some(vec![]));
             self.jobs.push(Job::Search(self.log.history.clone(), self.log.filter.clone()));
             self.picked()

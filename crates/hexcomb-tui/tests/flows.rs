@@ -2639,6 +2639,36 @@ fn random_keys_for_much_longer() {
 }
 
 #[test]
+fn a_filtered_log_opens_at_once_and_keeps_its_place() {
+    let mut d = Desk::new();
+    for n in 1..9 {
+        put(&d.home, "log.txt", &format!("{n}\n"));
+        save(&d.home, &format!("Water {n}"));
+    }
+    d.look();
+    // Nothing is open, and the log is the first window. Its main filter must not ask for a file.
+    d.app.go(Pane::Log);
+    assert!(d.app.tabs.is_empty());
+    d.keys("Ctrl+F");
+    d.write("Water");
+    d.keys("Enter Down Down Down");
+    let here = |d: &Desk| d.app.selected_commit().map(|c| c.subject.clone());
+    assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), 8), "{} {}", d.note(), d.asked());
+    // An agent commits, once something that fits and once something that doesn't.
+    for (n, more) in [("Water 9", 9), ("Weed", 9)] {
+        put(&d.home, "log.txt", n);
+        save(&d.home, n);
+        d.look();
+        assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), more));
+    }
+    // Another filter starts at the top.
+    d.keys("Ctrl+F Ctrl+A");
+    d.write("W");
+    d.keys("Enter");
+    assert_eq!(here(&d).as_deref(), Some("Weed"));
+}
+
+#[test]
 fn nobody_loses_a_message_or_marks_without_a_word() {
     let mut d = Desk::new();
     d.app.go(Pane::Message);

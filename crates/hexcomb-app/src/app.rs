@@ -630,6 +630,8 @@ impl App {
         let merge = self.tab().is_some_and(|t| t.merge().is_some());
         let no = |bad: bool, why| bad.then_some(why);
         match c {
+            // In the Git window, this is the filter of the log.
+            Cmd::Find if self.focus.area() == Area::Git => no(self.repo.is_none(), "This folder isn't a Git project"),
             Cmd::Undo | Cmd::Redo | Cmd::Save if merge || diff.is_some_and(|d| d.edit.is_some()) => None,
             Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::Duplicate | Cmd::DeleteLine | Cmd::Comment if writes => None,
             Cmd::Undo
@@ -1497,7 +1499,12 @@ impl App {
                     match r {
                         Ok(g) => {
                             self.log.graph = g;
-                            self.land(None)
+                            // The rest of a long history can still bring the commit that is looked for.
+                            let was = self.log.seek;
+                            if self.log.history.complete {
+                                self.log.seek = None
+                            }
+                            self.land(was)
                         }
                         Err(e) => self.log.problem = Some(clean(&e)),
                     }
