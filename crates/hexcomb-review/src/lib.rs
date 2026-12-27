@@ -179,7 +179,7 @@ impl Notes {
     fn catch_up(&mut self) -> io::Result<Option<File>> {
         let folder = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
         std::fs::create_dir_all(folder)?;
-        let turn = turn(folder);
+        let turn = turn(folder, Duration::from_secs(2));
         match read(&self.file) {
             Ok(Some(s)) => self.saved = Saved { project: std::mem::take(&mut self.saved.project), ..s },
             Ok(None) => {}
@@ -317,22 +317,40 @@ fn read(file: &Path) -> io::Result<Option<Saved>> {
 }
 
 /// Waits until nobody else is between reading and writing notes, or one of two changes would be lost. Everybody else has to wait for
-/// as long as the answer lives. Some file systems know no such thing, and another program could hang, so after a moment it goes on
-/// without.
-fn turn(folder: &Path) -> Option<File> {
+/// as long as the answer lives. Some file systems know no such thing, and another program could hang, so if nobody gets on for as long
+/// as `patience`, it goes on without.
+fn turn(folder: &Path, patience: Duration) -> Option<File> {
     let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let f = o.open(folder.join("notes.lock")).ok()?;
-    let end = Instant::now() + Duration::from_secs(2);
+    let file = folder.join("notes.lock");
+    let f = o.open(&file).ok()?;
+    let (mut since, mut last) = (Instant::now(), written(&file));
     loop {
         match f.try_lock() {
-            Ok(()) => return Some(f),
-            Err(TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(2)),
+            Ok(()) => {
+                gets_on(&f);
+                return Some(f);
+            }
+            Err(TryLockError::WouldBlock) => {
+                // On a slow disk, the turns of many others take a while. None of them hangs.
+                let now = written(&file);
+                if now != last {
+                    (since, last) = (Instant::now(), now)
+                }
+                if since.elapsed() > patience {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(2))
+            }
             Err(_) => return None,
         }
     }
+}
+/// Shows those who wait that somebody new has the turn.
+fn gets_on(turn: &File) {
+    let _ = turn.set_modified(SystemTime::now());
 }
 
 /// Writes a file completely or not at all, readable only by its owner.
@@ -420,6 +438,24 @@ mod tests {
         let n = Notes::open(&d.0, Path::new("/p"));
         let lost = (0..4).flat_map(|w| (0..25).map(move |i| (w, i))).filter(|(w, i)| !n.reviewed(&print(*w, *i))).count();
         assert_eq!(lost, 0);
+    }
+
+    /// Many turns on a slow disk can take longer than anybody should wait for one that hangs.
+    #[test]
+    fn only_one_that_hangs_is_not_waited_for() {
+        let d = temp("turns");
+        std::fs::create_dir_all(&d.0).unwrap();
+        let first = turn(&d.0, Duration::ZERO).unwrap();
+        assert!(turn(&d.0, Duration::from_millis(100)).is_none());
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                for _ in 0..15 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    gets_on(&first)
+                }
+            });
+            assert!(turn(&d.0, Duration::from_secs(1)).is_some());
+        });
     }
 
     #[test]
