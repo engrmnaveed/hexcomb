@@ -60,7 +60,7 @@ fn load(state: &Path) -> Value {
 }
 fn store(state: &Path, v: &Value) -> io::Result<()> {
     fs::create_dir_all(state)?;
-    disk::write(&state.join("settings.json"), v.to_string().as_bytes())
+    disk::write(&state.join("settings.json"), v.to_string().as_bytes()).map(drop)
 }
 
 #[cfg(test)]

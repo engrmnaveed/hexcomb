@@ -82,7 +82,7 @@ flowchart LR
 | What | When | How |
 |---|---|---|
 | A file you edited, or one in which text is replaced | You save it, or replace something in the project | Written beside it as `.hexcomb-(pid)-(number)`, and then the two change places in one step, so it is there completely or not at all. If the file has changed since it was opened, saving asks first. That also counts for what somebody writes during the saving |
-| Files and folders | You create, rename, move or delete them in the Project window | Renamed in one step that fails if something has that name already. If Hexcomb's own folder is on another disk, what you delete gets the name `.hexcomb-(pid)-(number)` first, is copied, and then removed |
+| Files and folders | You create, rename, move or delete them in the Project window | Renamed in one step that fails if something has that name already. If Hexcomb's own folder is on another disk, what you delete first moves into a box beside it, `.hexcomb-(pid)-(number)`, which Git ignores. There it is copied, and only what is in the copy is removed. A note, `deleted/(date)/.hexcomb-moving`, says what is on its way. If Hexcomb ends in the middle, the next start finishes it or puts it back, and says so |
 | Files that Git changes | You start an action: tick, commit, switch, merge, roll back | Your own Git |
 | Objects in `.git` | You tick single changes of a file, or save the result of a merge | `git hash-object -w` |
 

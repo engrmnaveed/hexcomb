@@ -105,6 +105,7 @@ impl App {
             }
             Event::MergeChecked(a, c) => self.merge_checked(a, c),
             Event::Changed(c, r) => self.changed_files(*c, r),
+            Event::Recovered(all) => self.recovered(all),
             Event::Done(a, r) => self.done(a, r),
             Event::Broke(what, why) => {
                 what.into_iter().for_each(|w| self.end(w));

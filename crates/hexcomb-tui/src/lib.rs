@@ -306,10 +306,6 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     if let Some(p) = problem {
         app.say(p)
     }
-    if let Some(s) = state_folder() {
-        // There may be a lot to remove, and nobody has to wait for that.
-        thread::spawn(move || hexcomb_app::disk::forget_old_copies(&s));
-    }
     // Whoever comes from an agent's program has the plugin already.
     app.places = connect::Places::here();
     if !matches!(start, Start::Review(Some(_))) {
@@ -321,6 +317,14 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
         Start::Review(who) => app.start_with_review(who.as_deref()),
     }
     let (tx, rx) = channel();
+    if let Some(s) = state_folder() {
+        // There may be a lot to finish or to remove, and nobody has to wait for that.
+        let sink = tx.clone();
+        thread::spawn(move || {
+            let _ = sink.send(Msg::Done(Answer::Recovered(hexcomb_app::moving::finish(&s))));
+            hexcomb_app::disk::forget_old_copies(&s)
+        });
+    }
     let sink = tx.clone();
     let runner = Runner::new(root, repo, app.grammars.clone(), app.toolbox.clone(), move |e| drop(sink.send(Msg::Done(e))));
     // If one key ends this thread, the next one starts it again. Without it, no key would do anything any more.
@@ -388,6 +392,7 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     }
     restore();
     ratatui::restore();
+    hexcomb_app::moving::wind_down(Duration::from_secs(3));
     end
 }
 

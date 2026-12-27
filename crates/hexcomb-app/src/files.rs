@@ -7,6 +7,7 @@ use crate::{
     disk::{self, Stamp, Unsaved},
     jobs::Job,
     leads::Step,
+    moving,
 };
 use hexcomb_git::real;
 use hexcomb_search::{Query, Swap, fingerprint};
@@ -89,15 +90,16 @@ impl FileAct {
         }
     }
     pub(crate) fn run(&self, root: &Path) -> Result<Outcome, String> {
+        let _busy = moving::busy();
         let mut out = Outcome::default();
-        let rest = |r: disk::Rest| r.map(|(p, e)| (p.to_string_lossy().into_owned(), e.to_string()));
+        let rest = |r: moving::Rest| r.map(|(p, e)| (p.to_string_lossy().into_owned(), e.to_string()));
         match self {
             FileAct::Delete { path, keep, .. } => {
-                let r = disk::move_to(&root.join(path), &keep.join(path)).map_err(|e| e.to_string())?;
+                let r = moving::move_to(&root.join(path), &keep.join(path), keep).map_err(|e| e.to_string())?;
                 out.left.extend(rest(r))
             }
             FileAct::Back { step: FileStep::Deleted { path, keep }, to } => {
-                match disk::move_to(&keep.join(path), &root.join(to.as_ref().unwrap_or(path))) {
+                match moving::move_to(&keep.join(path), &root.join(to.as_ref().unwrap_or(path)), keep) {
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => out.taken = true,
                     Err(e) => return Err(format!("{e}. The copy is in {}", keep.display())),
@@ -108,7 +110,7 @@ impl FileAct {
                     let full = root.join(&f.path);
                     let r = fs::read(keep.join(&f.path)).map_err(|e| e.to_string());
                     match r.and_then(|b| disk::write_over(&full, &b, f.after, None).map_err(|e| said(e, "it changed again since then"))) {
-                        Ok(()) => out.files.push(Swapped { after: disk::stamp(&full), ..f.clone() }),
+                        Ok(after) => out.files.push(Swapped { after, ..f.clone() }),
                         Err(why) => out.left.push((f.path.clone(), why)),
                     }
                 }
@@ -116,7 +118,7 @@ impl FileAct {
             FileAct::Back { .. } => {}
             FileAct::Replace { query, with, files, keep } => {
                 let swap = Swap::new(query, with)?;
-                for (path, lines) in files {
+                for (path, lines) in files.iter().take_while(|_| !moving::ending()) {
                     let full = root.join(path);
                     let before = disk::stamp(&full);
                     let r = replaced(&full, lines, &swap).and_then(|(new, n)| {
@@ -125,12 +127,12 @@ impl FileAct {
                         // An agent may work on the same file right now.
                         disk::write_over(&full, &new, before, Some(&keep.join(path)))
                             .map_err(|e| said(e, "it changed at this moment"))
-                            .map(|()| n)
+                            .map(|after| (n, after))
                     });
                     match r {
-                        Ok(n) => {
+                        Ok((n, after)) => {
                             out.places += n;
-                            out.files.push(Swapped { path: path.clone(), before, after: disk::stamp(&full) })
+                            out.files.push(Swapped { path: path.clone(), before, after })
                         }
                         Err(why) => out.left.push((path.clone(), why)),
                     }
@@ -483,7 +485,10 @@ impl App {
                     FileAct::Back { .. } => "This could not be put back".into(),
                 };
                 self.files_changed();
-                self.dialog = Some(Dialog::new(what, e, vec![("OK", Then::Close)]));
+                self.dialog = Some(match c {
+                    FileAct::Back { step, .. } => cannot_go_back(what, e, step, &undo),
+                    _ => Dialog::new(what, e, vec![("OK", Then::Close)]),
+                });
                 return;
             }
         };
@@ -503,9 +508,8 @@ impl App {
                 }
                 self.recent.retain(|p| !under(p, &path));
                 if let Some((rest, why)) = out.left.first() {
-                    let body = format!(
-                        "It isn't in the project any more, and all of it is kept. But a part could not be removed, and is still in {rest}: {why}"
-                    );
+                    let body =
+                        format!("What was in it is kept, and it isn't in its place any more. But something is still in {rest}: {why}");
                     self.dialog =
                         Some(Dialog::new(format!("{} is deleted, but not completely", name(&path)), body, vec![("OK", Then::Close)]))
                 }
@@ -573,6 +577,18 @@ impl App {
         }
         self.files_changed()
     }
+    /// Something was still on its way when Hexcomb ended the last time.
+    pub(crate) fn recovered(&mut self, all: Vec<String>) {
+        if all.is_empty() {
+            return;
+        }
+        self.files_changed();
+        if self.dialog.is_none() {
+            self.dialog = Some(Dialog::new("Something was not finished", all.join("\n\n"), vec![("OK", Then::Close)]))
+        } else {
+            self.say(all.join(". "))
+        }
+    }
     /// A step that is done with, one way or the other, so that the ones before it can be reached.
     pub(crate) fn forget_step(&mut self, s: &FileStep) {
         if self.steps.last() == Some(s) {
@@ -604,8 +620,11 @@ impl App {
                     self.files_changed();
                     self.say(format!("{} is where it was", name(from)))
                 }
-                // Whatever is in the way now can be dealt with, and then this works.
-                Err(e) => return self.say(e),
+                // Whatever is in the way now can be dealt with, and then this works. Until then, the steps before it can be reached.
+                Err(e) => {
+                    let what = format!("{} could not go back to {from}", name(to));
+                    return self.dialog = Some(cannot_go_back(what, e, s, &self.key_for(crate::keys::Cmd::Undo)));
+                }
             },
             FileStep::Made { path: p, folders } => {
                 let full = self.root.join(p);
@@ -648,6 +667,10 @@ impl App {
 /// History and an agent's work don't depend on a file in the folder.
 fn gone_with_its_file(t: &Tab) -> bool {
     t.diff().is_none_or(|d| d.source == crate::jobs::Source::Work)
+}
+fn cannot_go_back(what: String, why: String, step: FileStep, undo: &str) -> Dialog {
+    let body = format!("{why}.\n\nIf you skip this step, everything stays as it is, and {undo} goes on with the one before.");
+    Dialog::new(what, body, vec![("OK", Then::Close), ("Skip This Step", Then::Forget(step))])
 }
 /// Another one for every state of what is written in a tab.
 fn version(t: &Tab) -> u64 {

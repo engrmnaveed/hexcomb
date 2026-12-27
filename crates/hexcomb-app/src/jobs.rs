@@ -327,6 +327,8 @@ pub enum Event {
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
     Changed(Box<FileAct>, Result<Outcome, String>),
+    /// What came of things that were on their way to another disk when an earlier Hexcomb ended.
+    Recovered(Vec<String>),
     /// A job broke off that has no other way to say so, and what it was for if the user sees that.
     Broke(Option<Doing>, String),
 }

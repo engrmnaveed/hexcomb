@@ -6,6 +6,12 @@ use hexcomb_app::{Mode, Mouse, Outcome, Pane, Stop, Target, Then, jobs::Event, k
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread,
+    time::Duration,
 };
 
 /// Goes to a file or folder in the Project window, opening those around it.
@@ -734,6 +740,64 @@ fn a_step_that_has_no_place_any_more_can_go_beside_it_or_be_left_out() {
     assert_eq!(d.note(), "There is nothing to take back here");
     let kept = all(&d.top.join("notes/deleted"));
     assert!(kept.iter().any(|p| fs::read_to_string(p).unwrap() == "# Trees\n"), "the copy stays: {kept:?}");
+}
+
+#[test]
+fn a_renaming_that_cannot_go_back_does_not_block_the_steps_before() {
+    let mut d = Desk::new();
+    for (from, to) in [("log.txt", "first.txt"), ("README.md", "b.md")] {
+        at(&mut d, from);
+        d.keys("Shift+F6 Ctrl+A");
+        d.write(to);
+        d.keys("Enter");
+    }
+    put(&d.home, "README.md", "an agent's");
+    back(&mut d);
+    assert!(d.asked().starts_with("b.md could not go back to README.md\nREADME.md is there already."), "{}", d.asked());
+    // It works as soon as nothing is in the way, so a plain Enter changes nothing yet.
+    d.keys("Enter");
+    back(&mut d);
+    d.keys("Right Enter");
+    back(&mut d);
+    assert_eq!((d.asked(), d.note()), (String::new(), "log.txt is where it was"));
+    assert_eq!((read(&d, "README.md").as_str(), read(&d, "b.md").as_str()), ("an agent's", "# Trees\n"));
+}
+
+#[test]
+fn what_an_agent_writes_right_after_saving_is_seen() {
+    // The state that Hexcomb remembers is the one of its own text, however soon somebody else comes.
+    let top = Folder::new("after");
+    let p = top.join("a.txt");
+    fs::write(&p, "one\n").unwrap();
+    let known = hexcomb_app::disk::stamp(&p);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (q, s) = (p.clone(), stop.clone());
+    let agent = thread::spawn(move || {
+        while !s.load(Relaxed) {
+            if fs::read(&q).is_ok_and(|b| b == b"two\n") {
+                return fs::write(&q, "two\nagent\n").unwrap();
+            }
+        }
+    });
+    let ours = hexcomb_app::disk::save(&p, "two\n", known, false).ok().unwrap();
+    thread::sleep(Duration::from_millis(50));
+    stop.store(true, Relaxed);
+    agent.join().unwrap();
+    assert_eq!(fs::read_to_string(&p).unwrap(), "two\nagent\n");
+    assert!(hexcomb_app::disk::save(&p, "three\n", ours, false).is_err(), "it must ask first");
+    assert_eq!(fs::read_to_string(&p).unwrap(), "two\nagent\n");
+}
+
+#[test]
+fn hexcomb_says_what_an_earlier_one_did_not_finish() {
+    let mut d = Desk::new();
+    d.app.take(Event::Recovered(vec![]));
+    assert_eq!(d.asked(), "");
+    put(&d.home, "big/a.txt", "");
+    d.app.take(Event::Recovered(vec!["Hexcomb ended while it moved big, so it is back in farm".into()]));
+    d.settle();
+    assert!(d.asked().starts_with("Something was not finished\nHexcomb ended while it moved big"), "{}", d.asked());
+    assert!(tree(&d).contains(&"big"));
 }
 
 #[test]

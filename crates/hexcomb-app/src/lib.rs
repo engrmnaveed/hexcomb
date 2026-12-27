@@ -19,6 +19,7 @@ mod leads;
 mod log;
 pub mod menu;
 mod mouse;
+pub mod moving;
 mod packs;
 pub mod paper;
 mod picking;
