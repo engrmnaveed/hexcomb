@@ -4,15 +4,12 @@ mod desk;
 use desk::{Folder, init, put, save};
 
 #[cfg(unix)]
-use std::{
-    io::Read,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::{io::Read, sync::Mutex};
 use std::{
     io::Write,
     process::{Command, Output, Stdio},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 /// A project with a change on a branch, and a home without any settings.
@@ -45,7 +42,17 @@ impl Place {
         c
     }
     fn run(&self, args: &[&str]) -> (bool, String) {
-        said(self.hexcomb(args).output().unwrap())
+        let mut c = self.hexcomb(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        // If it waited for somebody, all tests would wait with it.
+        let t = Instant::now();
+        while c.try_wait().unwrap().is_none() {
+            if t.elapsed() > Duration::from_secs(60) {
+                let _ = c.kill();
+                panic!("it doesn't end: {args:?}")
+            }
+            std::thread::sleep(Duration::from_millis(5))
+        }
+        said(c.wait_with_output().unwrap())
     }
 }
 fn said(o: Output) -> (bool, String) {
@@ -277,6 +284,20 @@ fn a_file_opens_at_its_line_and_the_terminal_is_given_back() {
     assert!(good);
     let (on, off) = (all.rfind("\x1b[?1049h").unwrap(), all.rfind("\x1b[?1049l").unwrap());
     assert!(on < off && all.rfind("\x1b[?1000l").unwrap() > on && all.rfind("\x1b[?25h").unwrap() > on, "{:?}", &all[all.len() - 200..]);
+}
+
+/// The keys could come from the terminal, but nobody would see what they do.
+#[test]
+#[cfg(unix)]
+fn a_picture_that_goes_into_a_file_is_not_drawn() {
+    let p = Place::new();
+    let own = p.hexcomb(&[]);
+    let mut c = Command::new("/bin/sh");
+    c.env_clear().envs(own.get_envs().filter_map(|(k, v)| Some((k, v?)))).current_dir(own.get_current_dir().unwrap());
+    c.args(["-c", "\"$0\" . >\"$HOME/picture\""]).arg(own.get_program());
+    let (good, all) = Window::open(c).end();
+    assert!(!good && all.contains("Hexcomb needs a terminal to run in"), "{all:?}");
+    assert_eq!(std::fs::read(p.top.join("home/picture")).unwrap(), b"");
 }
 
 /// A script in the place of Claude. It notes what it was asked to do, and keeps the list of plugins as Claude does.
