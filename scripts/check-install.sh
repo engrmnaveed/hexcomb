@@ -96,6 +96,7 @@ out=$(run /bin/zsh --uninstall) || bad "uninstall with an unusual shell file"
 same || bad "every other byte of a shell file stays"
 
 # A line that the user has changed is theirs.
+# shellcheck disable=SC2016 # The same here.
 printf 'export PATH="$HOME/go/bin:$HOME/.local/bin:$PATH" # Added by the Hexcomb installer\n' >"$home/want"
 cat "$home/want" >"$rc"
 out=$(run /bin/zsh --uninstall) || bad "uninstall with a changed line"

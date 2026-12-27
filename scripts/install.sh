@@ -183,8 +183,12 @@ path_line() {
 }
 
 # These files belong to the user, and a shell may not start with half of one. So every change is checked, and if anything is
-# not as expected, the file stays as it was and the user hears about it. In the C locale, all bytes are letters.
-has_line() { [ -f "$1" ] && LC_ALL=C grep -Fqx -e "$2" "$1" 2>/dev/null; }
+# not as expected, the file stays as it was and the user hears about it.
+#
+# Finds a line, with its number in front. In the C locale, all bytes are letters. Only a zero byte would still be trouble: some
+# greps then call the file binary, and Alpine's counts one line as two.
+find_line() { LC_ALL=C tr '\000' '?' <"$1" 2>/dev/null | LC_ALL=C grep -Fnx -e "$2"; }
+has_line() { [ -f "$1" ] && find_line "$1" "$2" >/dev/null; }
 bytes() { wc -c <"$1" | tr -d ' '; }
 
 # Gives a file other content. It stays the same file, so links, owners and rights stay too. $1 is the file, $2 is a file with
@@ -231,10 +235,10 @@ add_line() {
 take_line() {
     [ -n "$temp" ] || return 1
     { cat "$1" >"$temp/old"; } 2>/dev/null || return 1
-    # Not every grep knows -a, but those that don't need it.
-    at=$(LC_ALL=C grep -aFnx -e "$2" "$temp/old" 2>/dev/null || LC_ALL=C grep -Fnx -e "$2" "$temp/old" 2>/dev/null || :)
+    at=$(find_line "$temp/old" "$2" || :)
     at=${at%%:*}
     case "$at" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(tail -n "+$at" "$temp/old" | head -n 1)" = "$2" ] || return 1
     {
         [ "$at" = 1 ] || head -n "$((at - 1))" "$temp/old"
         tail -n "+$((at + 1))" "$temp/old"
