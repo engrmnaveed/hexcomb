@@ -9,6 +9,8 @@ use std::{
 const NEAR: usize = 3;
 /// The most changed rows of one table. The rest is only counted.
 const MOST: u64 = 500;
+/// Every old row is compared with every new one of the same place in a table. This many comparisons take no time.
+const MOST_PAIRS: usize = 10_000;
 /// The most characters of one value. Nobody reads more of it in a table.
 const LONGEST: usize = 2000;
 
@@ -173,9 +175,19 @@ pub fn by_order(prints: [Vec<u64>; 2], old: &mut dyn Iterator<Item = Row>, new: 
             fold.same(x, y)
         }
         at = h.before.end;
-        let x: Vec<Row> = old.take(h.before.len()).collect();
-        let y: Vec<Row> = new.take(h.after.len()).collect();
-        pair(x, y, fold)
+        let (n, m) = (h.before.len(), h.after.len());
+        let (x, y) = ((&mut *old).take(n), (&mut *new).take(m));
+        // Too many to find out which became which. They are never in memory together then.
+        if n * m > MOST_PAIRS {
+            if n == m {
+                x.zip(y).for_each(|(a, b)| fold.changed(a, b))
+            } else {
+                x.for_each(|r| fold.gone(r));
+                y.for_each(|r| fold.came(r))
+            }
+        } else {
+            pair(x.collect(), y.collect(), fold)
+        }
     }
     while let (Some(x), Some(y)) = (old.next(), new.next()) {
         fold.same(x, y)
@@ -185,15 +197,6 @@ pub fn by_order(prints: [Vec<u64>; 2], old: &mut dyn Iterator<Item = Row>, new: 
 /// Finds out which of some old rows became which new ones: those that have most in common, without changing their order.
 fn pair(old: Vec<Row>, new: Vec<Row>, fold: &mut Fold) {
     let (n, m) = (old.len(), new.len());
-    if n * m > 10_000 {
-        if n == m {
-            old.into_iter().zip(new).for_each(|(a, b)| fold.changed(a, b))
-        } else {
-            old.into_iter().for_each(|r| fold.gone(r));
-            new.into_iter().for_each(|r| fold.came(r))
-        }
-        return;
-    }
     // With at least a third of their cells in common, two rows count as the same one. A single column has nothing to tell them by.
     let alike = |a: &Row, b: &Row| {
         let all = a.cells.iter().zip(&b.cells).filter(|(x, y)| !x.text.is_empty() || !y.text.is_empty()).count();
@@ -282,6 +285,29 @@ mod tests {
         let c = compare(&["a,b,c"], &["x,y,z"]);
         assert_eq!(say(&c), ["-1 +", "- +1"], "nothing in common");
         assert!(compare(&["a"], &["a"]).parts == [Part::Skip(1)]);
+    }
+
+    /// A table without a key can change in a million rows at once, and they don't fit into memory together.
+    #[test]
+    fn many_changed_rows_are_read_as_they_are_needed() {
+        for (n, m) in [(5000u64, 5000), (5000, 4000)] {
+            let (first, second) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let shown = std::cell::Cell::new(0);
+            let many = |n: u64, seen: &'static str| (0..n).map(move |i| row(i + 1, &format!("{seen}{i}")));
+            let prints = [many(n, "a").map(|r| print_of(&r)).collect(), many(m, "b").map(|r| print_of(&r)).collect()];
+            let mut old = many(n, "a").inspect(|_| {
+                first.set(first.get() + 1);
+                shown.set(shown.get().max(i64::abs(first.get() - second.get())))
+            });
+            let mut new = many(m, "b").inspect(|_| second.set(second.get() + 1));
+            let mut fold = Fold::default();
+            by_order(prints, &mut old, &mut new, &mut fold);
+            assert_eq!((first.get(), second.get()), (n as i64, m as i64));
+            if n == m {
+                assert!(shown.get() <= 1, "{} old rows were read before the first new one", shown.get());
+            }
+            assert_eq!(fold.count.all(), if n == m { n } else { n + m });
+        }
     }
 
     #[test]

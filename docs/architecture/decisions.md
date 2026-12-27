@@ -46,13 +46,13 @@ Grammars are most of Hexcomb's size, so only the common ones are part of it. Whe
 
 SQLite and the code for Excel files would add 4 MB to Hexcomb, and most projects need neither. So they live in a separate program, the reader, which arrives like a grammar.
 
-**It is started for one question and ends with the answer.** That gives all its memory back at once, and a damaged or hostile file can only end the reader, not Hexcomb. Its Rust code may allocate 1.5 GB at most, and Hexcomb waits 90 seconds. It never writes a file, never starts a program and never uses the network. Code inside a database, such as triggers, is switched off.
+**It is started for one question and ends with the answer.** That gives all its memory back at once, and a damaged or hostile file can only end the reader, not Hexcomb. It may use 1.5 GB of memory at most, and Hexcomb waits 90 seconds. For a database, half of that memory is for SQLite, which counts its own. It never writes a file, never starts a program and never uses the network. Code inside a database, such as triggers, is switched off.
 
 **Everything becomes lines of text.** The reader sends rows and values, and Hexcomb lays them out. From there on, searching, comparing, review marks and comments work as they do for code. Marks go by the values in a row, not by its line, because a longer value elsewhere makes the whole column wider.
 
 **The reader finds the differences.** Both versions of a table come sorted by their key, so one walk through both is enough, and a table never has to fit into memory. Tables without a key and sheets are compared by fingerprints of their rows. Two databases of 50 MB with 1.3 million rows each took 1 second of a fast processor and 87 MB. A spreadsheet with 100,000 rows took 1.2 seconds and 177 MB.
 
-**SQLite is told that the file never changes.** It then takes no locks and writes nothing beside it, so a program that uses the database never has to wait. The price is that SQLite ignores its write-ahead log, where the newest changes are. The reader puts those in itself, in memory. It checks every page as SQLite does, and leaves out what isn't finished.
+**SQLite is told that the file never changes.** It then takes no locks and writes nothing beside it, so a program that uses the database never has to wait. The price is that SQLite ignores its write-ahead log, where the newest changes are. The reader puts those in itself, in memory. It checks every page as SQLite does, and leaves out what isn't finished. If the other program moves changes from the log into the database meanwhile, the reader begins again, so nobody sees parts of two states.
 
 ### Review marks follow the content
 

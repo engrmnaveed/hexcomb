@@ -44,7 +44,7 @@ Every arrow in both directions is a pair of pipes: standard input and standard o
 |---|---|---|---|---|
 | `git` | `Repo::command` in `hexcomb-git` | For one question or one change | Runs without a terminal, so it can't ask for a password | The message is shown |
 | `hexcomb-grammar` | `Grammars::hire` in `hexcomb-code` | Ends after 2 minutes without a question, or with Hexcomb | 20 seconds per question, 3 copies per pack, texts up to 1.5 MB | The answer is lost. After 3 crashes in a row the pack rests until the next start |
-| `hexcomb-reader` | `ask` in `hexcomb-app/src/tables.rs` | For one question | 90 seconds. 1.5 GB for what its Rust code allocates | "This file is too large or too damaged to be read" |
+| `hexcomb-reader` | `ask` in `hexcomb-app/src/tables.rs` | For one question | 90 seconds, and 1.5 GB of memory. For a database, SQLite has half of that | "This file is too large or too damaged to be read" |
 | A language's tool | `Client::start` in `hexcomb-tools` | While a file needs it. Rests after 15 minutes without a key | Half of the computer's memory | Two more tries, then it counts as failed |
 | `curl`, `wget`, `tar`, `go` | `Shop` and `Makers` in `hexcomb-app/src/fetch.rs` | For one download | 15 minutes with `curl`, and the known size | It can be tried again in the list of background tasks |
 | `claude`, `codex` | `connect::add` in `hexcomb-app` | For one command | 3 minutes | The dialog says so, with the steps to do it by hand |

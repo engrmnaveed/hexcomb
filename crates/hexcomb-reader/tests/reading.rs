@@ -6,8 +6,9 @@ use make::{Temp, sheet, workbook};
 use rusqlite::{Connection, params};
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 fn kind(p: &Path) -> Kind {
@@ -315,4 +316,37 @@ fn a_deleted_row_does_not_change_the_formulas_below() {
     let r = compare(&a, &b);
     assert_eq!(changes(table(&r, "Trees")), ["-5: tree 5|5| =B5*2", "-12: tree 12|12| =B12*2", "+11: tree 12|12| =B11*3"]);
     assert_eq!((&table(&r, "Old").new, &table(&r, "New").old), (&None, &None));
+}
+
+/// Asks the program that people get, as Hexcomb does.
+fn ask_the_program(q: &Question) -> Answer {
+    let q = serde_json::to_vec(q).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_hexcomb-reader")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut to = c.stdin.take().unwrap();
+    to.write_all(&(q.len() as u64).to_le_bytes()).unwrap();
+    to.write_all(&q).unwrap();
+    drop(to);
+    let out = c.wait_with_output().unwrap();
+    assert!(out.status.success(), "it must answer, not crash");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// 8 KB on the disk can stand for 10 GB of zeros. SQLite makes them only when somebody reads that column.
+#[test]
+fn a_small_database_cannot_fill_the_memory() {
+    let d = Temp::new("bomb");
+    let p = d.0.join("a.db");
+    let columns: String = (0..12).map(|i| format!(", b{i} blob as (zeroblob(900000000))")).collect();
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(&format!(
+        "create table t(id integer primary key{columns}); insert into t values (1); create table u(x); insert into u values (7)"
+    ))
+    .unwrap();
+    drop(c);
+    assert!(fs::metadata(&p).unwrap().len() < 20_000);
+    let Answer::Book(b) = ask_the_program(&Question::Look { kind: Kind::Database, file: p.to_str().unwrap().into(), more: vec![] }) else {
+        panic!()
+    };
+    assert!(b.tables[0].trouble.as_ref().is_some_and(|t| t.contains("memory")), "{:?}", b.tables[0]);
+    assert_eq!(b.tables[1].rows[0].cells[0].text, "7", "the other table is fine");
 }

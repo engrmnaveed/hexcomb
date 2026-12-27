@@ -10,9 +10,9 @@ use std::{
     cmp::Ordering,
     collections::HashMap,
     fmt::Display,
-    fs,
+    fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
-    io::Read,
+    io::{self, BufRead, BufReader, Read, Seek},
     path::Path,
     sync::mpsc::{RecvTimeoutError, channel},
     time::Duration,
@@ -24,6 +24,9 @@ const WIDEST: usize = 200;
 const MOST_WITHOUT_KEY: usize = 3_000_000;
 /// The newest changes may be in a second file. Reading both together needs all of it in memory.
 const LARGEST_WITH_LOG: u64 = 400 << 20;
+const LARGEST_LOG: u64 = 300 << 20;
+/// All the memory that SQLite may use, in bytes. It doesn't ask Rust for its memory, so the limit in `main.rs` doesn't count that.
+pub const FOR_SQLITE: usize = 768 << 20;
 
 fn sorry(e: impl Display) -> String {
     format!("This database can't be read: {e}")
@@ -39,6 +42,12 @@ fn address(path: &str, windows: bool) -> String {
         name.insert_str(0, if name.starts_with("//") { "//" } else { "/" })
     }
     format!("file:{}?immutable=1", name.replace('%', "%25").replace('?', "%3f").replace('#', "%23"))
+}
+
+/// Sets the limit for SQLite's memory. It counts for the whole program from then on.
+pub fn limit_memory() -> Result<(), String> {
+    let c = Connection::open_in_memory().map_err(sorry)?;
+    c.query_row(&format!("pragma hard_heap_limit = {FOR_SQLITE}"), [], |_| Ok(())).map_err(sorry)
 }
 
 /// Opens the file itself, without the changes that SQLite keeps in a second file.
@@ -87,26 +96,56 @@ pub fn newer(i: &Input) -> Option<String> {
 /// Opens a database with everything in it, even if a program is using it right now. The second result is what people should know.
 pub fn open_live(path: &str) -> Result<(Connection, Option<String>), String> {
     let Some((log, name)) = log_of(path) else { return Ok((open(path)?, None)) };
-    if fs::metadata(path).map_err(sorry)?.len() > LARGEST_WITH_LOG {
+    let size = |f: &str| fs::metadata(f).map(|m| m.len());
+    if size(path).map_err(sorry)? > LARGEST_WITH_LOG || size(&log).is_ok_and(|n| n > LARGEST_LOG) {
         return Ok((open(path)?, Some(format!("The newest changes are still in {name}, and aren't shown here"))));
     }
-    // The log comes first. If its changes go into the database in between, they are the same ones.
+    let all = with_log(Path::new(path), Path::new(&log), || {})?;
+    let size = all.len();
+    Ok((from_bytes(all.as_slice(), size)?, None))
+}
+/// The bytes of a database with the changes from its log, although another program may write to both at any moment. In a test,
+/// `meanwhile` is that program.
+fn with_log(path: &Path, log: &Path, meanwhile: impl Fn()) -> Result<Vec<u8>, String> {
+    let state = || fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
     for _ in 0..5 {
-        let (log_bytes, mut all) = (fs::read(&log).unwrap_or_default(), fs::read(path).map_err(sorry)?);
-        let now = first_bytes(&log);
-        if log_bytes.get(..32).is_some_and(|b| b != now.as_slice()) {
-            continue;
+        // The log comes first. If its changes go into the database in between, they are the same ones.
+        let before = state();
+        let changes = match fs::read(log) {
+            // Only a log that isn't there has nothing in it. The last program that closes the database removes it.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+            r => r.map_err(sorry)?,
+        };
+        meanwhile();
+        let mut all = fs::read(path).map_err(sorry)?;
+        // If the log is still the same, nothing but its changes can have come into the database. Newer ones in the log do no harm as
+        // long as nobody wrote into the database. An empty log says nothing, because it may have been filled and emptied meanwhile.
+        let now = File::open(log);
+        let same = |n: usize| now.as_ref().map_or(changes.is_empty(), |f| starts_with(f, &changes[..n.min(changes.len())], n));
+        if !changes.is_empty() && same(usize::MAX) || same(32) && before.is_some() && state() == before {
+            add_log(&mut all, &changes);
+            return Ok(all);
         }
-        add_log(&mut all, &log_bytes);
-        let size = all.len();
-        return Ok((from_bytes(all.as_slice(), size)?, None));
     }
     Err("Another program changes this database all the time. Try again in a moment".into())
 }
-fn first_bytes(p: &str) -> Vec<u8> {
-    let mut b = vec![];
-    let _ = fs::File::open(p).and_then(|f| f.take(32).read_to_end(&mut b));
-    b
+/// Whether the first `n` bytes of a file are these, without having both in memory.
+fn starts_with(mut f: &File, bytes: &[u8], n: usize) -> bool {
+    if f.rewind().is_err() {
+        return false;
+    }
+    let (mut f, mut rest) = (BufReader::with_capacity(1 << 16, f.take(n as u64)), bytes);
+    loop {
+        match f.fill_buf() {
+            Ok([]) => return rest.is_empty(),
+            Ok(b) if rest.starts_with(b) => {
+                let n = b.len();
+                rest = &rest[n..];
+                f.consume(n)
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// Puts the changes from a write-ahead log into a database, as SQLite does. https://sqlite.org/fileformat2.html#walformat
@@ -502,8 +541,14 @@ pub fn compare(old: Option<&Connection>, new: Option<&Connection>) -> Result<Dif
         let r = match (a.as_ref().zip(old), b.as_ref().zip(new)) {
             _ if known.is_some() => Ok(()),
             (Some(a), Some(b)) => rows(a, b, &mut fold),
-            (Some(a), None) => each(a.1, a.0, |r| fold.gone(r)),
-            (None, Some(b)) => each(b.1, b.0, |r| fold.came(r)),
+            (Some(a), None) => each(a.1, a.0, |r| {
+                fold.gone(r);
+                Ok(())
+            }),
+            (None, Some(b)) => each(b.1, b.0, |r| {
+                fold.came(r);
+                Ok(())
+            }),
             (None, None) => Ok(()),
         };
         fold.end(&mut c);
@@ -513,16 +558,28 @@ pub fn compare(old: Option<&Connection>, new: Option<&Connection>) -> Result<Dif
     Ok(d)
 }
 
-fn each(c: &Connection, t: &Shape, mut f: impl FnMut(Row)) -> rusqlite::Result<()> {
+fn each(c: &Connection, t: &Shape, mut f: impl FnMut(Row) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
     let mut q = c.prepare(&t.query(true, "", ""))?;
     let mut rows = q.query([])?;
     let width = t.columns.len().min(WIDEST);
     let mut number = 0;
     while let Some(r) = rows.next()? {
         number += 1;
-        f(Row { number, cells: cells(r, width)? })
+        f(Row { number, cells: cells(r, width)? })?
     }
     Ok(())
+}
+/// The fingerprints of all rows, in their order.
+fn prints(c: &Connection, t: &Shape, print: impl Fn(&Row) -> u64) -> rusqlite::Result<Vec<u64>> {
+    let mut all = vec![];
+    each(c, t, |r| {
+        if all.len() == MOST_WITHOUT_KEY {
+            return Err(rusqlite::Error::InvalidParameterName("it has no key, and too many rows".into()));
+        }
+        all.push(print(&r));
+        Ok(())
+    })?;
+    Ok(all)
 }
 
 /// Which columns two versions of a table share, and which ones of the new one should have what value if nobody filled them in.
@@ -604,12 +661,7 @@ fn rows((a, old): (&Shape, &Connection), (b, new): (&Shape, &Connection), fold: 
 }
 
 fn without_key((a, old): (&Shape, &Connection), (b, new): (&Shape, &Connection), shared: &Shared, fold: &mut Fold) -> rusqlite::Result<()> {
-    let (mut one, mut two) = (vec![], vec![]);
-    each(old, a, |r| one.push(shared.print(&r, false)))?;
-    each(new, b, |r| two.push(shared.print(&r, true)))?;
-    if one.len().max(two.len()) > MOST_WITHOUT_KEY {
-        return Err(rusqlite::Error::InvalidParameterName("it has no key, and too many rows".into()));
-    }
+    let (one, two) = (prints(old, a, |r| shared.print(r, false))?, prints(new, b, |r| shared.print(r, true))?);
     let (wa, wb) = (a.columns.len().min(WIDEST), b.columns.len().min(WIDEST));
     let (mut qa, mut qb) = (old.prepare(&a.query(true, "", ""))?, new.prepare(&b.query(true, "", ""))?);
     let (mut ra, mut rb) = (qa.query([])?, qb.query([])?);
@@ -637,6 +689,52 @@ fn without_key((a, old): (&Shape, &Connection), (b, new): (&Shape, &Connection),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The program that uses the database doesn't wait for anyone. What is read must still be one state of it, and not parts of two.
+    #[test]
+    fn a_database_that_changes_while_it_is_read_is_never_a_mixture() {
+        let d = std::env::temp_dir().join(format!("hexcomb-reader-mixture-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (path, log) = (d.join("a.db"), d.join("a.db-wal"));
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "pragma journal_mode = wal; pragma wal_autocheckpoint = 0; create table a(x); create table b(x);
+             insert into a values (0); insert into b values (0); pragma wal_checkpoint(truncate); update a set x = 1",
+        )
+        .unwrap();
+        let turn = std::cell::Cell::new(1);
+        // Every time, both tables get the next number, and the first few times it goes into the database at once.
+        let meanwhile = |busy: i32, how: &'static str| {
+            let (c, turn) = (&c, &turn);
+            move || {
+                turn.set(turn.get() + 1);
+                let n = turn.get();
+                c.execute_batch(&format!("begin; update a set x = {n}; update b set x = {n}; commit;")).unwrap();
+                if n % 10 <= busy {
+                    c.query_row(&format!("pragma wal_checkpoint({how})"), [], |_| Ok(())).unwrap();
+                }
+            }
+        };
+        let read = |all: Vec<u8>| {
+            let c = from_bytes(all.as_slice(), all.len()).unwrap();
+            c.query_row("select a.x, b.x from a, b", [], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?))).unwrap()
+        };
+        for how in ["passive", "restart", "truncate"] {
+            turn.set(turn.get() / 10 * 10 + 10);
+            // One of them is in the database already, and the other one only in the log.
+            c.execute_batch(&format!("update b set x = {0}; pragma wal_checkpoint(truncate); update a set x = {0}", turn.get())).unwrap();
+            let (a, b) = read(with_log(&path, &log, meanwhile(3, how)).unwrap());
+            assert_eq!(a, b, "{how}");
+            assert!(with_log(&path, &log, meanwhile(9, how)).unwrap_err().contains("all the time"), "{how}");
+        }
+        // Nothing is said to be missing if nobody can know.
+        drop(c);
+        let _ = fs::remove_file(&log);
+        assert!(with_log(&path, &log, || {}).is_ok());
+        fs::create_dir(&log).unwrap();
+        assert!(with_log(&path, &log, || {}).unwrap_err().contains("can't be read"));
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn every_path_becomes_an_address() {
