@@ -230,15 +230,17 @@ fn is_function(mut n: Node) -> bool {
 
 /// The names a pattern introduces, as in `const { a, b: [c] } = …`.
 fn pattern<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
+    // Values that only stand in for a missing one, as `1` in `[a = 1]`. The last one here is always the next to come. This function
+    // must not call itself, because code can be nested deeper than that would allow.
+    let mut values: Vec<usize> = vec![];
     walk(n, &mut |x| {
+        if values.last() == Some(&x.id()) {
+            values.pop();
+            return false;
+        }
         match x.kind() {
             "identifier" | "shorthand_property_identifier_pattern" | "type_identifier" => out.push(x),
-            "assignment_pattern" | "object_assignment_pattern" => {
-                if let Some(l) = x.child_by_field_name("left") {
-                    pattern(l, out)
-                }
-                return false;
-            }
+            "assignment_pattern" | "object_assignment_pattern" => values.extend(x.child_by_field_name("right").map(|v| v.id())),
             "attribute" | "subscript" | "member_expression" => return false,
             _ => {}
         }
@@ -769,7 +771,7 @@ fn wrong(root: Node, text: &str, language: Language) -> Vec<Mistake> {
         return out;
     }
     // Everything after a forgotten bracket looks wrong to a parser, so that comes first.
-    out = brackets(root, text);
+    out = brackets(root, text, language);
     if out.is_empty() && trust == Trust::Full {
         walk(root, &mut |n| {
             if n.is_missing() {
@@ -828,16 +830,20 @@ fn is_marked(text: &str) -> bool {
 }
 
 /// Brackets without a partner. Where several could be the guilty one, the indentation decides, as people would.
-fn brackets(root: Node, text: &str) -> Vec<Mistake> {
+fn brackets(root: Node, text: &str, language: Language) -> Vec<Mistake> {
     let lines: Vec<&str> = text.lines().collect();
     let indent = |row: usize| lines.get(row).map_or(0, |l| l.len() - l.trim_start().len());
     let mut all: Vec<(char, usize, usize)> = vec![];
+    let mut patterns = false;
     walk(root, &mut |n| {
+        patterns |= language == Language::Shell && n.kind() == "case";
         if n.child_count() == 0 && !n.is_missing() && !n.is_named() {
             let p = n.start_position();
             let c = match n.kind() {
                 "(" | "[" | "{" | ")" | "]" | "}" => n.kind().chars().next(),
-                "${" | "#{" | "@{" | "$(" | "#[" | "?[" | "{|" | "\\(" | "<%(" => n.kind().chars().last().filter(|c| "([{".contains(*c)),
+                "${" | "#{" | "@{" | "$(" | "#[" | "?[" | "{|" | "\\(" | "<%(" | "%w(" | "%i(" => {
+                    n.kind().chars().last().filter(|c| "([{".contains(*c))
+                }
                 _ => None,
             };
             if let Some(c) = c {
@@ -846,6 +852,10 @@ fn brackets(root: Node, text: &str) -> Vec<Mistake> {
         }
         true
     });
+    // In a shell script, each pattern of a `case` ends with `)`, and nothing opens it. They can't be told from others for sure.
+    if patterns {
+        all.retain(|b| !"()".contains(b.0))
+    }
     let close = |c: char| match c {
         '(' => ')',
         '[' => ']',

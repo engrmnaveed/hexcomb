@@ -13,7 +13,7 @@ pub use hexcomb_app::{
 use hexcomb_app::{
     App, Effect, Mouse,
     git::Repo,
-    jobs::{Event as Answer, Runner},
+    jobs::{Event as Answer, Runner, broke_off},
     keys::{Key, Keymap, Press, Terminal},
 };
 use ratatui::crossterm::{
@@ -27,9 +27,10 @@ use ratatui::crossterm::{
 };
 use std::{
     collections::HashMap,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::mpsc::{RecvTimeoutError, channel},
+    sync::mpsc::{RecvTimeoutError, Sender, channel},
     thread,
     time::{Duration, Instant},
 };
@@ -42,6 +43,52 @@ enum Msg {
     Redraw,
     Gone,
     Done(Answer),
+}
+
+/// Passes on what the terminal reports, until one of them is gone.
+fn listen_to_keys(tx: &Sender<Msg>, every_key: bool) {
+    let mut next = None;
+    loop {
+        let m = match next.take().map_or_else(event::read, Ok) {
+            Ok(Event::Key(k)) => {
+                let Some(p) = translate(k, every_key) else { continue };
+                let mut run = vec![p];
+                // Windows types pasted text key by key, faster than any person, so what is waiting is looked at together.
+                while cfg!(windows) && event::poll(Duration::from_millis(if run.len() > 4 { 5 } else { 0 })).unwrap_or(false) {
+                    match event::read() {
+                        Ok(Event::Key(k)) => run.extend(translate(k, every_key)),
+                        Ok(e) => {
+                            next = Some(e);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                match pasted(&run) {
+                    Some(t) => Msg::Paste(t),
+                    None => {
+                        let last = run.pop();
+                        if run.into_iter().any(|p| tx.send(Msg::Key(p)).is_err()) {
+                            return;
+                        }
+                        Msg::Key(last.unwrap())
+                    }
+                }
+            }
+            Ok(Event::Paste(t)) => Msg::Paste(t),
+            Ok(Event::Mouse(m)) => match point(m) {
+                Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
+                None => continue,
+            },
+            Ok(Event::Resize(..)) => Msg::Redraw,
+            Ok(_) => continue,
+            Err(_) => Msg::Gone,
+        };
+        let end = matches!(m, Msg::Gone);
+        if tx.send(m).is_err() || end {
+            return;
+        }
+    }
 }
 
 /// Turns a terminal's key into ours. Cmd counts as Ctrl, for terminals that pass it on.
@@ -201,6 +248,10 @@ pub enum Start {
 
 /// Opens a project and runs until the user quits.
 pub fn run(folder: &Path, start: Start) -> Result<(), String> {
+    // Keys can come even if the picture goes into a file or to another program. Then it would wait for somebody who sees nothing.
+    if !io::stdout().is_terminal() {
+        return Err("Hexcomb needs a terminal to run in, but its output goes somewhere else. Programs can use hexcomb --status".into());
+    }
     let (repo, problem) = match Repo::open(folder) {
         Ok(r) => (Some(r), None),
         // No repository at all is fine. One that can't be opened deserves an explanation.
@@ -220,10 +271,15 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
             let _ = execute!(io::stdout(), DisableBracketedPaste);
         }
     };
-    let before = std::panic::take_hook();
+    let (before, main) = (std::panic::take_hook(), thread::current().id());
     std::panic::set_hook(Box::new(move |p| {
-        restore();
-        before(p)
+        // Only this thread takes Hexcomb down with it. On all others the screen stays as it is, and the app says what broke off.
+        if thread::current().id() == main {
+            restore();
+            before(p)
+        } else {
+            broke_off(p)
+        }
     }));
     if extended {
         let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(F::DISAMBIGUATE_ESCAPE_CODES));
@@ -263,50 +319,8 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     let (tx, rx) = channel();
     let sink = tx.clone();
     let runner = Runner::new(root, repo, app.grammars.clone(), app.toolbox.clone(), move |e| drop(sink.send(Msg::Done(e))));
-    thread::spawn(move || {
-        let mut next = None;
-        loop {
-            let m = match next.take().map_or_else(event::read, Ok) {
-                Ok(Event::Key(k)) => {
-                    let Some(p) = translate(k, every_key) else { continue };
-                    let mut run = vec![p];
-                    // Windows types pasted text key by key, faster than any person, so what is waiting is looked at together.
-                    while cfg!(windows) && event::poll(Duration::from_millis(if run.len() > 4 { 5 } else { 0 })).unwrap_or(false) {
-                        match event::read() {
-                            Ok(Event::Key(k)) => run.extend(translate(k, every_key)),
-                            Ok(e) => {
-                                next = Some(e);
-                                break;
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                    match pasted(&run) {
-                        Some(t) => Msg::Paste(t),
-                        None => {
-                            let last = run.pop();
-                            if run.into_iter().any(|p| tx.send(Msg::Key(p)).is_err()) {
-                                return;
-                            }
-                            Msg::Key(last.unwrap())
-                        }
-                    }
-                }
-                Ok(Event::Paste(t)) => Msg::Paste(t),
-                Ok(Event::Mouse(m)) => match point(m) {
-                    Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
-                    None => continue,
-                },
-                Ok(Event::Resize(..)) => Msg::Redraw,
-                Ok(_) => continue,
-                Err(_) => Msg::Gone,
-            };
-            let end = matches!(m, Msg::Gone);
-            if tx.send(m).is_err() || end {
-                return;
-            }
-        }
-    });
+    // If one key ends this thread, the next one starts it again. Without it, no key would do anything any more.
+    thread::spawn(move || while catch_unwind(AssertUnwindSafe(|| listen_to_keys(&tx, every_key))).is_err() {});
     let (colour, classic) = (full_colour(), classic_console());
     let mut end = Ok(());
     let (mut listening, mut later) = (false, None);
@@ -395,6 +409,63 @@ mod tests {
         let mut keys: Vec<Press> = "a long line of text".chars().map(|c| Key::Char(c).into()).collect();
         keys.push(Press::parse("Ctrl+S").unwrap());
         assert_eq!(pasted(&keys), None, "commands are never swallowed");
+    }
+    #[test]
+    fn keys_mean_the_same_in_every_terminal() {
+        let press = |code, m, every| translate(KeyEvent::new(code, m), every);
+        let c = KeyCode::Char;
+        for (code, m, every, means) in [
+            (c('k'), M::CONTROL, true, "Ctrl+K"),
+            // Some report the letter as it would be typed, others only that Shift is held.
+            (c('K'), M::CONTROL, true, "Ctrl+Shift+K"),
+            (c('k'), M::CONTROL | M::SHIFT, true, "Ctrl+Shift+K"),
+            (c('k'), M::SUPER, true, "Ctrl+K"),
+            (c('X'), M::ALT | M::SHIFT, true, "Alt+Shift+X"),
+            (KeyCode::BackTab, M::NONE, true, "Shift+Tab"),
+            (KeyCode::F(7), M::SHIFT, true, "Shift+F7"),
+            (KeyCode::PageDown, M::CONTROL, true, "Ctrl+Page Down"),
+            // Older ones have no other way to say these.
+            (c('4'), M::CONTROL, false, "Ctrl+\\"),
+            (c('5'), M::CONTROL, false, "Ctrl+]"),
+            (c('7'), M::CONTROL, false, "Ctrl+/"),
+            (c('7'), M::CONTROL, true, "Ctrl+7"),
+        ] {
+            assert_eq!(press(code, m, every), Press::parse(means), "{code:?} {m:?}");
+        }
+        // Whoever types a capital letter doesn't hold a second key for anything else.
+        assert_eq!(press(c('A'), M::SHIFT, true), Some(Key::Char('A').into()));
+        assert_eq!(press(KeyCode::CapsLock, M::NONE, true), None);
+        let up = KeyEvent::new_with_kind(c('a'), M::NONE, KeyEventKind::Release);
+        assert_eq!(translate(up, true), None, "letting a key go is nothing");
+        // On Windows, AltGr looks like Ctrl with Alt.
+        let at = press(c('@'), M::CONTROL | M::ALT, true).unwrap();
+        assert_eq!((at.ctrl, at.alt), if cfg!(windows) { (false, false) } else { (true, true) });
+    }
+    #[test]
+    fn the_mouse_means_the_same_everywhere_but_for_ctrl_on_a_mac() {
+        let mac = cfg!(target_os = "macos");
+        for (kind, modifiers, means) in [
+            (MouseEventKind::Down(MouseButton::Left), M::NONE, Some(Mouse::Press)),
+            (MouseEventKind::Down(MouseButton::Left), M::SHIFT, Some(Mouse::Press)),
+            (MouseEventKind::Down(MouseButton::Left), M::ALT, Some(Mouse::Follow)),
+            (MouseEventKind::Down(MouseButton::Left), M::CONTROL, Some(if mac { Mouse::Menu } else { Mouse::Follow })),
+            (MouseEventKind::Down(MouseButton::Right), M::NONE, Some(Mouse::Menu)),
+            (MouseEventKind::Down(MouseButton::Middle), M::NONE, Some(Mouse::Middle)),
+            (MouseEventKind::Drag(MouseButton::Left), M::NONE, Some(Mouse::Drag)),
+            (MouseEventKind::Up(MouseButton::Left), M::NONE, Some(Mouse::Release)),
+            (MouseEventKind::ScrollUp, M::NONE, Some(Mouse::Wheel(-3))),
+            (MouseEventKind::ScrollDown, M::SHIFT, Some(Mouse::Sideways(6))),
+            (MouseEventKind::ScrollLeft, M::NONE, Some(Mouse::Sideways(-6))),
+            (MouseEventKind::Moved, M::NONE, None),
+        ] {
+            assert_eq!(point(MouseEvent { kind, column: 1, row: 1, modifiers }), means, "{kind:?} {modifiers:?}");
+        }
+    }
+    #[test]
+    fn only_some_terminals_pass_the_command_key_on() {
+        let with = |name: &'static str, value: &'static str| passes_command(move |n| (n == name).then(|| value.to_string()));
+        assert!(with("TERM_PROGRAM", "ghostty") && with("TERM", "xterm-kitty"));
+        assert!(!with("TERM_PROGRAM", "iTerm.app") && !with("TERM_PROGRAM", "vscode") && !with("TERM", "xterm-256color"));
     }
     #[test]
     fn every_symbol_that_consolas_lacks_has_a_stand_in() {

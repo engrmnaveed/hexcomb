@@ -10,8 +10,20 @@ use std::{
     io::{BufReader, Cursor, Read},
 };
 
+pub use database::FOR_SQLITE;
+
+/// What kind of file a question is about.
+pub fn kind(q: &Question) -> Kind {
+    match q {
+        Question::Look { kind, .. } | Question::Compare { kind, .. } => *kind,
+    }
+}
+
 /// Answers one question. `rest` has the files that came with it.
 pub fn answer(q: Question, rest: &mut dyn Read) -> Answer {
+    if let (Kind::Database, Err(e)) = (kind(&q), database::limit_memory()) {
+        return Answer::Trouble(e);
+    }
     let r = match q {
         Question::Look { kind: Kind::Database, file, more } => database::open_live(&file).and_then(|(c, note)| {
             let mut b = database::look(&c, &more)?;

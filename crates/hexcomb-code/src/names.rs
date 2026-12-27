@@ -2,7 +2,7 @@
 use crate::{Item, parse, read, role, walk};
 use hexcomb_text::Language;
 use serde::{Deserialize, Serialize};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 use tree_sitter::Node;
 
 /// A name on a line, in bytes.
@@ -630,31 +630,41 @@ fn defines_function(n: Node) -> bool {
 
 /// Finds where a name used here is declared, if only a part of the file can see it.
 fn local(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
-    let name = &text[n.byte_range()];
     if matches!(language, Language::Php | Language::Shell) {
         return first_use(root, n, text, language);
     }
-    let mut best: Option<(usize, Node, Node)> = None;
+    seen_from(n, &declarations(root, &text[n.byte_range()], text, language), text, language)
+}
+
+/// A name where it is declared, what declares it, and the part of the file that can see it.
+type Declaration<'a> = (Node<'a>, Node<'a>, Node<'a>);
+
+/// Every place where a name is declared. This reads the whole file, so it is done once for a name and not for each use.
+fn declarations<'a>(root: Node<'a>, name: &str, text: &str, language: Language) -> Vec<Declaration<'a>> {
+    let mut all = vec![];
     walk(root, &mut |x| {
-        if is_name(x, language)
-            && x.byte_range().len() == name.len()
-            && &text[x.byte_range()] == name
-            && let Some((by, scope)) = declared_by(x, text, language)
-            && scope.byte_range().contains(&n.start_byte())
-        {
-            // `let x = x + 1` uses the older `x`.
-            let early = x.start_byte() > n.start_byte()
-                || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::read::runs(by.kind()) && is_value(by, n);
-            // The smallest scope wins, then what was declared last before this place.
-            let rank = |s: Node, early: bool| (usize::from(early), s.byte_range().len());
-            if best.is_none_or(|b| {
-                rank(scope, early) < (b.0, b.2.byte_range().len()) || rank(scope, early) == (b.0, b.2.byte_range().len()) && !early
-            }) {
-                best = Some((usize::from(early), x, scope))
-            }
+        if is_name(x, language) && x.byte_range().len() == name.len() && &text[x.byte_range()] == name {
+            all.extend(declared_by(x, text, language).map(|(by, scope)| (x, by, scope)))
         }
         true
     });
+    all
+}
+/// The declaration that a use of the name means.
+fn seen_from(n: Node, all: &[Declaration], text: &str, language: Language) -> Option<Local> {
+    let mut best: Option<(usize, Node, Node)> = None;
+    for &(x, by, scope) in all.iter().filter(|d| d.2.byte_range().contains(&n.start_byte())) {
+        // `let x = x + 1` uses the older `x`.
+        let early = x.start_byte() > n.start_byte()
+            || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::read::runs(by.kind()) && is_value(by, n);
+        // The smallest scope wins, then what was declared last before this place.
+        let rank = |s: Node, early: bool| (usize::from(early), s.byte_range().len());
+        if best.is_none_or(|b| {
+            rank(scope, early) < (b.0, b.2.byte_range().len()) || rank(scope, early) == (b.0, b.2.byte_range().len()) && !early
+        }) {
+            best = Some((usize::from(early), x, scope))
+        }
+    }
     let (_, x, scope) = best?;
     let member = is_body(scope.kind(), language);
     Some(Local { spot: spot(x, text), scope: scope.byte_range(), member })
@@ -665,13 +675,12 @@ fn is_value(by: Node, n: Node) -> bool {
     by.child_by_field_name("value").or(by.child_by_field_name("right")).is_some_and(|v| v.byte_range().contains(&n.start_byte()))
 }
 
-/// In PHP and in shell scripts, a variable begins where it is first used.
-fn first_use(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
-    let variable = |x: Node| x.kind() == "variable_name" || x.parent().is_some_and(|p| p.kind() == "variable_name");
-    if !variable(n) {
-        return None;
-    }
-    let mut scope = n;
+fn variable(n: Node) -> bool {
+    n.kind() == "variable_name" || n.parent().is_some_and(|p| p.kind() == "variable_name")
+}
+/// The function around a variable, or the whole file.
+fn first_scope(n: Node, language: Language) -> Option<Node> {
+    let mut scope = Some(n).filter(|n| variable(*n))?;
     loop {
         match scope.parent() {
             None => break,
@@ -682,6 +691,11 @@ fn first_use(root: Node, n: Node, text: &str, language: Language) -> Option<Loca
             break;
         }
     }
+    Some(scope)
+}
+/// In PHP and in shell scripts, a variable begins where it is first used.
+fn first_use(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
+    let scope = first_scope(n, language)?;
     let name = &text[n.byte_range()];
     let mut first = None;
     walk(if language == Language::Shell { root } else { scope }, &mut |x| {
@@ -735,6 +749,17 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
     let mut out = vec![];
     let Some(tree) = parse(text, language) else { return out };
     let root = tree.root_node();
+    let first = matches!(language, Language::Php | Language::Shell);
+    let all = if first { vec![] } else { declarations(root, &l.spot.name, text, language) };
+    // In PHP and shell scripts, the answer is the same for all uses in one function.
+    let mut firsts: HashMap<usize, Option<Local>> = HashMap::new();
+    let mut declared = |n: Node| {
+        if !first {
+            return seen_from(n, &all, text, language);
+        }
+        let scope = first_scope(n, language)?;
+        firsts.entry(scope.id()).or_insert_with(|| first_use(root, n, text, language)).clone()
+    };
     walk(root, &mut |x| {
         if x.end_byte() <= l.scope.start || x.start_byte() >= l.scope.end {
             return false;
@@ -742,7 +767,7 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
         if is_name(x, language)
             && text[x.byte_range()] == l.spot.name
             && !form(x, text, language).0.member()
-            && local(root, x, text, language).is_some_and(|o| o.spot == l.spot || o.scope == l.scope)
+            && declared(x).is_some_and(|o| o.spot == l.spot || o.scope == l.scope)
         {
             out.push(spot(x, text))
         }
@@ -754,7 +779,7 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
 // ---- Names from other files --------------------------------------------------------------------------------------------
 
 /// The name something has here, and where it comes from.
-fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> {
+pub(crate) fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> {
     let mut out = vec![];
     let t = |n: Node| text[n.byte_range()].to_string();
     let field = |n: Node, f: &str| n.child_by_field_name(f).map(t);
@@ -826,7 +851,7 @@ fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> 
             }
             "use_declaration" if language == Language::Rust => {
                 if let Some(a) = n.child_by_field_name("argument") {
-                    rust_use(a, &[], text, &mut out)
+                    rust_use(a, &[], 0, text, &mut out)
                 }
                 false
             }
@@ -944,7 +969,11 @@ fn script_path(quoted: &str) -> (Vec<String>, usize, String) {
     (path, up, says)
 }
 
-fn rust_use(n: Node, so_far: &[String], text: &str, out: &mut Vec<(String, Import)>) {
+fn rust_use(n: Node, so_far: &[String], deep: usize, text: &str, out: &mut Vec<(String, Import)>) {
+    // Nobody writes this many braces inside each other, and without a limit they could end Hexcomb.
+    if deep > 100 {
+        return;
+    }
     let parts = |n: Node| text[n.byte_range()].split("::").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect::<Vec<_>>();
     let with = |more: Vec<String>| so_far.iter().cloned().chain(more).collect::<Vec<_>>();
     let mut add = |mut path: Vec<String>, here: Option<String>| {
@@ -956,13 +985,13 @@ fn rust_use(n: Node, so_far: &[String], text: &str, out: &mut Vec<(String, Impor
         "scoped_use_list" => {
             let path = with(n.child_by_field_name("path").map(parts).unwrap_or_default());
             if let Some(l) = n.child_by_field_name("list") {
-                rust_use(l, &path, text, out)
+                rust_use(l, &path, deep + 1, text, out)
             }
         }
         "use_list" => {
             let mut c = n.walk();
             for x in n.named_children(&mut c) {
-                rust_use(x, so_far, text, out)
+                rust_use(x, so_far, deep + 1, text, out)
             }
         }
         "use_as_clause" => {

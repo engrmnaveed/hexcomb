@@ -1,35 +1,35 @@
 {
-  "from": "https://github.com/engrmnaveed/hexcomb/releases/download/reader-1/",
+  "from": "https://github.com/engrmnaveed/hexcomb/releases/download/reader-2/",
   "files": {
     "reader-linux-aarch64.gz": {
-      "size": 2143892,
+      "size": 2139506,
       "unpacked": 4411496,
-      "sha256": "670314719fe5017e9c9e2c8b9c342bf917079322d67f3773acc1dba996001359"
+      "sha256": "9839feb902aa6e76bd6d75ddfa074ee8dcb4c048109e3bc579680d6a68cf16ea"
     },
     "reader-linux-x86_64.gz": {
-      "size": 2223527,
+      "size": 2226669,
       "unpacked": 4784192,
-      "sha256": "2480d4701270b1a2b442b3c5f6bb16687b2438fe4a9166f47edfbc6b0744ff25"
+      "sha256": "0a63fc6572cf86caa8ff96e4ee861cedcc64bd21780a497a8d74679c95b5d952"
     },
     "reader-macos-aarch64.gz": {
-      "size": 1940596,
-      "unpacked": 4216752,
-      "sha256": "0b01f417989d3636fbe1ec5e9ce777fafe64ee0ac33d724b13311be2c97e35c7"
+      "size": 1941087,
+      "unpacked": 4233312,
+      "sha256": "17e904bb76180a69be694b282f751a90e9237306cdb577fdea5824374c7a97c1"
     },
     "reader-macos-x86_64.gz": {
-      "size": 2049053,
-      "unpacked": 4266280,
-      "sha256": "dc28cad4a8a0631035814d38e855aa898ea46a5d0581c616b3c65c457025bda7"
+      "size": 2049802,
+      "unpacked": 4266248,
+      "sha256": "7eb34305344f2c56ada393bcfefb61158704f260bf6648e44a9da76309952ee9"
     },
     "reader-windows-aarch64.gz": {
-      "size": 1856162,
-      "unpacked": 4092928,
-      "sha256": "ec16de06333c48fcf2559b962e7b485bffbff8341009968365a20e9a359e5a3e"
+      "size": 1852200,
+      "unpacked": 4096000,
+      "sha256": "e81127a7506dfa060ca46eb87bdab0ba367885786250f7f69f44f343d015a7e4"
     },
     "reader-windows-x86_64.gz": {
-      "size": 2023463,
-      "unpacked": 4375552,
-      "sha256": "64199a7b0a86139275dbadbd8cfa9a6f403f5b8af5ff2275d932786fb0da5678"
+      "size": 2027401,
+      "unpacked": 4380672,
+      "sha256": "e8b19e8d56960d54bf870cefd6944b218779d800c35b5fec01e8282c0d46c892"
     }
   }
 }

@@ -312,6 +312,9 @@ impl App {
                 a.ask_trust()
             }
         }
+        if let (true, Some(f)) = (a.notes.damaged(), a.notes.file()) {
+            a.say(format!("The marks and comments for this project can't be read. The damaged file is kept: {}", f.display()))
+        }
         a
     }
 
@@ -627,6 +630,8 @@ impl App {
         let merge = self.tab().is_some_and(|t| t.merge().is_some());
         let no = |bad: bool, why| bad.then_some(why);
         match c {
+            // In the Git window, this is the filter of the log.
+            Cmd::Find if self.focus.area() == Area::Git => no(self.repo.is_none(), "This folder isn't a Git project"),
             Cmd::Undo | Cmd::Redo | Cmd::Save if merge || diff.is_some_and(|d| d.edit.is_some()) => None,
             Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::Duplicate | Cmd::DeleteLine | Cmd::Comment if writes => None,
             Cmd::Undo
@@ -1494,7 +1499,12 @@ impl App {
                     match r {
                         Ok(g) => {
                             self.log.graph = g;
-                            self.land(None)
+                            // The rest of a long history can still bring the commit that is looked for.
+                            let was = self.log.seek;
+                            if self.log.history.complete {
+                                self.log.seek = None
+                            }
+                            self.land(was)
                         }
                         Err(e) => self.log.problem = Some(clean(&e)),
                     }
@@ -1576,6 +1586,10 @@ impl App {
             }
             Event::MergeChecked(a, c) => self.merge_checked(a, c),
             Event::Done(a, r) => self.done(a, r),
+            Event::Broke(what, why) => {
+                what.into_iter().for_each(|w| self.end(w));
+                self.say(why)
+            }
         }
     }
 
@@ -1606,7 +1620,8 @@ impl App {
                 self.commit.message = Buffer::new("");
                 self.commit.amend = false;
                 self.commit.spot = Spot::Text;
-                self.keep_draft();
+                // At worst, the message that was just used is there again next time.
+                let _ = self.keep_draft();
                 self.say(if t.starts_with("Committed") { t } else { "Committed".to_string() });
                 if self.focus == Pane::Message {
                     self.go(Pane::Commit)

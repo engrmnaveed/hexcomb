@@ -1,5 +1,8 @@
 use crate::{Error, Head, Id, Repo, Result, run::said};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -141,13 +144,28 @@ impl Repo {
         ))
     }
 
-    /// Everything that differs between a commit and the files in a working folder, new files included.
-    pub fn changed_since(&self, folder: &Path, base: Id) -> Result<Vec<FileChange>> {
+    /// Everything that differs between a commit and the files in a working folder, new files included. `tip` is what is checked out
+    /// there, and `loose` what `status` has just said about the folder, if it could.
+    pub fn changed_since(&self, folder: &Path, base: Id, tip: Option<Id>, loose: Option<&[Status]>) -> Result<Vec<FileChange>> {
         let b = base.to_string();
-        let mut files = raw_changes(&self.ask_for_files(
-            folder,
-            &["diff", "--raw", "-z", "-M", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=dirty", &b, "--"],
-        )?);
+        // Git could note at once which files were only touched. But then it writes, and an agent's Git could stumble over that.
+        let quiet = ["-c", "diff.autoRefreshIndex=false"];
+        let what = ["diff", "--raw", "-z", "-M", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=dirty", &b, "--"];
+        let mut files = raw_changes(&self.ask_for_files(folder, &[&quiet[..], &what].concat())?);
+        // So they are among these. Of whatever has no loose changes, the version that Git has stored is the one in the folder.
+        if let (Some(tip), Some(loose)) = (tip, loose) {
+            let (loose, r): (HashMap<&str, &Status>, _) = (loose.iter().map(|s| (s.path.as_str(), s)).collect(), self.reader());
+            files.retain_mut(|f| {
+                if f.new.is_none() && f.kind != Kind::Deleted {
+                    f.new = match loose.get(f.path.as_str()) {
+                        Some(s) if s.unstaged || s.stages.is_some() => None,
+                        Some(s) => s.index,
+                        None => r.file_at(tip, &f.path).ok().flatten(),
+                    }
+                }
+                f.kind != Kind::Changed || f.new != f.old || f.new_mode != f.old_mode
+            })
+        }
         let new = text(&self.ask(folder, &["ls-files", "--others", "--exclude-standard", "-z"])?);
         // A nested repository is listed as a folder. It has its own changes.
         files.extend(new.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).map(|p| FileChange {
@@ -162,6 +180,25 @@ impl Repo {
         files.sort_by(|a, b| a.path.cmp(&b.path));
         files.dedup_by(|b, a| a.path == b.path);
         Ok(files)
+    }
+
+    /// Which of these files are as they were at the start again, although something else is committed by now. `changed_since` lists
+    /// them, because only reading them tells. Files that can't have come back are not read.
+    pub fn back_again(&self, folder: &Path, files: &[&FileChange], loose: &[Status]) -> HashSet<String> {
+        let index: HashMap<&str, Option<Id>> = loose.iter().map(|s| (s.path.as_str(), s.index)).collect();
+        let may = |f: &FileChange| {
+            let open = f.kind == Kind::Changed && f.new.is_none() && f.old_mode == f.new_mode && f.old_mode != 0o160000;
+            open && index.get(f.path.as_str()).is_none_or(|i| *i != f.old)
+        };
+        let files: Vec<&&FileChange> = files.iter().filter(|f| may(f)).collect();
+        let mut out = HashSet::new();
+        // Windows allows no long commands.
+        for some in files.chunks(50) {
+            let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(some.iter().map(|f| f.path.as_str())).collect();
+            let ids = self.ask(folder, &args).map(|o| text(&o)).unwrap_or_default();
+            out.extend(some.iter().zip(ids.lines()).filter(|(f, i)| id(i) == f.old).map(|(f, _)| f.path.clone()))
+        }
+        out
     }
 
     pub fn status(&self, folder: &Path) -> Result<Vec<Status>> {

@@ -109,6 +109,10 @@ impl FileView {
 }
 
 impl DiffView {
+    /// Different for every text that is compared here, as the version of a file is.
+    pub(crate) fn version(&self) -> u64 {
+        self.data.prints.iter().fold(0, |n, p| n.rotate_left(5) ^ p.short())
+    }
     /// The change under the cursor.
     pub fn change(&self) -> Option<usize> {
         self.lines[..(self.sel + 1).min(self.lines.len())]
@@ -579,8 +583,8 @@ impl App {
             if d.edit.is_none() {
                 d.new_colours = Colours::default()
             }
-            d.mistakes = vec![];
-            d.word = None
+            // What a tool said was about the text before.
+            (d.mistakes, d.problems, d.word) = (vec![], None, None)
         }
         let needs_reader = data.needs_reader;
         if let Some(p) = &data.papers {

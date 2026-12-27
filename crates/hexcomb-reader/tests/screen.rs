@@ -2,34 +2,28 @@
 //!
 //! With `HEXCOMB_READER` set to a folder that `scripts/reader.sh` has filled, the last test uses the program that is published:
 //! `cargo test -p hexcomb-reader --test screen -- --ignored`
+#[path = "../../hexcomb-tui/tests/desk/mod.rs"]
+mod desk;
 mod make;
 #[path = "../../hexcomb-tui/tests/server/mod.rs"]
 mod server;
+use desk::{Desk, Folder, How, git, init, save};
 
 use hexcomb_app::{
     App, Body, DiffView, Mode, Mouse,
     fetch::Shop,
-    git::{Repo, real},
-    jobs::{Event, Runner, Source},
-    keys::{Cmd, Key, Keymap, Press, Terminal},
+    jobs::Source,
+    keys::{Cmd, Key, Press},
     text::Pack,
 };
-use hexcomb_tui::draw;
-use make::{Temp, sheet, workbook};
-use ratatui::{Terminal as Screen, backend::TestBackend};
+use make::{sheet, workbook};
 use rusqlite::Connection;
 use server::Server;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
-    sync::{
-        Arc,
-        atomic::Ordering::Relaxed,
-        mpsc::{Receiver, channel},
-    },
-    time::{Duration, Instant},
+    sync::{Arc, atomic::Ordering::Relaxed},
 };
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_hexcomb-reader");
@@ -40,80 +34,28 @@ const TREES: &str = "create table trees(id integer primary key, kind text, heigh
 fn sql(p: &Path, sql: &str) {
     Connection::open(p).unwrap().execute_batch(sql).unwrap()
 }
-fn git(at: &Path, args: &[&str]) {
-    let safe = ["-c", "user.name=Sam", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"];
-    let r = Command::new("git").current_dir(at).args(safe).args(args).output().unwrap();
-    assert!(r.status.success(), "{args:?}: {}", String::from_utf8_lossy(&r.stderr))
-}
-
-struct Desk {
-    app: App,
-    runner: Runner,
-    rx: Receiver<Event>,
-    home: PathBuf,
-    _top: Temp,
-}
 impl Desk {
     /// A project with one commit. `fill` puts files into it.
     fn new(name: &str, with_reader: bool, fill: impl FnOnce(&Path)) -> Desk {
-        let top = Temp::new(name);
-        let home = top.0.join("farm");
-        fs::create_dir_all(&home).unwrap();
-        git(&home, &["init", "-q", "-b", "main", "."]);
+        let top = Folder::new(name);
+        let home = top.join("farm");
+        init(&home);
         fill(&home);
-        git(&home, &["add", "-A"]);
-        git(&home, &["commit", "-qm", "Start"]);
-        let home = real(&home).unwrap();
-        let repo = Repo::open(&home).unwrap();
-        let term = Terminal { every_key: true, ..Terminal::default() };
-        let mut app = App::new(home.clone(), Some(repo.clone()), Some(top.0.join("notes")), term, Keymap::default());
-        app.size = (150, 40);
-        if with_reader {
-            let p = app.grammars.program(Pack::Reader).unwrap();
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::copy(PROGRAM, p).unwrap();
-        }
-        app.press(Key::Enter.into());
-        let (tx, rx) = channel();
-        let runner = Runner::new(home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
-        Desk { app, runner, rx, home, _top: top }
-    }
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let t = Instant::now();
-        while !done(&self.app) {
-            assert!(t.elapsed() < Duration::from_secs(40), "waited too long for {what}\n{}\n{:?}", self.screen(), self.app.note);
-            if self.app.next_tick() <= Instant::now() {
-                self.app.tick()
+        save(&home, "Start");
+        Desk::at(&top, &home, How::Threads, |a| {
+            a.size = (150, 40);
+            if with_reader {
+                let p = a.grammars.program(Pack::Reader).unwrap();
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::copy(PROGRAM, p).unwrap();
             }
-            for j in self.app.jobs.drain(..) {
-                self.runner.submit(j)
-            }
-            if let Ok(e) = self.rx.recv_timeout(Duration::from_millis(10)) {
-                self.app.take(e)
-            }
-        }
-    }
-    fn screen(&mut self) -> String {
-        let (w, h) = self.app.size;
-        let mut s = Screen::new(TestBackend::new(w, h)).unwrap();
-        s.draw(|f| draw(f, &mut self.app)).unwrap();
-        let b = s.backend().buffer();
-        (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
-    }
-    fn keys(&mut self, all: &str) {
-        for k in all.split(' ') {
-            self.app.press(Press::parse(&k.replace('_', " ")).unwrap());
-            // Hexcomb knows only after drawing what fits.
-            self.screen();
-        }
+            a.press(Key::Enter.into())
+        })
     }
     fn open(&mut self, path: &str) {
         self.app.open_file(path, None);
         self.app.max = Some(hexcomb_app::Area::Editor);
         self.until(path, |a| a.tab().unwrap().file().unwrap().table.as_ref().is_some_and(|t| !t.paper.lines.is_empty()));
-    }
-    fn note(&self) -> &str {
-        self.app.note.as_deref().unwrap_or("")
     }
     /// Opens a changed file from the Commit window.
     fn changes(&mut self, path: &str) {
@@ -160,6 +102,9 @@ fn a_database_opens_like_a_file() {
     assert!(matches!(d.app.mode, Mode::Record { .. }) && s.contains("trees, row 3") && s.contains("←→ other rows"), "{s}");
     d.keys("Left Left Left");
     assert!(d.screen().contains("trees, row 1"), "there is nothing before the first row");
+    d.keys("Esc");
+    d.app.run(Cmd::WholeRow);
+    assert!(matches!(d.app.mode, Mode::Record { .. }), "the menu leads there too");
     d.keys("Esc x");
     assert_eq!(d.note(), "Databases and spreadsheets can only be looked at here");
     // The list of what is in the file.
@@ -340,7 +285,6 @@ fn random_keys(part: u64) {
         }
         let (w, h) = if next(3) == 0 { (40, 14) } else { (200, 60) };
         d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
-        let mut s = Screen::new(TestBackend::new(d.app.size.0, d.app.size.1)).unwrap();
         for _ in 0..200 {
             if next(4) == 0 {
                 let m =
@@ -353,12 +297,8 @@ fn random_keys(part: u64) {
             d.app.quit = false;
             // Whatever would change the project waits for a yes that never comes.
             d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_)));
-            d.app.jobs.drain(..).for_each(|j| d.runner.submit(j));
-            while let Ok(e) = d.rx.try_recv() {
-                d.app.take(e)
-            }
-            s.draw(|f| draw(f, &mut d.app)).unwrap();
-            assert!(!s.backend().buffer().content().iter().any(|c| c.symbol().contains('\u{1b}')), "a value controls the terminal");
+            d.go_on();
+            assert!(!d.screen().contains('\u{1b}'), "a value controls the terminal");
         }
         if round % 3 == 0 {
             sql(&d.home.join("a.db"), &format!("insert into trees values ({}, 'new', {round}, null)", 100 + round))

@@ -2,30 +2,23 @@
 //!
 //! A small server takes the place of our releases. With `HEXCOMB_PACKS` set to a folder that `scripts/grammars.sh` has
 //! filled, the last test uses the real ones: `cargo test -p hexcomb-tui --test grammars -- --ignored`
+mod desk;
 mod server;
+use desk::{Desk, Folder, How, put};
 use server::Server;
 
 use hexcomb_app::{
     App, Body, Mode, Target,
     fetch::Shop,
-    git::real,
-    jobs::{Event, Runner},
-    keys::{Cmd, Key, Keymap, Press, Terminal},
+    keys::{Cmd, Key},
     text::{Class, Pack},
 };
-use hexcomb_tui::draw;
-use ratatui::{Terminal as Screen, backend::TestBackend};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     net::TcpListener,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
-        mpsc::{Receiver, channel},
-    },
-    thread,
+    sync::{Arc, atomic::Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
@@ -56,70 +49,19 @@ impl Shelf for Server {
     }
 }
 
-/// A folder with files, and Hexcomb working on it with its real threads.
-struct Desk {
-    top: PathBuf,
-    app: App,
-    runner: Runner,
-    rx: Receiver<Event>,
-}
-impl Drop for Desk {
-    fn drop(&mut self) {
-        for _ in 0..50 {
-            if fs::remove_dir_all(&self.top).is_ok() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
 const FARM: &str = "class Farm {\n    val age = 1\n    fun grow(by: Int) = by + age\n}\n";
 impl Desk {
+    /// A folder with files, but without Git.
     fn open(shop: Arc<Shop>, files: &[(&str, &str)]) -> Desk {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let top = std::env::temp_dir().join(format!("hexcomb-grammars-{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-        for (p, t) in files {
-            let p = top.join("project").join(p);
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, t).unwrap()
-        }
-        let top = real(&top).unwrap();
-        Desk::again(top, shop)
+        let top = Folder::new("grammars");
+        files.iter().for_each(|(p, t)| put(&top.join("project"), p, t));
+        Desk::again(&top, shop)
     }
-    fn again(top: PathBuf, shop: Arc<Shop>) -> Desk {
-        let home = top.join("project");
-        let term = Terminal { every_key: true, ..Terminal::default() };
-        let mut app = App::new(home.clone(), None, Some(top.join("notes")), term, Keymap::default());
-        app.size = (160, 40);
-        app.shop = shop;
-        let (tx, rx) = channel();
-        let runner = Runner::new(home, None, app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
-        Desk { top, app, runner, rx }
-    }
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let t = Instant::now();
-        while !done(&self.app) {
-            assert!(t.elapsed() < Duration::from_secs(40), "waited too long for {what}\n{}", self.screen());
-            for j in self.app.jobs.drain(..) {
-                self.runner.submit(j)
-            }
-            if let Ok(e) = self.rx.recv_timeout(Duration::from_millis(10)) {
-                self.app.take(e)
-            }
-        }
+    fn again(top: &Arc<Folder>, shop: Arc<Shop>) -> Desk {
+        Desk::at(top, &top.join("project"), How::Threads, |a| (a.size, a.shop) = ((160, 40), shop))
     }
     fn rest(&mut self) {
         self.until("everything", |a| a.jobs.is_empty() && a.names_ready && a.tasks.iter().all(|t| t.failed.is_some()));
-    }
-    fn screen(&mut self) -> String {
-        let (w, h) = self.app.size;
-        let mut s = Screen::new(TestBackend::new(w, h)).unwrap();
-        s.draw(|f| draw(f, &mut self.app)).unwrap();
-        let b = s.backend().buffer();
-        (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
-    }
-    fn note(&self) -> &str {
-        self.app.note.as_deref().unwrap_or("")
     }
     fn programs(&self) -> Vec<String> {
         let mut all: Vec<_> = fs::read_dir(self.app.grammars.folder().unwrap())
@@ -127,9 +69,6 @@ impl Desk {
             .unwrap_or_default();
         all.sort();
         all
-    }
-    fn key(&mut self, k: &str) {
-        self.app.press(Press::parse(k).unwrap())
     }
 }
 
@@ -175,13 +114,13 @@ fn a_grammar_comes_by_itself_and_only_once() {
     // This one isn't a program. Hexcomb gives up on it and shows the file as it is.
     d.app.open_file("a.rs", None);
     d.app.open_file("src/Farm.kt", None);
-    d.key("End");
+    d.keys("End");
     d.app.press(Key::Char('x').into());
     d.rest();
     assert!(d.screen().contains("class Farm {x"));
     let top = d.top.clone();
-    std::mem::forget(d);
-    let mut d = Desk::again(top, shop);
+    drop(d);
+    let mut d = Desk::again(&top, shop);
     d.rest();
     assert_eq!(s.asked.load(Relaxed), 1, "it stays for the next time");
 }
@@ -198,7 +137,7 @@ fn nothing_is_fetched_without_need_or_against_the_users_will() {
     d.rest();
     assert_eq!((s.asked.load(Relaxed), d.app.tasks.len()), (0, 0));
     d.app.open_file("a.kt", None);
-    d.key("Ctrl+B");
+    d.keys("Ctrl+B");
     assert!(d.note().contains("The grammar for Kotlin isn't here yet"), "{}", d.note());
     // Turning it on gets what the project needs, and the choice is remembered.
     d.app.run(Cmd::Downloads);
@@ -241,6 +180,47 @@ fn what_goes_wrong_is_said_once_and_can_be_tried_again() {
     assert_eq!((d.app.grammars.has(Pack::Kotlin), d.app.tasks.len()), (true, 0));
 }
 
+/// A helper can crash, for example because the computer has no memory left. What it didn't say must not count as “no errors”.
+#[test]
+#[cfg(unix)]
+fn a_review_asks_again_after_a_helper_crashed() {
+    use desk::{init, save};
+    use hexcomb_app::{
+        git::Repo,
+        jobs::{Bench, Event, Job},
+    };
+    use std::sync::{Mutex, atomic::AtomicBool};
+    let s = Server::start();
+    let shop = s.shop(&[s.offer(Pack::Kotlin, b"x", None)]);
+    let d = Desk::open(shop, &[("a.kt", "fun a() {}\n")]);
+    let (home, g) = (d.app.root.clone(), d.app.grammars.clone());
+    init(&home);
+    save(&home, "Start");
+    fs::write(home.join("a.kt"), "fun a() {\n").unwrap();
+    // It crashes once. After that, it finds one mistake in the new text and none in the old one.
+    let answer = |t: &str| format!("printf '\\{:03o}\\000\\000\\000%s' '{t}'", t.len());
+    let mistake = answer("[{\"line\":0,\"at\":{\"start\":8,\"end\":9},\"what\":\"Never closed\"}]");
+    let script = format!(
+        "#!/bin/sh\nd=$(dirname \"$0\")\n[ -e \"$d/crashed\" ] || {{ : >\"$d/crashed\"; exit 1; }}\nq=$(dd bs=1 count=4 2>/dev/null | od -An -tu1 | awk '{{print $1 + 256 * $2}}')\ncase $(dd bs=1 count=$q 2>/dev/null) in *'{{}}'*) {} ;; *) {mistake} ;; esac\n",
+        answer("[]")
+    );
+    let program = g.program(Pack::Kotlin).unwrap();
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let repo = Repo::open(&home).unwrap();
+    let mut b = Bench::new(home.clone(), Some(repo), g, d.app.toolbox.clone());
+    let mut look = || {
+        let out = Mutex::new(vec![]);
+        b.run(Job::Pulse { seen: 1, status: false, review: true }, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
+        let all = out.into_inner().unwrap();
+        all.into_iter().find_map(|e| if let Event::Review(Ok(r)) = e { Some(r.1[0].broken.get("a.kt").copied()) } else { None }).unwrap()
+    };
+    assert_eq!(look(), None, "it has just crashed");
+    assert_eq!((look(), look()), (Some(1), Some(1)), "the next look finds it");
+}
+
 #[test]
 fn without_a_connection_files_stay_plain() {
     let s = Server::start();
@@ -265,16 +245,12 @@ fn a_download_can_be_stopped() {
     d.until("the request", |_| s.asked.load(Relaxed) > 0);
     d.app.run(Cmd::Tasks);
     let i = d.app.tasks.iter().position(|t| t.name == "Getting Kotlin").unwrap();
-    (0..i).for_each(|_| d.key("Down"));
+    (0..i).for_each(|_| d.keys("Down"));
     d.app.press(Key::Char('x').into());
-    d.key("Esc");
+    d.keys("Esc");
     d.app.note = None;
     let t = Instant::now();
-    while t.elapsed() < Duration::from_millis(3500) {
-        if let Ok(e) = d.rx.recv_timeout(Duration::from_millis(50)) {
-            d.app.take(e)
-        }
-    }
+    d.until("a while", |_| t.elapsed() > Duration::from_millis(3500));
     assert_eq!((d.programs().len(), d.app.tasks.len(), d.note()), (0, 0, ""), "nothing is kept, and nothing is said");
     d.app.open_file("a.kt", None);
     d.rest();

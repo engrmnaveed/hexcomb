@@ -6,6 +6,7 @@ use crate::{
     leads::{self, Ask},
     paper::{Paper, Papers},
     tables::{self, Version},
+    tasks::Doing,
     tools::{Checked, Order, Toolbox},
 };
 use hexcomb_code::{Answer, Grammars, Item, Mistake, Place};
@@ -20,6 +21,7 @@ use hexcomb_tools::{Found, Tool};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    panic::{AssertUnwindSafe, Location, PanicHookInfo, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -310,6 +312,8 @@ pub enum Event {
     Used(u64, bool),
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
+    /// A job broke off that has no other way to say so, and what it was for if the user sees that.
+    Broke(Option<Doing>, String),
 }
 
 /// A file with conflicts, ready to be resolved.
@@ -330,7 +334,8 @@ pub struct Bench {
     known: Known,
 }
 
-type Known = HashMap<(PathBuf, String), (u64, Vec<Print>, usize)>;
+/// For a state of a file: its changes and how many syntax errors are new, or `None` if it is as it was at the start.
+type Known = HashMap<(PathBuf, String), (u64, Option<(Vec<Print>, usize)>)>;
 
 fn words<T>(r: hexcomb_git::Result<T>) -> Result<T, String> {
     r.map_err(|e| e.0)
@@ -393,7 +398,8 @@ impl Bench {
                         String::from_utf8(r.blob(id).ok()?).ok()
                     };
                     let old = if r.mistakes.is_empty() { None } else { before() };
-                    let new = leads::fresh(&g, old.as_deref(), &text, language, r.mistakes.clone());
+                    // Only what is surely new is called new.
+                    let new = leads::fresh(&g, old.as_deref(), &text, language, r.mistakes.clone()).unwrap_or_default();
                     let mistakes = r.mistakes.into_iter().map(|m| (!new.contains(&m), m)).map(|(old, m)| (m, old)).collect();
                     send(Event::Read { tab, version, items: r.items, mistakes })
                 }
@@ -464,7 +470,7 @@ impl Bench {
                 let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
                 send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
                 if let Some(l) = Language::of(&file.path) {
-                    let wrong = new_mistakes(&self.grammars, &sides[0], &sides[1], l);
+                    let wrong = new_mistakes(&self.grammars, &sides[0], &sides[1], l).unwrap_or_default();
                     let [a, b] = sides.map(|t| self.grammars.colour(&t, l));
                     send(Event::Painted(source, file.path, a, b, wrong))
                 }
@@ -562,14 +568,16 @@ impl Bench {
             problem: None,
         };
         let Some(base) = base else { return w };
+        let loose = tree.and_then(|t| repo.status(&t.path).ok());
+        w.loose = loose.as_ref().map_or(0, Vec::len);
         let files = match &folder {
-            Some(f) => repo.changed_since(f, base),
+            Some(f) => repo.changed_since(f, base, tip, loose.as_deref()),
             None => tip.map_or(Ok(vec![]), |t| repo.commit_files(t, Some(base))),
         };
         match files {
             Ok(files) => {
                 let at = folder.unwrap_or_default();
-                for f in files {
+                let state = |f: FileChange| {
                     let mut h = DefaultHasher::new();
                     (
                         f.old.map(|i| i.to_string()),
@@ -579,25 +587,39 @@ impl Bench {
                         f.new_mode,
                         if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
                         // Errors can be seen only when the grammar is there.
-                        Language::of(&f.path).is_some_and(|l| self.grammars.knows(l)),
+                        Language::of(&f.path).is_some_and(|l| self.grammars.works(l)),
                         self.grammars.has(Pack::Reader),
                     )
                         .hash(&mut h);
-                    let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
-                    let (p, wrong) = match self.known.get(&key) {
-                        Some((k, p, wrong)) if *k == now => (p.clone(), *wrong),
-                        _ => {
+                    ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish(), f)
+                };
+                let files: Vec<_> = files.into_iter().map(state).collect();
+                let is_news = |(key, now, _): &&(_, u64, _)| self.known.get(key).is_none_or(|k| k.0 != *now);
+                let news: Vec<&FileChange> = files.iter().filter(is_news).map(|f| &f.2).collect();
+                let back = repo.back_again(&at, &news, loose.as_deref().unwrap_or_default());
+                for (key, now, f) in files {
+                    let known = self.known.get(&key).filter(|k| k.0 == now).map(|k| k.1.clone());
+                    let (p, wrong) = match known.or_else(|| back.contains(&f.path).then_some(None)) {
+                        Some(None) => {
+                            used.insert(key, (now, None));
+                            continue;
+                        }
+                        Some(Some((p, wrong))) => (p, Some(wrong)),
+                        None => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
                             let c = compare(repo, &self.grammars, &source, &f, stop);
-                            let wrong =
-                                Language::of(&f.path).map_or(0, |l| new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l).len());
+                            let known = Language::of(&f.path).filter(|l| self.grammars.works(*l));
+                            let wrong = known.map_or(Some(0), |l| Some(new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l)?.len()));
                             (c.prints, wrong)
                         }
                     };
-                    if wrong > 0 {
-                        w.broken.insert(f.path.clone(), wrong);
+                    if let Some(n) = wrong.filter(|n| *n > 0) {
+                        w.broken.insert(f.path.clone(), n);
                     }
-                    used.insert(key, (now, p.clone(), wrong));
+                    // Where nobody could say what is wrong, the next look asks again.
+                    if let Some(n) = wrong {
+                        used.insert(key, (now, Some((p.clone(), n))));
+                    }
                     w.files.push((f, p));
                 }
             }
@@ -607,9 +629,6 @@ impl Bench {
             && t != base
         {
             w.commits = repo.distance(base, t)
-        }
-        if let Some(t) = tree {
-            w.loose = repo.status(&t.path).map_or(0, |s| s.len())
         }
         w
     }
@@ -651,10 +670,9 @@ fn targets(refs: &[Ref], into: &Option<String>) -> Vec<Id> {
     here.into_iter().chain(there).map(|r| r.target).collect()
 }
 
-/// The syntax errors in the new version that the old one didn't have.
-fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Vec<Mistake> {
-    let m = g.mistakes(new, language);
-    if m.is_empty() { m } else { leads::fresh(g, Some(old), new, language, m) }
+/// The syntax errors in the new version that the old one didn't have. `None` if nobody can say that now.
+fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Option<Vec<Mistake>> {
+    leads::fresh(g, Some(old), new, language, g.mistakes(new, language)?)
 }
 
 /// Puts the two versions of a file side by side.
@@ -1026,6 +1044,90 @@ fn replaces(j: &Job) -> Option<u8> {
     }
 }
 
+/// What tells the app that a job broke off, so that nothing waits for its answer forever.
+fn without_answer(job: &Job) -> Box<dyn FnOnce(String) -> Vec<Event>> {
+    match job {
+        Job::History => Box::new(|why| vec![Event::History(Err(why))]),
+        Job::Pulse { review, .. } => {
+            let review = *review;
+            Box::new(move |why| review.then_some(Event::Review(Err(why))).into_iter().chain([Event::Pulsed { millis: 0 }]).collect())
+        }
+        Job::Search(_, f) => {
+            let f = f.clone();
+            Box::new(|why| vec![Event::Found(f, Err(why))])
+        }
+        Job::Details { id, .. } => {
+            let id = *id;
+            Box::new(move |why| vec![Event::Details(id, Err(why))])
+        }
+        Job::Compare { source, file } => {
+            let (source, file) = (source.clone(), file.clone());
+            Box::new(|why| vec![Event::Compared(source, file, Box::new(Compared { why: Some(why), ..Compared::default() }))])
+        }
+        Job::Merge { path, stages } => {
+            let (path, stages) = (path.clone(), *stages);
+            Box::new(move |why| vec![Event::Merge(path, stages, Box::new(Err(why)))])
+        }
+        Job::Find { run, .. } => {
+            let run = *run;
+            Box::new(move |why| vec![Event::Searched(run, Err(why))])
+        }
+        Job::Tables { tab, .. } => {
+            let tab = *tab;
+            Box::new(move |why| vec![Event::Tables(tab, Box::new(Err(why)))])
+        }
+        Job::Ask(a) => {
+            let (run, usages) = (a.run, a.usages);
+            Box::new(move |why| {
+                if usages {
+                    vec![Event::Used(run, false), Event::Broke(None, why)]
+                } else {
+                    vec![Event::Answered(run, String::new(), Answer::Nowhere(why))]
+                }
+            })
+        }
+        Job::Fetch { pack, .. } => {
+            let pack = *pack;
+            Box::new(move |why| vec![Event::Fetched(pack, Err(why))])
+        }
+        Job::Tool(Order::Get(t, _)) => {
+            let t = *t;
+            Box::new(move |why| vec![Event::Got(t, Err(why))])
+        }
+        Job::Tool(Order::Start(t, root, _)) => {
+            let (t, root) = (*t, root.clone());
+            Box::new(move |why| vec![Event::Started(t, root, Err(why))])
+        }
+        Job::Tool(Order::Check(c)) => {
+            let t = c.tool;
+            Box::new(move |why| vec![Event::Lost(t, why)])
+        }
+        Job::Connect(_, all) => {
+            let all: Vec<Host> = all.iter().map(|f| f.host).collect();
+            Box::new(|why| vec![Event::Connected(all.into_iter().map(|h| (h, Err(why.clone()))).collect())])
+        }
+        Job::Act(act) => {
+            let act = act.clone();
+            Box::new(|why| vec![Event::Done(act, Err(why))])
+        }
+        Job::Files => Box::new(|why| vec![Event::Broke(Some(Doing::Files), why)]),
+        Job::Ignored | Job::Colour { .. } | Job::Hosts(..) | Job::Tool(Order::Seek(_) | Order::Stop(_)) => {
+            Box::new(|why| vec![Event::Broke(None, why)])
+        }
+    }
+}
+
+/// Where something broke off. A job can have helping threads, and then the first place is the one that matters.
+static BROKE_AT: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Notes where a job broke off, for the message about it. Only the hook for panics is told.
+pub fn broke_off(p: &PanicHookInfo) {
+    let place = |l: &Location| Some(format!("{}:{}", Path::new(l.file()).file_name()?.to_str()?, l.line()));
+    if let (Some(at), Ok(mut all)) = (p.location().and_then(place), BROKE_AT.lock()) {
+        all.push(at)
+    }
+}
+
 impl Runner {
     pub fn new(
         root: PathBuf,
@@ -1036,10 +1138,23 @@ impl Runner {
     ) -> Self {
         let lanes: Vec<Arc<Lane>> = (0..LANES).map(|_| Arc::default()).collect();
         for l in &lanes {
-            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone(), grammars.clone(), toolbox.clone()));
+            let (l, send) = (l.clone(), send.clone());
+            let (root, repo, grammars, toolbox) = (root.clone(), repo.clone(), grammars.clone(), toolbox.clone());
             std::thread::spawn(move || {
+                let fresh = || Bench::new(root.clone(), repo.clone(), grammars.clone(), toolbox.clone());
+                let mut bench = fresh();
                 while let Some((job, stop)) = l.next() {
-                    bench.run(job, &stop, &send)
+                    let sorry = without_answer(&job);
+                    // A mistake in one job must not end all the others that would come after it on this thread.
+                    if catch_unwind(AssertUnwindSafe(|| bench.run(job, &stop, &send))).is_err() {
+                        // What it remembered may be half done.
+                        bench = fresh();
+                        let all = BROKE_AT.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default();
+                        let at = all.first().map_or(String::new(), |at| format!(" ({at})"));
+                        sorry(format!("This broke off because of a mistake in Hexcomb{at}. Everything else goes on"))
+                            .into_iter()
+                            .for_each(&send)
+                    }
                 }
             });
         }

@@ -51,6 +51,10 @@ function Install-Hexcomb {
     function Write-Note([string]$Text) {
         if ($rich) { $state.Notes += $Text } else { Write-Host "Note: $Text" }
     }
+    function Write-Notes {
+        foreach ($n in $state.Notes) { Write-Host "`n  ! " -ForegroundColor Yellow -NoNewline; Write-Host $n -NoNewline }
+        Write-Host $(if ($state.Notes) { "`n" })
+    }
     function Write-Progress-Line([int]$Turn, [long]$Now, [long]$Whole) {
         $label = "Downloading Hexcomb$(if ($state.Named) { ' ' + $state.Named })"
         $size = if ($Whole -gt 0) { '{0:0.0} of {1:0.0} MB' -f ($Now / 1e6), ($Whole / 1e6) } else { '{0:0.0} MB' -f ($Now / 1e6) }
@@ -140,18 +144,34 @@ function Install-Hexcomb {
             [Environment]::SetEnvironmentVariable('HexcombInstaller', $null, 'User')
         }
 
-        if ($Uninstall) {
-            if ($ours) { Remove-Item $short }
-            if (Test-Path $exe) {
-                # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
-                try { if (((& $exe --help) -join ' ') -match '--disconnect') { & $exe --disconnect } } catch { }
-                Remove-Item $exe
-                Write-Done "Removed Hexcomb from $To" '' "Removed $exe"
-                if (-not (Get-ChildItem $To -Force)) { Remove-Item $To }
+        # A program that is running can't be removed or replaced, but it can be moved. These are the ones from before.
+        function New-OldName([string]$In) { Join-Path $In "hexcomb.old-$([guid]::NewGuid())" }
+        function Get-Old([string]$In) { @(Get-ChildItem $In -Filter 'hexcomb.old-*' -Force -ErrorAction SilentlyContinue) }
+        $aside = [IO.Path]::GetTempPath()
+        Get-Old $aside | Remove-Item -Force -ErrorAction SilentlyContinue
+        function Remove-Program([string]$File) {
+            try { Remove-Item $File -Force }
+            catch {
+                # Moving works only within a drive.
+                if ([IO.Path]::GetPathRoot($File) -eq [IO.Path]::GetPathRoot($aside)) { Move-Item $File (New-OldName $aside) }
+                else { Move-Item $File (New-OldName $To) }
             }
+        }
+
+        if ($Uninstall) {
+            $there = Test-Path $exe
+            # Its plugin for Claude and Codex is of no use without it. If they don't answer, that is no reason to stop.
+            if ($there) { try { if (((& $exe --help) -join ' ') -match '--disconnect') { & $exe --disconnect } } catch { } }
+            $all = @($exe | Where-Object { $there }) + @($short | Where-Object { $ours }) + @(Get-Old $To | ForEach-Object { $_.FullName })
+            foreach ($f in $all) { $state.Changed = $true; Remove-Program $f }
+            if ($there) { Write-Done "Removed Hexcomb from $To" '' "Removed $exe" }
+            elseif ($all) { Write-Done "Removed what was left of Hexcomb in $To" '' "Removed what was left of Hexcomb in $To" }
             else { Write-Done "Hexcomb is not in $To" '' "Hexcomb is not in $To" }
+            if (Get-Old $To) { Write-Note "Hexcomb is still running. When it has ended, you can delete $To" }
+            elseif ((Test-Path $To) -and -not (Get-ChildItem $To -Force)) { Remove-Item $To -ErrorAction SilentlyContinue }
             $path = Read-Path
-            if (($path -split ';') -contains $To -and (Test-Path $To) -and (Get-ChildItem $To -Force)) {
+            $others = (Test-Path $To) -and (Get-ChildItem $To -Force | Where-Object { $_.Name -notlike 'hexcomb.old-*' })
+            if (($path -split ';') -contains $To -and $others) {
                 Write-Done 'Left the folder on your PATH' 'other programs are in it' "Left $To on your PATH, because other programs are in it"
             }
             elseif (($path -split ';') -contains $To) {
@@ -165,14 +185,15 @@ function Install-Hexcomb {
             foreach ($part in 'grammars', 'tools') {
                 $folder = Join-Path $notes $part
                 if (Test-Path $folder) {
-                    Remove-Item $folder -Recurse -Force
-                    Write-Done "Removed the $part it had downloaded" '' "Removed the $part in $notes"
+                    Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+                    if (Test-Path $folder) { Write-Note "Some of the $part are still in use. Close Hexcomb, and run this again to remove the rest." }
+                    else { Write-Done "Removed the $part it had downloaded" '' "Removed the $part in $notes" }
                 }
             }
             if ($rich) {
                 Write-Host "`n  Hexcomb is gone. Thank you for trying it."
                 if (Test-Path $notes) { Write-Host "  Your review marks and comments are still in $notes" }
-                Write-Host
+                Write-Notes
             }
             elseif (Test-Path $notes) { Write-Host "Your review marks and comments are still in $notes" }
             return
@@ -216,14 +237,28 @@ function Install-Hexcomb {
             Write-Done 'Checked that nothing is missing or damaged'
 
             New-Item -ItemType Directory $To -Force | Out-Null
-            # Windows can't replace a program that is running, but it can move it aside.
-            $state.Changed = $true
-            Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
-            foreach ($f in @($exe) + @($short | Where-Object { $ours })) {
-                if (Test-Path $f) { Move-Item $f (Join-Path $To "hexcomb.old-$([guid]::NewGuid())") }
+            Get-Old $To | Remove-Item -Force -ErrorAction SilentlyContinue
+            # First the new program is there as a whole, under another name. Whatever goes wrong until then, the one from before stays.
+            $fresh = Join-Path $To "hexcomb.new-$([guid]::NewGuid())"
+            $moved = @{}
+            try {
+                Copy-Item $new $fresh
+                foreach ($f in @($exe) + @($short | Where-Object { $ours })) {
+                    if (Test-Path $f) { $name = New-OldName $To; Move-Item $f $name; $moved[$f] = $name }
+                }
+                # A virus scanner may hold a new program for a moment.
+                for ($try = 1; -not (Test-Path $exe); $try++) {
+                    try { Move-Item $fresh $exe } catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 300 }
+                }
             }
-            Copy-Item $new $exe
-            Get-ChildItem $To -Filter 'hexcomb.old-*' | Remove-Item -ErrorAction SilentlyContinue
+            catch {
+                foreach ($f in $moved.Keys) { Move-Item $moved[$f] $f -ErrorAction SilentlyContinue }
+                Remove-Item $fresh -Force -ErrorAction SilentlyContinue
+                if (-not (Get-ChildItem $To -Force)) { Remove-Item $To -ErrorAction SilentlyContinue }
+                throw
+            }
+            $state.Changed = $true
+            Get-Old $To | Remove-Item -Force -ErrorAction SilentlyContinue
             $number = ($is -split ' ')[1]
             if (-not $was) { Write-Done "Installed in $To" '' "Installed $is in $To" }
             elseif ($was -eq $number) { Write-Done "Put version $number in place again" 'you had it already' "Installed $is in $To" }
@@ -269,8 +304,7 @@ function Install-Hexcomb {
         $page = 'https://github.com/engrmnaveed/hexcomb'
         if (-not $was) { Write-Host '  Keys and guide: ' -ForegroundColor DarkGray -NoNewline; Write-Host $page }
         elseif ($was -ne $number) { Write-Host '  What is new: ' -ForegroundColor DarkGray -NoNewline; Write-Host "$page/releases/tag/v$number" }
-        foreach ($n in $state.Notes) { Write-Host "`n  ! " -ForegroundColor Yellow -NoNewline; Write-Host $n -NoNewline }
-        Write-Host $(if ($state.Notes) { "`n" })
+        Write-Notes
         $state.Ready = $exe
     }
 
@@ -283,9 +317,10 @@ function Install-Hexcomb {
     try { Invoke-Install }
     catch {
         $why = "$_"
-        if (-not $rich -or $forced) { throw "Hexcomb was not installed: $why" }
+        $not = if (-not $Uninstall) { 'not installed' } elseif ($state.Changed) { 'not removed completely' } else { 'not removed' }
+        if (-not $rich -or $forced) { throw "Hexcomb was ${not}: $why" }
         Clear-Line
-        Write-Host "  $($sign.Bad) Hexcomb was not installed" -ForegroundColor Red
+        Write-Host "  $($sign.Bad) Hexcomb was $not" -ForegroundColor Red
         Write-Host "    $($why.Substring(0, 1).ToUpper())$($why.Substring(1))"
         if (-not $state.Changed) { Write-Host '    Nothing on your computer was changed.' -ForegroundColor DarkGray }
         Write-Host

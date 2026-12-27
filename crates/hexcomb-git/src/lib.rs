@@ -115,7 +115,13 @@ fn ordinary(p: &str) -> Option<String> {
 impl Repo {
     /// Finds the repository that contains a folder. Opening it runs nothing from it.
     pub fn open(folder: &Path) -> Result<Self> {
-        let repo = gix::discover(folder).map_err(oops)?;
+        // Git's variables, which a hook would hand on, are about another folder than the one that is asked for. `run.rs` leaves them
+        // out as well.
+        let own = |mut o: gix::open::Options, _| {
+            (o.permissions.env.git_prefix, o.permissions.env.objects) = (gix::sec::Permission::Deny, gix::sec::Permission::Deny);
+            o
+        };
+        let repo = gix::ThreadSafeRepository::discover_opts(folder, Default::default(), own).map_err(oops)?.to_thread_local();
         let root = repo.workdir().ok_or_else(|| Error("This repository has no working files to show".into()))?;
         let full = |p: &Path| real(p).unwrap_or_else(|_| p.to_path_buf());
         Ok(Repo {

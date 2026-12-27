@@ -139,7 +139,7 @@ impl Pack {
     }
     /// The name of its program. Grammars are kept in a folder for their version, and the reader has its version in its name.
     pub fn file(self) -> &'static str {
-        if self == Pack::Reader { "reader-1" } else { self.id() }
+        if self == Pack::Reader { "reader-2" } else { self.id() }
     }
     pub fn name(self) -> &'static str {
         match self {

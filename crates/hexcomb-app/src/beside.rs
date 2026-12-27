@@ -52,6 +52,9 @@ fn open(folder: &Path, state: Option<PathBuf>) -> Result<(App, Bench, Repo), Str
 pub fn status(folder: &Path, state: Option<PathBuf>) -> Result<Status, String> {
     let (app, mut bench, repo) = open(folder, state)?;
     let w = bench.work_here(&repo)?;
+    if let Some(p) = w.problem {
+        return Err(p);
+    }
     let (changes, to_review) = app.work_todo(&w);
     let print = w.files.iter().flat_map(|f| &f.1).fold(0u64, |n, p| n.rotate_left(7) ^ p.short());
     let (comments, text) = app.notes.for_agent(&w.branch, true).unwrap_or_default();

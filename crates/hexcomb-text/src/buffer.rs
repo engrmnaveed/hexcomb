@@ -381,7 +381,8 @@ impl Buffer {
         let (a, b) = self.touched();
         let used: Vec<&String> = self.lines[a..=b].iter().filter(|l| !l.trim().is_empty()).collect();
         let on = !used.is_empty() && used.iter().all(|l| l.trim_start().starts_with(mark));
-        let depth = used.iter().map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+        // Other kinds of spaces take more bytes, so what is common to all lines could end in the middle of one.
+        let depth = used.iter().map(|l| l.len() - l.trim_start_matches([' ', '\t']).len()).min().unwrap_or(0);
         self.rewrite(a, b, |l| {
             if l.trim().is_empty() {
                 l.to_string()
@@ -629,6 +630,13 @@ mod tests {
         assert_eq!(b.text(), "fn a() {\none\n\ntwo");
         while b.undo() {}
         assert_eq!(b.text(), "fn a() {\n    one\n\n    two\n}");
+        // Text from a web page often has other spaces than ours, which take more than one byte.
+        let mut b = Buffer::new("\u{a0}one\n  two\n\u{3000}\u{3000}three");
+        b.select_all();
+        b.toggle_comment("//");
+        assert_eq!(b.text(), "// \u{a0}one\n//   two\n// \u{3000}\u{3000}three");
+        b.toggle_comment("//");
+        assert_eq!(b.text(), "\u{a0}one\n  two\n\u{3000}\u{3000}three");
     }
 
     #[test]

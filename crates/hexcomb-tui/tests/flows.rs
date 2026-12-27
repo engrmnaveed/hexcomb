@@ -1,224 +1,28 @@
 //! Whole pieces of work, from keys and clicks to results, in real Git repositories.
+mod desk;
+mod orchard;
+use desk::{Desk, command, git, init, put, save, start};
+use orchard::{OURS, TREE};
+
 use hexcomb_app::{
-    App, Area, Body, DiffLine, Edge, Effect, Left, MergeLine, MergeView, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick,
-    beside,
+    App, Area, Body, DiffLine, Edge, Effect, Left, MergeLine, Mode, Mouse, NONE, Pane, ReviewRow, Root, Spot, Target, Tick, beside,
     diff::Side,
     git::Repo,
-    jobs::{Bench, Event, Runner},
-    keys::{Cmd, Key, Keymap, Press, Terminal},
+    jobs::{Event, Runner},
+    keys::{Cmd, Key, Press, Terminal},
     menu,
 };
-use hexcomb_tui::{State, draw};
-use ratatui::{Terminal as Screen, backend::TestBackend};
+use hexcomb_tui::State;
 use std::{
+    cell::Cell,
     collections::HashSet,
     fs,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::channel,
-    },
+    path::Path,
+    sync::{Mutex, mpsc::channel},
     time::{Duration, Instant},
 };
 
 const ARROWS: [Key; 4] = [Key::Up, Key::Down, Key::Left, Key::Right];
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-/// A project, a place for Hexcomb's notes, and the app working on them. Removed when the test ends.
-struct Desk {
-    top: PathBuf,
-    home: PathBuf,
-    app: App,
-    bench: Bench,
-}
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.top);
-    }
-}
-
-const TREE: &str = "use std::fs;\n\nfn one() {\n    plant(1);\n}\n\nfn two() {\n    plant(2);\n}\n\nfn three() {\n    plant(3);\n}\n";
-
-impl Desk {
-    /// `main` plus two agents in folders of their own. The first one changed two places in one file and added another.
-    fn new() -> Desk {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let top = std::env::temp_dir().join(format!("hexcomb-flow-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let home = top.join("project");
-        fs::create_dir_all(&home).unwrap();
-        let home = hexcomb_app::git::real(&home).unwrap();
-        let top = home.parent().unwrap().to_path_buf();
-        git(&home, &["init", "-q", "-b", "main"]);
-        for (k, v) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
-            git(&home, &["config", k, v]);
-        }
-        put(&home, "src/tree.rs", TREE);
-        put(&home, "README.md", "# Trees\n");
-        put(&home, ".gitignore", "/build\n");
-        put(&home, "build/x", "x");
-        save(&home, "Start");
-        for (name, branch) in [("a", "agent/a"), ("b", "agent/b")] {
-            git(&home, &["worktree", "add", "-q", "-b", branch, top.join(name).to_str().unwrap()]);
-        }
-        put(&top.join("a"), "src/tree.rs", &TREE.replace("plant(1)", "plant(10)").replace("plant(3)", "plant(30)"));
-        put(&top.join("a"), "src/new.rs", "fn new() {}\n");
-        save(&top.join("a"), "Plant more");
-        put(&top.join("b"), "README.md", "# Many trees\n");
-        put(&home, "log.txt", "one\n");
-        save(&home, "Add a log");
-        Desk::open(top, home, true)
-    }
-    fn open(top: PathBuf, home: PathBuf, trust: bool) -> Desk {
-        let repo = Repo::open(&home).unwrap();
-        let mut app = App::new(
-            home.clone(),
-            Some(repo.clone()),
-            Some(top.join("notes")),
-            Terminal { every_key: true, ..Terminal::default() },
-            Keymap::default(),
-        );
-        app.size = (200, 56);
-        let mut d = Desk { bench: Bench::new(home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone()), top, home, app };
-        if trust && d.app.dialog.is_some() {
-            d.keys("Enter")
-        }
-        d.settle();
-        d
-    }
-    fn agent(&self, name: &str) -> PathBuf {
-        self.top.join(name)
-    }
-    /// Hexcomb started by an agent's program, in that agent's folder. It shares the notes, but the project stays `of`'s to remove.
-    fn beside(of: &Desk, name: &str, who: Option<&str>) -> Desk {
-        let mut d = Desk::open(of.top.clone(), of.agent(name), true);
-        let (home, repo) = (d.home.clone(), Repo::open(&d.home).unwrap());
-        d.app =
-            App::new(home, Some(repo), Some(of.top.join("notes")), Terminal { every_key: true, ..Terminal::default() }, Keymap::default());
-        d.app.size = (200, 56);
-        d.app.start_with_review(who);
-        d.settle();
-        d.top = of.top.join("nothing to remove");
-        d
-    }
-    fn settle(&mut self) {
-        loop {
-            if self.app.jobs.is_empty() {
-                if self.app.next_tick() > Instant::now() {
-                    return;
-                }
-                self.app.tick();
-                if self.app.jobs.is_empty() {
-                    return;
-                }
-            }
-            for j in std::mem::take(&mut self.app.jobs) {
-                let out = Mutex::new(vec![]);
-                self.bench.run(j, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
-                out.into_inner().unwrap().into_iter().for_each(|e| self.app.take(e))
-            }
-        }
-    }
-    fn press(&mut self, p: Press) {
-        self.app.press(p);
-        self.settle()
-    }
-    /// Presses keys written as in the menus, separated by spaces.
-    fn keys(&mut self, all: &str) {
-        for k in all.split(' ') {
-            self.press(Press::parse(k).unwrap_or_else(|| panic!("no key called {k}")))
-        }
-    }
-    fn write(&mut self, t: &str) {
-        for c in t.chars() {
-            self.press(Key::Char(c).into())
-        }
-    }
-    /// Looks for changes made outside, without waiting for the clock.
-    fn look(&mut self) {
-        self.app.run(Cmd::Reload);
-        self.app.tick();
-        self.settle()
-    }
-    fn left(&self, branch: &str) -> usize {
-        let w = self.app.review.works.iter().find(|w| w.branch == branch).unwrap_or_else(|| panic!("no work on {branch}"));
-        self.app.work_todo(w).1
-    }
-    fn choose_work(&mut self, branch: &str) {
-        self.app.go(Pane::Review);
-        let i = self
-            .app
-            .review
-            .rows
-            .iter()
-            .position(|r| matches!(r, ReviewRow::Work(w) if self.app.review.works[*w].branch == branch))
-            .unwrap();
-        self.app.review.list.sel = i
-    }
-    fn note(&self) -> &str {
-        self.app.note.as_deref().unwrap_or("")
-    }
-    fn asked(&self) -> String {
-        self.app.dialog.as_ref().map_or(String::new(), |d| format!("{}\n{}", d.title, d.body.join("\n")))
-    }
-    fn screen(&mut self) -> String {
-        let (w, h) = self.app.size;
-        let mut s = Screen::new(TestBackend::new(w, h)).unwrap();
-        s.draw(|f| draw(f, &mut self.app)).unwrap();
-        let b = s.backend().buffer();
-        (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
-    }
-}
-// ---- The mouse ---------------------------------------------------------------------------------------------------------
-impl Desk {
-    /// Where something is on screen right now.
-    fn find(&mut self, t: Target) -> hexcomb_app::Rect {
-        self.screen();
-        self.app.pointer.place(t).unwrap_or_else(|| panic!("{t:?} is not on screen"))
-    }
-    fn mouse(&mut self, m: Mouse, x: u16, y: u16) {
-        self.app.mouse(m, x, y, false);
-        self.settle()
-    }
-    fn click(&mut self, t: Target) {
-        let r = self.find(t);
-        self.mouse(Mouse::Press, r.x, r.y);
-        self.mouse(Mouse::Release, r.x, r.y)
-    }
-    /// Background work waits until after the second click, so a busy computer can't pull the two apart.
-    fn twice(&mut self, t: Target) {
-        for _ in 0..2 {
-            let r = self.find(t);
-            self.app.mouse(Mouse::Press, r.x, r.y, false);
-            self.app.mouse(Mouse::Release, r.x, r.y, false)
-        }
-        self.settle()
-    }
-    fn button(&mut self, name: &str) {
-        let i = self.app.dialog.as_ref().unwrap().buttons.iter().position(|b| b.0 == name).unwrap_or_else(|| panic!("no button {name}"));
-        self.click(Target::Button(i))
-    }
-    /// Chooses an item in the open menu.
-    fn item(&mut self, c: Cmd) {
-        let Mode::Menu { root, path } = &self.app.mode else { panic!("no menu is open") };
-        let i = menu::level(root.items(), path).iter().position(|i| matches!(i, menu::Item::Run(x) if *x == c)).unwrap();
-        let depth = path.len();
-        self.click(Target::Item(depth, i))
-    }
-    fn work_row(&self, branch: &str) -> usize {
-        let r = &self.app.review;
-        r.rows.iter().position(|x| matches!(x, ReviewRow::Work(w) if r.works[*w].branch == branch)).unwrap()
-    }
-    fn text_at(&mut self, r: hexcomb_app::Rect) -> String {
-        self.screen().lines().nth(r.y as usize).unwrap().chars().skip(r.x as usize).take(r.w as usize).collect()
-    }
-}
 
 #[test]
 fn review_and_merge_with_the_mouse_alone() {
@@ -357,9 +161,7 @@ fn every_border_can_be_dragged_and_stays_there() {
         assert_eq!(all.len(), 7, "every window is still there: {all:?}");
     }
     let before = d.app.layout();
-    let (top, home) = (d.top.clone(), d.home.clone());
-    std::mem::forget(d);
-    let mut d = Desk::open(top, home, false);
+    let mut d = d.again();
     d.keys("Alt+0");
     assert_eq!(d.app.layout(), before, "sizes are remembered");
     d.keys("Shift+F12");
@@ -530,19 +332,7 @@ fn windows_tabs_and_menus_answer_to_clicks() {
 
     d.app.run(Cmd::Mouse);
     assert!(!d.app.mouse && !d.screen().contains('×'));
-    let (top, home) = (d.top.clone(), d.home.clone());
-    std::mem::forget(d);
-    assert!(!Desk::open(top, home, false).app.mouse, "the choice is remembered");
-}
-
-fn put(d: &Path, path: &str, text: &str) {
-    let p = d.join(path);
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(p, text).unwrap()
-}
-fn save(d: &Path, message: &str) {
-    git(d, &["add", "-A"]);
-    git(d, &["commit", "-qm", message]);
+    assert!(!d.again().app.mouse, "the choice is remembered");
 }
 
 // ---- Moving around -----------------------------------------------------------------------------------------------------
@@ -699,11 +489,9 @@ fn review_goes_change_by_change_and_only_edits_come_back() {
     d.look();
     assert_eq!(d.left("agent/a"), 2, "the new first line and the edited place, but not the one that only moved");
     // Marks survive closing Hexcomb.
-    let (top, home) = (d.top.clone(), d.home.clone());
-    let again = Desk::open(top, home, false);
+    let again = d.again();
     assert!(again.app.dialog.is_none(), "trust is remembered");
     assert_eq!(again.left("agent/a"), 2);
-    std::mem::forget(again)
 }
 
 #[test]
@@ -790,6 +578,10 @@ fn a_program_beside_hexcomb_learns_what_waits_and_takes_the_comments_once() {
     let now = status(&d);
     assert_ne!(now.print, s.print, "another change is news");
     assert!(beside::status(&d.top, None).is_err(), "no Git project, no answer");
+    // A comparison that Git refuses is not the same as no changes.
+    git(&d.home, &["config", "diff.renameLimit", "many"]);
+    let no = beside::status(&d.agent("a"), Some(d.top.join("notes"))).unwrap_err();
+    assert!(no.contains("many"), "{no}");
 }
 
 #[test]
@@ -949,8 +741,7 @@ fn the_plugin_is_offered_once_and_only_added_after_a_yes() {
     assert!(d.app.dialog.is_none(), "nobody is asked twice");
     // Not even after Hexcomb was started again. In the menu, it is there at any time.
     let first = d;
-    let mut d = Desk::open(first.top.clone(), first.home.clone(), true);
-    d.top = first.top.join("nothing to remove");
+    let mut d = first.again();
     std::thread::sleep(Duration::from_millis(2100));
     start(&mut d);
     assert!(d.app.dialog.is_none());
@@ -1112,39 +903,6 @@ fn merging_warns_first_and_refuses_conflicts() {
 
 // ---- Resolving conflicts -----------------------------------------------------------------------------------------------
 
-const OURS: &str = "use std::fs;\n\nfn one() {\n    plant(11);\n}\n\nfn two() {\n    plant(2);\n}\n\nfn three() {\n    plant(33);\n}\n";
-
-impl Desk {
-    /// `agent/a` and `main` both changed `one` and `three` in the same file, and both added `notes.md`.
-    fn torn() -> Desk {
-        let mut d = Desk::new();
-        put(&d.agent("a"), "notes.md", "theirs\n");
-        save(&d.agent("a"), "Notes");
-        put(&d.home, "src/tree.rs", OURS);
-        put(&d.home, "notes.md", "ours\n");
-        save(&d.home, "Plant differently");
-        d.look();
-        d
-    }
-    /// Merges `agent/a` as far as the first conflict.
-    fn start_merge(&mut self) {
-        self.choose_work("agent/a");
-        self.app.run(Cmd::MergeReviewed);
-        self.settle();
-        assert!(self.asked().contains("notes.md") && self.asked().contains("src/tree.rs"), "{}", self.asked());
-        let i = self.app.dialog.as_ref().unwrap().buttons.iter().position(|b| b.0 == "Merge and Resolve").unwrap();
-        self.app.dialog.as_mut().unwrap().at = i;
-        self.keys("Enter");
-        assert!(self.app.dialog.is_none(), "{}", self.asked())
-    }
-    fn merge(&self) -> &MergeView {
-        self.app.tab().and_then(|t| t.merge()).unwrap_or_else(|| panic!("no merge window: {} {:?}", self.asked(), self.app.note))
-    }
-    fn on_disk(&self, f: &str) -> String {
-        fs::read_to_string(self.home.join(f)).unwrap()
-    }
-}
-
 #[test]
 fn conflicts_are_resolved_with_single_keys() {
     let mut d = Desk::torn();
@@ -1260,11 +1018,7 @@ fn an_old_answer_does_not_lead_back_to_a_resolved_file() {
     let mut d = Desk::torn();
     // Does only what the user asked for, and then lets an older answer in.
     let act = |d: &mut Desk, old: Vec<Event>| {
-        for j in std::mem::take(&mut d.app.jobs) {
-            let out = Mutex::new(vec![]);
-            d.bench.run(j, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
-            out.into_inner().unwrap().into_iter().for_each(|e| d.app.take(e))
-        }
+        d.work();
         old.into_iter().for_each(|e| d.app.take(e));
         d.settle()
     };
@@ -1287,7 +1041,7 @@ fn an_old_answer_does_not_lead_back_to_a_resolved_file() {
 #[test]
 fn a_merge_started_elsewhere_is_picked_up_and_handwork_is_kept() {
     let mut d = Desk::torn();
-    let _ = Command::new("git").arg("-C").arg(&d.home).args(["merge", "-q", "agent/a"]).output();
+    let _ = command(&d.home).args(["merge", "-q", "agent/a"]).output();
     let by_hand = d.on_disk("src/tree.rs").replace("use std::fs;", "use std::fs; // looked at by hand");
     put(&d.home, "src/tree.rs", &by_hand);
     put(&d.home, "notes.md", "settled\n");
@@ -1441,7 +1195,7 @@ fn your_own_commit_comes_first_when_an_agent_commits_in_the_same_second() {
     let mut d = Desk::new();
     let same = format!("@{} +0000", git(&d.home, &["show", "-s", "--format=%ct", "main"]).trim());
     let amend = ["commit", "-q", "--amend", "--no-edit"];
-    assert!(Command::new("git").arg("-C").arg(d.agent("a")).args(amend).env("GIT_COMMITTER_DATE", same).status().unwrap().success());
+    assert!(command(&d.agent("a")).args(amend).env("GIT_COMMITTER_DATE", same).status().unwrap().success());
     assert_eq!(git(&d.home, &["show", "-s", "--format=%ct", "main"]), git(&d.home, &["show", "-s", "--format=%ct", "agent/a"]));
     d.look();
     assert_eq!(d.app.commit_at(0).unwrap().subject, "Add a log");
@@ -1489,10 +1243,8 @@ fn a_failing_hook_keeps_the_message() {
     assert!(d.asked().contains("Tests failed"), "{} {}", d.asked(), d.note());
     assert_eq!(d.app.commit.message.text(), "Try");
     d.keys("Enter Ctrl+Q");
-    let (top, home) = (d.top.clone(), d.home.clone());
-    let again = Desk::open(top, home, false);
+    let again = d.again();
     assert_eq!(again.app.commit.message.text(), "Try", "an unused message is kept for next time");
-    std::mem::forget(again)
 }
 
 #[test]
@@ -1580,21 +1332,6 @@ fn garden() -> Desk {
     d.look();
     d
 }
-impl Desk {
-    /// The open file and the line and column of the caret, counted from 1.
-    fn place(&self) -> (String, usize, usize) {
-        let t = self.app.tab().unwrap();
-        let c = t.file().unwrap().buffer.caret;
-        (t.path.clone(), c.line + 1, c.at + 1)
-    }
-    fn caret(&mut self, path: &str, line: usize, col: usize) {
-        self.app.open_file(path, None);
-        let Body::File(f) = &mut self.app.tab_mut().unwrap().body else { panic!() };
-        f.buffer.go_to(line - 1, col - 1);
-        self.settle()
-    }
-}
-
 #[test]
 fn a_long_line_is_moved_so_that_the_match_can_be_seen() {
     let mut d = garden();
@@ -1924,7 +1661,7 @@ fn everything_that_loads_is_listed_and_can_be_stopped() {
 /// A history where a branch starts early, waits for a long time, and is merged late. Newest first:
 /// the merge, 50 commits on main, the branch's only commit, and the commit that both come from.
 fn long_lines() -> Desk {
-    let mut d = Desk::new();
+    let d = Desk::new();
     let mut s = String::from("blob\nmark :900\ndata 1\nx\n");
     for i in 1..=53 {
         let (name, from) = match i {
@@ -1942,23 +1679,14 @@ fn long_lines() -> Desk {
         );
     }
     let far = d.top.join("far");
-    fs::create_dir_all(&far).unwrap();
-    git(&far, &["init", "-q", "-b", "main"]);
-    let mut c =
-        Command::new("git").arg("-C").arg(&far).args(["fast-import", "--quiet"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    init(&far);
+    let mut c = command(&far).args(["fast-import", "--quiet"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
     std::io::Write::write_all(&mut c.stdin.take().unwrap(), s.as_bytes()).unwrap();
     assert!(c.wait().unwrap().success());
     git(&far, &["reset", "-q", "--hard"]);
-    let far = hexcomb_app::git::real(&far).unwrap();
-    let repo = Repo::open(&far).unwrap();
-    let term = Terminal { every_key: true, ..Terminal::default() };
-    d.app = App::new(far.clone(), Some(repo.clone()), Some(d.top.join("far-notes")), term, Keymap::default());
+    fs::remove_dir_all(d.top.join("notes")).unwrap();
+    let mut d = Desk::open(&d.top, &far, true);
     d.app.size = (160, 40);
-    d.bench = Bench::new(far, Some(repo), d.app.grammars.clone(), d.app.toolbox.clone());
-    if d.app.dialog.is_some() {
-        d.keys("Enter")
-    }
-    d.settle();
     d.app.go(Pane::Log);
     d
 }
@@ -2070,9 +1798,9 @@ fn branches_can_be_made_and_switched() {
 #[test]
 fn a_new_project_is_not_trusted_until_the_user_says_so() {
     let d = Desk::new();
-    let (top, home) = (d.top.clone(), d.home.clone());
-    fs::remove_dir_all(top.join("notes")).unwrap();
-    let mut s = Desk::open(top, home.clone(), false);
+    let home = d.home.clone();
+    fs::remove_dir_all(d.top.join("notes")).unwrap();
+    let mut s = d.again();
     assert!(s.asked().starts_with("Trust project?"));
     s.keys("Right Enter");
     assert!(!s.app.trusted() && s.screen().contains("Safe mode"));
@@ -2089,7 +1817,6 @@ fn a_new_project_is_not_trusted_until_the_user_says_so() {
     assert!(s.app.trusted());
     s.keys("Space");
     assert_eq!(git(&home, &["diff", "--cached", "--name-only"]), "x\n");
-    std::mem::forget(s)
 }
 
 #[test]
@@ -2443,12 +2170,8 @@ fn rolling_back_every_change_gives_the_committed_file() {
 fn random_keys(part: u64, trust: bool) {
     let mut d = Desk::new();
     if !trust {
-        let (top, home) = (d.top.clone(), d.home.clone());
-        fs::remove_dir_all(top.join("notes")).unwrap();
-        d = {
-            std::mem::forget(d);
-            Desk::open(top, home, false)
-        };
+        fs::remove_dir_all(d.top.join("notes")).unwrap();
+        d = d.again();
         d.keys("Right Enter")
     }
     let mut seed = 0x9e37_79b9 * (part + 1);
@@ -2487,7 +2210,6 @@ fn random_keys(part: u64, trust: bool) {
     'all: for _ in 0..12 {
         let (w, h) = if next(3) == 0 { (45, 16) } else { (240, 70) };
         d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
-        let mut s = Screen::new(TestBackend::new(d.app.size.0, d.app.size.1)).unwrap();
         for _ in 0..350 {
             let key = if next(3) == 0 { Key::Char(chars[next(chars.len())]) } else { keys[next(keys.len())] };
             let p = Press { key, ctrl: next(7) == 0, alt: next(12) == 0, shift: next(6) == 0 };
@@ -2522,7 +2244,7 @@ fn random_keys(part: u64, trust: bool) {
                 d.app.paste("two\nlines\t漢")
             }
             d.app.quit = false;
-            s.draw(|f| draw(f, &mut d.app)).unwrap();
+            d.draw();
         }
     }
     if !trust {
@@ -2589,7 +2311,6 @@ fn random_keys_in_a_merge(part: u64) {
         let mut d = Desk::torn();
         d.start_merge();
         d.app.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
-        let mut s = Screen::new(TestBackend::new(d.app.size.0, d.app.size.1)).unwrap();
         for _ in 0..250 {
             match next(5) {
                 0 => {
@@ -2601,7 +2322,7 @@ fn random_keys_in_a_merge(part: u64) {
                 1 => d.keys(more[next(more.len())]),
                 _ => d.keys(keys[next(keys.len())]),
             }
-            s.draw(|f| draw(f, &mut d.app)).unwrap();
+            d.draw();
             if let Some(m) = d.app.tab().and_then(|t| t.merge()).filter(|m| m.ready) {
                 assert!(m.sel < m.lines.len().max(1) && m.merge.takes.len() == m.merge.chunks.len())
             }
@@ -2637,12 +2358,134 @@ fn random_keys_for_much_longer() {
     });
 }
 
+/// The whole of a bundled file is often one line. If every place in the list kept all of it, a large one would fill the memory.
+#[test]
+fn usages_in_a_bundled_file_keep_only_what_is_shown() {
+    let mut d = Desk::new();
+    let many: String = (0..500).map(|i| format!("e(e.a{i});")).collect();
+    put(&d.home, "bundle.js", &format!("function f(e){{{many}}}\n"));
+    d.caret("bundle.js", 1, 12);
+    d.keys("Alt+F7");
+    let all = &d.app.leads.places;
+    assert_eq!(all.len(), 1001);
+    assert!(all.iter().all(|p| p.text.len() < 400 && &p.text[p.mark.clone()] == "e"));
+}
+
+#[test]
+fn a_filtered_log_opens_at_once_and_keeps_its_place() {
+    let mut d = Desk::new();
+    for n in 1..9 {
+        put(&d.home, "log.txt", &format!("{n}\n"));
+        save(&d.home, &format!("Water {n}"));
+    }
+    d.look();
+    // Nothing is open, and the log is the first window. Its main filter must not ask for a file.
+    d.app.go(Pane::Log);
+    assert!(d.app.tabs.is_empty());
+    d.keys("Ctrl+F");
+    d.write("Water");
+    d.keys("Enter Down Down Down");
+    let here = |d: &Desk| d.app.selected_commit().map(|c| c.subject.clone());
+    assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), 8), "{} {}", d.note(), d.asked());
+    // An agent commits, once something that fits and once something that doesn't.
+    for (n, more) in [("Water 9", 9), ("Weed", 9)] {
+        put(&d.home, "log.txt", n);
+        save(&d.home, n);
+        d.look();
+        assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), more));
+    }
+    // Another filter starts at the top.
+    d.keys("Ctrl+F Ctrl+A");
+    d.write("W");
+    d.keys("Enter");
+    assert_eq!(here(&d).as_deref(), Some("Weed"));
+}
+
+#[test]
+fn nobody_loses_a_message_or_marks_without_a_word() {
+    let mut d = Desk::new();
+    d.app.go(Pane::Message);
+    d.write("Plant");
+    // Something else is where Hexcomb keeps its notes, so nothing can be saved there.
+    let notes = d.top.join("notes");
+    fs::rename(&notes, d.top.join("notes before")).unwrap();
+    fs::write(&notes, "").unwrap();
+    d.keys("Ctrl+Q");
+    assert!(d.asked().contains("Quit without your commit message?") && !d.app.quit);
+    d.keys("Enter");
+    assert!(!d.app.quit && d.app.commit.message.text() == "Plant", "a quick Enter stays");
+    d.keys("Ctrl+Q");
+    d.button("Quit");
+    assert!(d.app.quit);
+    fs::remove_file(&notes).unwrap();
+    fs::rename(d.top.join("notes before"), &notes).unwrap();
+
+    let file = d.app.notes.file().unwrap().to_path_buf();
+    fs::write(&file, "{").unwrap();
+    let again = d.again();
+    assert!(again.note().contains("can't be read") && again.note().contains(file.to_str().unwrap()), "{}", again.note());
+}
+
+/// A mistake in Hexcomb can end a job at any point. Here each kind of answer breaks off its job once.
+#[test]
+fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
+    let d = Desk::new();
+    let repo = Repo::open(&d.home).unwrap();
+    let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
+    app.size = (200, 56);
+    let (tx, rx) = channel();
+    let broken = std::sync::Arc::new(Mutex::new(HashSet::new()));
+    let seen = broken.clone();
+    let send = move |e: Event| {
+        thread_local! {
+            static SPARE: Cell<bool> = const { Cell::new(false) };
+        }
+        let what = format!("{e:?}").split(['(', ' ']).next().unwrap().to_string();
+        // What comes right after is about the job that broke off, and that must arrive.
+        if what == "Pulsed" || SPARE.replace(false) || !seen.lock().unwrap().insert(what.clone()) {
+            return drop(tx.send(e));
+        }
+        SPARE.set(true);
+        panic!("broken on purpose: {what}")
+    };
+    let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), send);
+    let started = Instant::now();
+    let whole = |a: &App| {
+        let all = ["History", "Status", "Review", "Files", "Ignored"].iter().all(|e| broken.lock().unwrap().contains(*e));
+        let log = a.log.history.complete && a.log.problem.is_none() && a.commit.loaded && a.names_ready;
+        all && log && a.review.works.len() == 3 && a.review.problem.is_none() && a.tasks.is_empty()
+    };
+    // Only then is the review asked for more than once.
+    app.left = Some(Left::Review);
+    let mut looked = false;
+    // Everything is asked for again and again, as a person would.
+    while !whole(&app) {
+        assert!(started.elapsed() < Duration::from_secs(30), "something never came back: {:?}", broken.lock().unwrap());
+        for j in app.jobs.drain(..) {
+            runner.submit(j)
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(e) => {
+                looked |= matches!(e, Event::Pulsed { .. });
+                app.take(e)
+            }
+            // Asking again earlier would only stop the look that is going on.
+            Err(_) if looked => {
+                looked = false;
+                app.run(Cmd::Reload);
+                app.tick()
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 /// The same app with its real threads, where answers arrive in any order.
 #[test]
 fn threads_deliver_everything_and_stop_when_asked() {
     let d = Desk::new();
     let repo = Repo::open(&d.home).unwrap();
-    let mut app = App::new(d.home.clone(), Some(repo.clone()), Some(d.top.join("notes")), Terminal::default(), Keymap::default());
+    let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
     app.size = (200, 56);
     let (tx, rx) = channel();
     let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));

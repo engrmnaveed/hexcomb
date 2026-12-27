@@ -250,6 +250,24 @@ fn uses_of_a_local_name_stay_in_its_scope() {
     assert_eq!(uses_inside(&text, Rust, &l).iter().map(|s| (s.line, s.at.start)).collect::<Vec<_>>(), [(0, 5), (0, 14), (0, 38)]);
 }
 
+/// A bundled file has thousands of uses of one short name. Nobody should wait for them.
+#[test]
+fn many_uses_of_a_name_take_no_time() {
+    let many = |one: &dyn Fn(usize) -> String| (0..3000).map(one).collect::<String>();
+    for (language, text) in [
+        (JavaScript, format!("function f(▸e){{{}}}\n", many(&|i| format!("e(e.a{i});g{i}=function(){{return e+{i}}};")))),
+        (Php, format!("<?php\nfunction f($▸e) {{\n{}}}\n", many(&|i| format!("g($e, $e->a{i});\n")))),
+        (Shell, format!("▸e=1\n{}", many(&|i| format!("echo $e a{i} \"$e\"\n")))),
+    ] {
+        let (text, from, _) = marks(&text);
+        let l = under(&text, language, from.0, from.1).unwrap().local.unwrap();
+        let start = std::time::Instant::now();
+        assert!(uses_inside(&text, language, &l).len() > 6000, "{language:?}");
+        // It is well under a second here. A slow computer in a test without optimisation still gets its chance.
+        assert!(start.elapsed().as_secs() < 20, "{language:?} took {:?}", start.elapsed());
+    }
+}
+
 fn outline(language: Language, text: &str) -> String {
     let r = read(text, language).unwrap();
     assert_eq!(r.mistakes, [], "{text}");

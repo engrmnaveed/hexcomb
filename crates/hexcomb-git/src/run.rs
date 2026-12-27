@@ -27,6 +27,11 @@ fn git(program: &Path, folder: &Path) -> Command {
         "GIT_COMMON_DIR",
         "GIT_PREFIX",
         "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_GRAFT_FILE",
         "GIT_EXTERNAL_DIFF",
         "GIT_CONFIG",
     ] {
@@ -78,8 +83,7 @@ impl Repo {
             return out;
         }
         let plain = args.iter().map(|a| if ["-M", "--renames"].contains(a) { "--no-renames" } else { a });
-        let args: Vec<_> = ["-c", "diff.autoRefreshIndex=false"].into_iter().chain(plain).collect();
-        self.ask(folder, &args).or(out)
+        self.ask(folder, &plain.collect::<Vec<_>>()).or(out)
     }
 
     pub(crate) fn ask_any<S: AsRef<OsStr>>(&self, folder: &Path, args: &[S]) -> Result<Output> {

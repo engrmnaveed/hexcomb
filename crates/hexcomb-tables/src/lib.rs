@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Must go up whenever anything here changes. Each version of the reader is kept under its own number.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A file that consists of tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

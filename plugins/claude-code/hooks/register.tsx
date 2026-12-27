@@ -26,6 +26,29 @@ const plural = (n: number, what: string) => `${n.toLocaleString('en-US')} ${what
 // Every text for Claude starts with this line, so a prompt that holds one can be told from others.
 const firstLine = (text: string) => text.split('\n', 1)[0] ?? text
 
+/** What stands about each comment. If that can't be told apart, the whole text stands for every one of them. */
+function parts(now: Status): { id: number; text: string }[] {
+  const starts: number[] = []
+  for (const i of now.comments.keys()) {
+    // The number, the file and the line, and then the code between its marks. A comment can hold a list, too.
+    const head = new RegExp(`\\n\\n${i + 1}\\. [^\\n]+\\n\\n\`{3,}\\n`, 'g')
+    head.lastIndex = starts.at(-1) ?? 0
+    const at = head.exec(now.text)?.index
+    if (at === undefined) return now.comments.map(id => ({ id, text: now.text }))
+    starts.push(at)
+  }
+  return now.comments.map((id, i) => ({ id, text: now.text.slice(starts[i], starts[i + 1]).trim() }))
+}
+/** The same words in one line and without their number, because one more comment moves the others. */
+const plain = (text: string) => text.trim().replace(/^\d+\. /, '').replace(/\s+/g, ' ')
+/** The comments that a prompt holds, because this plugin put them there or the user pasted them. */
+async function within($: EngineInterface, prompt: string, now: Status | null): Promise<number[]> {
+  if (!now?.text || !prompt.includes(firstLine(now.text))) return []
+  const ours = await read($, drafted)
+  const all = plain(prompt)
+  return parts(now).flatMap(one => (ours.includes(one.id) || all.includes(plain(one.text)) ? [one.id] : []))
+}
+
 /** What a tool of the app answered, as plain text. */
 const words = (ran: { text?: string; result?: unknown; deny?: string } | undefined) =>
   ran?.text ?? JSON.stringify(ran?.result ?? '').replaceAll('\\"', '"')
@@ -136,8 +159,11 @@ async function openHere($: EngineInterface, name: string): Promise<string | unde
   if (!now?.text) return undefined
   // What is typed already stays, and comments that are there already don't come twice.
   const { text } = await $.prompt.read()
-  if (text.includes(firstLine(now.text))) return undefined
-  const { isFilled } = await $.prompt.fill({ text: text ? `\n\n${now.text}` : now.text, mode: 'append' })
+  const there = await within($, text, now)
+  const missing = parts(now).filter(one => !there.includes(one.id))
+  if (missing.length === 0) return undefined
+  const more = there.length === 0 ? now.text : [firstLine(now.text), ...missing.map(one => one.text)].join('\n\n')
+  const { isFilled } = await $.prompt.fill({ text: text ? `\n\n${more}` : more, mode: 'append' })
   if (isFilled) await update($, drafted, () => [...now.comments])
   return undefined
 }
@@ -173,7 +199,8 @@ function follow($: EngineInterface) {
 async function markSent($: EngineInterface, ids: readonly number[]) {
   const name = await find($)
   if (!name || ids.length === 0) return
-  await $.process.run([name, '--sent', ids.join(','), await $.session.root()]).catch(() => undefined)
+  const ran = await $.process.run([name, '--sent', ids.join(','), await $.session.root()]).catch(() => undefined)
+  if (ran?.exitCode !== 0) $.ui.toast('Claude has your comments, but Hexcomb couldn’t remember that. It may offer them again.')
   await look($)
 }
 async function send($: EngineInterface) {
@@ -233,10 +260,14 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    const now = await read($, status)
-    const sent = now?.text && e.text.includes(firstLine(now.text)) ? now.comments : []
+    const sent = await within($, e.text, await read($, status))
     const done = await next(e)
-    if (sent.length > 0 && !('drop' in done)) void markSent($, sent)
+    if (!('drop' in done)) {
+      void markSent($, sent).then(async () => {
+        // The prompt is empty now. What the user took out of it is offered again.
+        if (e.origin.kind === 'composer') await update($, drafted, () => [])
+      })
+    }
     return done
   })
 

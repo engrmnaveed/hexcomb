@@ -1,6 +1,6 @@
 {
   "name": "hexcomb",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Review what Claude changed in Hexcomb, beside the chat, and send your comments back with one click",
   "author": { "name": "16xBrains" },
   "homepage": "https://github.com/engrmnaveed/hexcomb",

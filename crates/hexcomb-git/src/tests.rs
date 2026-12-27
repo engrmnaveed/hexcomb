@@ -16,11 +16,18 @@ impl Drop for Temp {
     }
 }
 
-fn git(dir: &Path, args: &[&str], input: &str) -> String {
+/// Git in a folder, without the settings of whoever runs the tests, and without a hook that they may run in.
+fn plain(dir: &Path) -> Command {
     let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "core.quotePath=false"])
+    for (name, _) in std::env::vars_os().filter(|v| v.0.to_string_lossy().starts_with("GIT_")) {
+        c.env_remove(name);
+    }
+    c.arg("-C").arg(dir).env("GIT_CONFIG_GLOBAL", "/dev/null");
+    c
+}
+fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    let mut c = plain(dir);
+    c.args(["-c", "commit.gpgsign=false", "-c", "core.quotePath=false"])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -31,7 +38,6 @@ fn git(dir: &Path, args: &[&str], input: &str) -> String {
         ("GIT_COMMITTER_NAME", "Cal Committer"),
         ("GIT_COMMITTER_EMAIL", "cal@example.com"),
         ("GIT_AUTHOR_DATE", "1700000000 +0500"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ] {
         c.env(k, v);
     }
@@ -52,6 +58,9 @@ fn folder() -> Temp {
     }
     // Git for Windows changes line endings unless told otherwise, and these tests compare exact bytes.
     git(&d, &["config", "core.autocrlf", "false"], "");
+    // Hooks that somebody has for all projects don't belong here.
+    let hooks = d.join(".git/hooks").to_string_lossy().replace('\\', "/");
+    git(&d, &["config", "core.hooksPath", &hooks], "");
     Temp(crate::real(&d).unwrap())
 }
 
@@ -76,6 +85,12 @@ fn trusted(d: &Temp) -> Repo {
     let r = Repo::open(&d.0).unwrap();
     r.trust(true);
     r
+}
+
+/// What a look at a worktree finds, asked in the same way as the app does.
+fn since(r: &Repo, folder: &Path, base: Id) -> crate::Result<Vec<FileChange>> {
+    let tip = r.worktrees()?.into_iter().find(|t| t.path == folder).and_then(|t| t.head.commit);
+    r.changed_since(folder, base, tip, r.status(folder).ok().as_deref())
 }
 
 fn random(seed: &mut u64, n: u64) -> u64 {
@@ -379,11 +394,61 @@ fn status_understands_every_kind_of_change_and_odd_names() {
         ]
     );
     assert_eq!(s[4].was.as_deref(), Some("old name"));
-    let all = r.changed_since(&d.0, base).unwrap();
+    let all = since(&r, &d.0, base).unwrap();
     assert_eq!(
         all.iter().map(|f| (f.path.as_str(), f.kind)).collect::<Vec<_>>(),
         [("both", Kind::Changed), ("changed", Kind::Changed), (BROKEN, Kind::New), ("gone", Kind::Deleted), (QUOTED, Kind::Renamed)]
     );
+}
+
+/// Agents work in the same folder. Git stops with an error when it finds the index locked, so a look must never write it.
+#[test]
+fn looking_writes_nothing_and_ignores_files_that_were_only_touched() {
+    let d = folder();
+    for f in ["touched", "committed", "loose", "staged", "back", "gone"] {
+        write(&d, f, "1\n")
+    }
+    let base = save(&d, "one");
+    for f in ["committed", "back"] {
+        write(&d, f, "2\n")
+    }
+    write(&d, "moved", "1\n");
+    save(&d, "two");
+    write(&d, "staged", "2\n");
+    // Ready to become what it was in the beginning.
+    write(&d, "back", "1\n");
+    git(&d.0, &["add", "staged", "back"], "");
+    write(&d, "loose", "3\n");
+    std::fs::remove_file(d.0.join("gone")).unwrap();
+    let r = trusted(&d);
+    let looks = || (since(&r, &d.0, base).unwrap(), r.status(&d.0).unwrap());
+    let before = looks();
+    // A build or a tool writes files again as they were.
+    for f in ["touched", "committed", "staged", "back", "moved"] {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
+        std::fs::File::options().write(true).open(d.0.join(f)).unwrap().set_modified(old).unwrap()
+    }
+    let index = || std::fs::read(d.0.join(".git/index")).unwrap();
+    let was = index();
+    let after = looks();
+    assert!(index() == was, "Git's own notes stay as they are");
+    assert_eq!(after, before);
+    let names: Vec<_> = after.0.iter().map(|f| (f.path.as_str(), f.kind, f.new.is_some())).collect();
+    let expected = [("committed", Kind::Changed, true), ("loose", Kind::Changed, false), ("moved", Kind::Renamed, true)];
+    assert_eq!(names, [&expected[..], &[("staged", Kind::Changed, true)]].concat());
+    // Without a commit, `committed` is as it was in the beginning. Only its content tells, and nothing else is read for that.
+    let back = |r: &Repo| {
+        let (all, loose) = (since(r, &d.0, base).unwrap(), r.status(&d.0).unwrap());
+        r.back_again(&d.0, &all.iter().collect::<Vec<_>>(), &loose)
+    };
+    assert_eq!(back(&r).len(), 0);
+    write(&d, "committed", "1\n");
+    assert_eq!(back(&r), ["committed".to_string()].into());
+    write(&d, "committed", "2\n");
+    // Git's own answer, which does write.
+    let plain = git(&d.0, &["diff", "--name-only", &base.to_string()], "");
+    assert_eq!(plain.lines().collect::<Vec<_>>(), names.iter().map(|n| n.0).collect::<Vec<_>>());
+    assert!(index() != was, "or this test proves nothing");
 }
 
 /// What keeps a project that isn't trusted from starting anything. Tests can leave one of the two open, to see that the other holds.
@@ -470,7 +535,8 @@ impl Trap {
         let head = r.reader().head().commit.unwrap();
         let folders = r.worktrees().map_or(vec![], |all| all.into_iter().map(|t| t.path).collect());
         for f in folders.iter().chain([&self.project]) {
-            let _ = (r.status(f), r.changed_since(f, self.base));
+            let all = since(r, f, self.base).unwrap_or_default();
+            let _ = (r.status(f), r.back_again(f, &all.iter().collect::<Vec<_>>(), &[]));
         }
         let _ = (r.commit_files(head, Some(self.base)), r.commit_files(self.base, None), r.conflicts(self.base, head));
         let _ = (r.search_history(&Filter { text: "one".into(), path: "a".into(), ..Filter::default() }), r.tracking());
@@ -498,8 +564,7 @@ impl Trap {
     }
     fn snaps(&self, what: &str, plain: &[&str]) {
         self.again();
-        let mut c = Command::new("git");
-        let _ = c.arg("-C").arg(&self.project).args(plain).env("GIT_CONFIG_GLOBAL", "/dev/null").stdin(Stdio::null()).output();
+        let _ = self::plain(&self.project).args(plain).stdin(Stdio::null()).output();
         assert!(self.sign().exists(), "{what}: the trap itself must work, or this test proves nothing");
     }
 }
@@ -520,7 +585,7 @@ fn opening_a_hostile_project_runs_nothing() {
     t.filter(&dir, b"evil");
     let r = Repo::open(&dir).unwrap();
     assert_eq!(r.status(&dir).unwrap().len(), 1, "it can still be looked at");
-    assert!(r.changed_since(&dir, t.base).unwrap().iter().any(|f| f.path == "a"));
+    assert!(since(&r, &dir, t.base).unwrap().iter().any(|f| f.path == "a"));
     r.search_history(&Filter { branch: "--output=SPRUNG".into(), ..Filter::default() }).unwrap_err();
     assert!(r.fetch().unwrap_err().0.contains("Trust this project"));
     t.check("settings", &["-c", "core.fsmonitor=false", "status"]);
@@ -676,7 +741,7 @@ fn projects_can_be_looked_at_before_they_are_trusted() {
     let r = Repo::open(&tree).unwrap();
     let names = |all: Vec<Status>| all.into_iter().map(|s| s.path).collect::<Vec<_>>();
     assert_eq!(names(r.status(r.root()).unwrap()), [".gitattributes", "a"]);
-    assert_eq!(r.changed_since(r.root(), base).unwrap().len(), 2);
+    assert_eq!(since(&r, r.root(), base).unwrap().len(), 2);
     assert_eq!(r.worktrees().unwrap().len(), 1);
 
     // A partial clone, which lacks the first text of both files. Git can't get it now, but still knows what changed.
@@ -690,7 +755,7 @@ fn projects_can_be_looked_at_before_they_are_trusted() {
     let r = Repo::open(&t.project).unwrap();
     let all = [("a", Kind::Changed), ("new", Kind::Added), ("old", Kind::Deleted)].map(|(p, k)| (p.to_string(), k));
     let found = |f: Vec<FileChange>| f.into_iter().map(|f| (f.path, f.kind)).collect::<Vec<_>>();
-    assert_eq!(found(r.changed_since(r.root(), t.base).unwrap()), all);
+    assert_eq!(found(since(&r, r.root(), t.base).unwrap()), all);
     assert_eq!(found(r.commit_files(two, Some(t.base)).unwrap()), all);
     assert_eq!(names(r.status(r.root()).unwrap()), ["a"]);
 }
@@ -742,7 +807,7 @@ fn merging_checks_first_and_never_leaves_a_mess() {
     assert_eq!(r.conflicts(ours, at("clash")).unwrap(), ["a"]);
     assert!(r.merge(&d.0, "clash", false).is_err());
     assert_eq!((r.reader().head().commit, r.status(&d.0).unwrap().len()), (Some(ours), 0));
-    let _ = Command::new("git").arg("-C").arg(&d.0).args(["merge", "-q", "clash"]).output();
+    let _ = plain(&d.0).args(["merge", "-q", "clash"]).output();
     assert!(r.merge(&d.0, "clean", true).unwrap_err().0.contains("already in progress"));
     assert!(d.0.join(".git/MERGE_HEAD").exists(), "a merge the user started is left alone");
     git(&d.0, &["merge", "--abort"], "");

@@ -1,4 +1,4 @@
-//! The rules from docs/architecture.md that a program can check.
+//! The rules from docs/architecture/crates.md that a program can check.
 use std::{collections::BTreeSet, process::Command};
 
 /// The systems Hexcomb is made for.
@@ -39,6 +39,34 @@ fn nothing_below_the_interface_knows_about_a_screen() {
         }
     }
     assert!(has("hexcomb-tui", "ratatui"), "this check must be able to see dependencies");
+}
+
+/// Once, a test reached the settings of whoever ran it. So there is one place that starts Hexcomb and Git for tests, with nothing of
+/// the user's in reach.
+#[test]
+fn tests_start_hexcomb_and_git_only_through_the_desk() {
+    fn all(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for p in std::fs::read_dir(d).into_iter().flatten().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                all(&p, out)
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p)
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut files = vec![];
+    std::fs::read_dir(crates).unwrap().for_each(|c| all(&c.unwrap().path().join("tests"), &mut files));
+    let words = ["App::new(", "Command::new(\"git\")", "Places::here("];
+    let count = |p: &std::path::Path| {
+        let text = std::fs::read_to_string(p).unwrap();
+        words.iter().filter(|w| text.contains(**w)).count()
+    };
+    let (desk, others): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| p.ends_with("tests/desk/mod.rs"));
+    assert_eq!((desk.len(), count(&desk[0])), (1, 2), "this check must be able to see it");
+    // This file has the words itself.
+    let bad: Vec<_> = others.iter().filter(|p| !p.ends_with("tests/rules.rs") && count(p) > 0).collect();
+    assert!(others.len() > 8 && bad.is_empty(), "use what crates/hexcomb-tui/tests/desk/mod.rs offers: {bad:?}");
 }
 
 #[test]

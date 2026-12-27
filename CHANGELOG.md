@@ -1,5 +1,22 @@
 # Changes
 
+## 0.8.6
+
+This version comes from an audit of all of Hexcomb. It fixes what was found.
+
+- **Nothing you wrote gets lost:** a file with very deeply nested code, or with unusual spaces where you comment lines out, could end Hexcomb with everything that wasn't saved. Two windows, or a window and a plugin, that saved in the same moment could lose marks and comments. A commit message that can't be kept, or a damaged notes file, is no longer passed over in silence
+- **A mistake stays small:** if something breaks off in the background, Hexcomb says so and everything else goes on. Before, all later work of the same kind stopped without a word
+- **Databases need less memory:** a small damaged database could use more than 6 GB. A database that another program changes at the same moment is never shown half old and half new. Hexcomb gets the new version of its helper by itself
+- **It no longer waits unseen:** with its output in a file or a pipe, for example when an agent starts it, Hexcomb could run without a picture and never end. Now it says that it needs a terminal
+- **It keeps out of your agents' way:** looking at a project no longer writes Git's index
+- **Comments for Claude** count as sent only if Claude got them, and those that were left out of a prompt are offered again
+- **Finding the usages of a local name** in a long file takes a moment instead of up to 30 seconds
+- **Fewer wrong errors:** in shell scripts, one missing `fi` no longer marks every `case`. When a helper for a language crashes, Hexcomb no longer says that there are no errors
+- **The log** opens its filter with **Ctrl+F** at once, and keeps its place when an agent commits
+- **`hexcomb --status`** says so if it can't compare, instead of reporting no changes
+- **On Windows,** updating and removing work while Hexcomb runs, and if an update fails, the version from before stays
+- **[How Hexcomb works inside](docs/architecture/README.md)** is described on pages of its own, with diagrams
+
 ## 0.8.5
 
 **Please update.** This version closes a security gap that all versions before it have.

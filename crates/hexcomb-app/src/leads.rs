@@ -5,7 +5,7 @@ use crate::{
     keys::{Cmd, Key, Press},
     tools,
 };
-use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, is_code, wanted};
+use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, excerpt, is_code, wanted};
 use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_search::Names;
 use hexcomb_text::{Class, Language, clean, width};
@@ -44,17 +44,17 @@ pub struct Ask {
 const MOST: usize = 2000;
 
 /// The mistakes that an older version of the same text didn't have. Code that was committed works, so what looks wrong in it is
-/// most likely something the grammar doesn't know.
-pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Vec<Mistake> {
-    let Some(old) = old.filter(|_| !mistakes.is_empty()) else { return mistakes };
+/// most likely something the grammar doesn't know. `None` if nobody can say what was wrong before.
+pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Option<Vec<Mistake>> {
+    let Some(old) = old.filter(|_| !mistakes.is_empty()) else { return Some(mistakes) };
     let line = |t: &str, n: usize| t.lines().nth(n).unwrap_or("").trim().to_string();
-    let mut known: Vec<(String, String)> = g.mistakes(old, language).into_iter().map(|m| (line(old, m.line), m.what)).collect();
+    let mut known: Vec<(String, String)> = g.mistakes(old, language)?.into_iter().map(|m| (line(old, m.line), m.what)).collect();
     let is_known = |m: &Mistake| {
         let this = (line(new, m.line), m.what.clone());
         known.iter().position(|k| *k == this).map(|i| known.swap_remove(i)).is_some()
     };
     let mut is_known = is_known;
-    mistakes.into_iter().filter(|m| !is_known(m)).collect()
+    Some(mistakes.into_iter().filter(|m| !is_known(m)).collect())
 }
 
 /// Works out where a name leads. This reads files, so it runs in the background.
@@ -63,10 +63,10 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
         return send(Event::Answered(a.run, String::new(), Answer::Nowhere("There is no name here that leads anywhere".into())));
     };
     let name = u.spot.name.clone();
+    let lines: Vec<&str> = a.text.lines().collect();
     let here = |line: usize, at: std::ops::Range<usize>| {
-        let text = a.text.lines().nth(line).unwrap_or("");
-        let lead = text.len() - text.trim_start().len();
-        Place { path: a.path.clone(), line, mark: at.start - lead..at.end - lead, text: text.trim().to_string(), at, ..Place::default() }
+        let (text, mark) = excerpt(lines.get(line).unwrap_or(&""), &at);
+        Place { path: a.path.clone(), line, mark, text, at, ..Place::default() }
     };
     // `mod tree;` names a file, so that is where it leads.
     let file = u.defines.as_ref().is_some_and(|d| d.kind == Kind::Module && d.promise);

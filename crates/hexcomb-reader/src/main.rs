@@ -1,7 +1,8 @@
 //! Hexcomb starts this program for one question, and it ends with the answer. See `hexcomb-tables` for what they say.
 //!
 //! It never uses the network, never starts another program and never writes a file.
-use hexcomb_tables::{Answer, Question, VERSION};
+use hexcomb_reader::FOR_SQLITE;
+use hexcomb_tables::{Answer, Kind, Question, VERSION};
 use std::{
     alloc::System,
     io::{self, Read, Write},
@@ -11,8 +12,9 @@ use std::{
 };
 
 /// A small file can claim to be huge. Rather than fill the computer's memory, the reader gives up.
+const MOST: usize = 1536 << 20;
 #[global_allocator]
-static MEMORY: cap::Cap<System> = cap::Cap::new(System, 1536 << 20);
+static MEMORY: cap::Cap<System> = cap::Cap::new(System, MOST);
 /// Hexcomb gives up before this. The reader must not go on alone.
 const LOST: Duration = Duration::from_secs(120);
 
@@ -37,7 +39,13 @@ fn run() -> io::Result<()> {
     let mut question = vec![];
     (&mut from).take(u64::from_le_bytes(size)).read_to_end(&mut question)?;
     let answer = match serde_json::from_slice::<Question>(&question) {
-        Ok(q) => hexcomb_reader::answer(q, &mut from),
+        Ok(q) => {
+            // SQLite has a share of its own.
+            if hexcomb_reader::kind(&q) == Kind::Database {
+                let _ = MEMORY.set_limit(MOST - FOR_SQLITE);
+            }
+            hexcomb_reader::answer(q, &mut from)
+        }
         Err(e) => Answer::Trouble(format!("The question makes no sense: {e}")),
     };
     // What was read is not needed any more, and the system is quicker at cleaning up than we are.

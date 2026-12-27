@@ -195,6 +195,13 @@ fn ruby() {
         "module Farm\n  constant MAX\n  class Tree\n    method initialize\n      field @age\n    method grow\n    method make\nfunction top"
     );
     assert_eq!(class(Ruby, "def f\n  \"x\"\nend", "def"), Class::Keyword);
+    // A list of words opens a bracket as well, whichever one it is written with.
+    for list in ["%w(one two)", "%i(one two)", "%w[one two]", "%w{one}\nb = %I(x y)"] {
+        let wrong = |rest: &str| mistakes(&format!("a = {list}\n{rest}"), Ruby).into_iter().map(|m| m.what).collect::<Vec<_>>();
+        assert_eq!(wrong("def f\n  g(1\nend\n"), ["This “(” is never closed"], "{list}");
+        assert_eq!(wrong("def f\n  [1, 2\nend\n"), ["This “[” is never closed"], "{list}");
+        assert!(wrong("def f\n  g(1)\nend\n").is_empty(), "{list}");
+    }
 }
 
 #[test]
