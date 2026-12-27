@@ -32,12 +32,12 @@ Free Macs are rare on GitHub, so the Mac of `test` also builds and tries the hel
 
 ## A release
 
-Pushing a tag such as `v0.8.4` starts [`release.yml`](../../.github/workflows/release.yml).
+Pushing a tag such as `v0.8.5` starts [`release.yml`](../../.github/workflows/release.yml).
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 28, "wrappingWidth": 320}}}%%
 flowchart TB
-    tag["Tag v0.8.4"]
+    tag["Tag v0.8.5"]
     ready["<b>ready</b><br/>tag, Cargo.toml and CHANGELOG.md agree"]
     package["<b>package.yml</b><br/>package.sh for each of 6 systems,<br/>then install, update and remove them"]
     publish["<b>publish</b><br/>checksums, proof of origin,<br/>gh release create"]

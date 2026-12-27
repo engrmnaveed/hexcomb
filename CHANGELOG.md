@@ -1,5 +1,14 @@
 # Changes
 
+## 0.8.5
+
+**Please update.** This version closes a security gap that all versions before it have.
+
+- **What was wrong:** Hexcomb promises that nothing from a project runs until you trust it. A project whose Git settings were prepared for it could still start a program, before you had answered the question. The plugins for Claude and Codex ask about the current folder by themselves, so they could set it off too
+- **Who could be affected:** whoever opened a project folder that someone else had prepared, such as an unpacked archive or a shared folder. A normal clone is safe, unless Hexcomb is started in a subfolder of it that was prepared as a repository of its own. We know of no case where this was used
+- **What is different now:** on macOS and Linux, the system itself keeps Git from starting any program until you trust the project. On every system, Hexcomb also switches off whatever the project's settings could start, each time and for the very folder it asks about. If it can't, it doesn't ask Git at all
+- **What you may notice:** before you trust a project, changes in submodules aren't listed, and in a partial clone a renamed file can show as one deleted and one new
+
 ## 0.8.4
 
 - **Removing Hexcomb can no longer damage your shell settings:** with a nearly full disk, or an unusual character in a file such as `.zshrc` or `.bashrc`, the uninstaller could cut the file short. Now it takes out exactly its own line, checks the result before it writes anything, and otherwise leaves the file alone and says so
