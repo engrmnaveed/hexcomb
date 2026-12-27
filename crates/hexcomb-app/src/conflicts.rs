@@ -5,7 +5,7 @@ use crate::{
     keys::Cmd,
 };
 use hexcomb_diff::{From, How, Merge, Row3, Side, Take, start};
-use hexcomb_git::{Kind, Stage, Stages, Status, What};
+use hexcomb_git::{Kind, Stage, Stages, Status, Unfinished, What};
 use hexcomb_text::{Colours, Text, clean};
 use std::path::PathBuf;
 
@@ -166,6 +166,43 @@ impl Tab {
     }
 }
 
+/// What Hexcomb remembers while a merge, a rebase or the like waits for the user.
+#[derive(Default)]
+pub struct Merging {
+    /// What Git has started and not finished.
+    pub unfinished: Option<Unfinished>,
+    /// Files whose conflicts were resolved here since the merge began.
+    resolved: Vec<String>,
+    /// Go to the next conflict as soon as Git's new state is known: one without these, which were just resolved.
+    pub(crate) go_on: Option<Vec<(String, Option<Stages>)>>,
+    /// The user knows that a merge is waiting.
+    told: bool,
+}
+
+impl Merging {
+    pub(crate) fn what(&self) -> Option<What> {
+        self.unfinished.as_ref().map(|u| u.what)
+    }
+    /// Git did what the user decided. An empty answer means that more is waiting.
+    pub(crate) fn decided(&mut self, a: &Act, answer: &str) {
+        match a {
+            Act::Resolve { path, stages, .. } => {
+                self.resolved.push(path.clone());
+                self.go_on = Some(vec![(path.clone(), Some(*stages))])
+            }
+            Act::Take { files, .. } => {
+                self.resolved.extend(files.iter().map(|f| f.0.clone()));
+                self.go_on = Some(files.iter().map(|f| (f.0.clone(), Some(f.1))).collect())
+            }
+            // A merge that went through leaves nothing to go on with.
+            _ => {
+                self.resolved.clear();
+                self.go_on = answer.is_empty().then(Vec::new)
+            }
+        }
+    }
+}
+
 impl App {
     pub fn conflicts(&self) -> impl Iterator<Item = &Status> {
         self.commit.status.iter().filter(|s| s.kind == Kind::Conflict)
@@ -176,13 +213,11 @@ impl App {
             _ => None,
         }
     }
-    fn merging(&self) -> bool {
-        self.unfinished.as_ref().is_some_and(|u| u.what == What::Merge)
-    }
     /// What the two sides are called: the branches, where Git knows them.
     fn sides(&self) -> [String; 2] {
-        let ours = self.log.head.branch.clone().filter(|_| self.merging()).unwrap_or_else(|| "the current state".into());
-        [clean(&ours), self.unfinished.as_ref().map_or("the other side".into(), |u| clean(&u.theirs))]
+        let ours =
+            self.log.head.branch.clone().filter(|_| self.merging.what() == Some(What::Merge)).unwrap_or_else(|| "the current state".into());
+        [clean(&ours), self.merging.unfinished.as_ref().map_or("the other side".into(), |u| clean(&u.theirs))]
     }
     /// Where copies go before something is overwritten.
     pub(crate) fn safe_place(&self) -> Option<PathBuf> {
@@ -196,8 +231,8 @@ impl App {
         let at = here.and_then(|h| all.iter().position(|p| *p == h)).map_or(0, |i| i + 1);
         match all.get(at % all.len().max(1)) {
             Some(p) => self.open_conflict(&p.clone()),
-            None if self.merging() => self.ask_finish(),
-            None => self.say(match self.unfinished.as_ref().map(|u| u.what) {
+            None if self.merging.what() == Some(What::Merge) => self.ask_finish(),
+            None => self.say(match self.merging.what() {
                 Some(What::Rebase) => "Nothing is left to resolve. Go on with “git rebase --continue” in a terminal",
                 Some(_) => "Nothing is left to resolve. Commit when you are ready",
                 None => "There are no conflicts to resolve",
@@ -501,7 +536,7 @@ impl App {
     }
     pub(crate) fn ask_cancel_merge(&mut self) {
         let [into, from] = self.sides();
-        let paths: Vec<String> = self.resolved.clone();
+        let paths: Vec<String> = self.merging.resolved.clone();
         let lost = if paths.is_empty() {
             String::new()
         } else {
@@ -529,22 +564,23 @@ impl App {
             }
         }
         if left.is_empty() {
-            self.told = false
+            self.merging.told = false
         }
-        if let Some(over) = self.go_on.take() {
+        if let Some(over) = self.merging.go_on.take() {
             // An answer to an older question can still arrive. It knows nothing of the merge, or of what was just resolved.
-            let old = if over.is_empty() { self.unfinished.is_none() && left.is_empty() } else { over.iter().any(|o| left.contains(o)) };
+            let old =
+                if over.is_empty() { self.merging.unfinished.is_none() && left.is_empty() } else { over.iter().any(|o| left.contains(o)) };
             if old {
-                self.go_on = Some(over);
+                self.merging.go_on = Some(over);
                 return;
             }
-            self.told = true;
+            self.merging.told = true;
             match left.first() {
                 Some((p, _)) => self.open_conflict(&p.clone()),
                 None => self.resolve_next(),
             }
-        } else if !left.is_empty() && !std::mem::replace(&mut self.told, true) {
-            let what = match self.unfinished.as_ref().map(|u| u.what) {
+        } else if !left.is_empty() && !std::mem::replace(&mut self.merging.told, true) {
+            let what = match self.merging.what() {
                 Some(What::Merge) => "A merge is waiting for you",
                 Some(What::Rebase) => "A rebase is waiting for you",
                 _ => "Some work is waiting for you",

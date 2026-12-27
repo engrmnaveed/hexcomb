@@ -884,7 +884,7 @@ fn merging_warns_first_and_refuses_conflicts() {
     d.settle();
     assert!(d.asked().contains("conflicts with main") && d.asked().contains("README.md"));
     d.keys("Esc");
-    assert_eq!((main(&d), d.app.unfinished.is_none()), (before2.clone(), true), "looking changes nothing");
+    assert_eq!((main(&d), d.app.merging.unfinished.is_none()), (before2.clone(), true), "looking changes nothing");
     put(&d.agent("a"), "loose.txt", "x");
     d.look();
     d.choose_work("agent/a");
@@ -923,7 +923,7 @@ fn conflicts_are_resolved_with_single_keys() {
     assert!(d.asked().contains("Finish merging agent/a into main?"), "{}", d.asked());
     d.keys("Enter");
     assert!(d.note().contains("Merged agent/a into main"), "{}", d.note());
-    assert_eq!((d.app.unfinished.is_none(), d.app.tabs.iter().any(|t| t.merge().is_some())), (true, false));
+    assert_eq!((d.app.merging.unfinished.is_none(), d.app.tabs.iter().any(|t| t.merge().is_some())), (true, false));
     assert_eq!(git(&d.home, &["log", "-1", "--format=%s %P"]).split_whitespace().count(), 5, "a merge has two parents");
     assert_eq!(git(&d.home, &["status", "--porcelain"]), "");
     assert!(d.home.join("src/new.rs").exists(), "what had no conflict came along");
@@ -950,7 +950,7 @@ fn conflicts_are_resolved_with_the_mouse_alone() {
     d.button("Save the Result");
     assert_eq!(d.on_disk("src/tree.rs"), OURS.replace("plant(33)", "plant(30)"));
     d.button("Finish the Merge");
-    assert!(d.app.unfinished.is_none() && d.note().contains("Merged"), "{}", d.note());
+    assert!(d.app.merging.unfinished.is_none() && d.note().contains("Merged"), "{}", d.note());
 }
 
 #[test]
@@ -1000,10 +1000,10 @@ fn a_merge_can_be_cancelled_and_everything_is_as_before() {
     d.app.run(Cmd::CancelMerge);
     assert!(d.asked().contains("Cancel merging agent/a?") && d.asked().contains("copies of the 1 file"), "{}", d.asked());
     d.keys("Enter");
-    assert!(d.app.unfinished.is_some(), "a quick Enter goes on merging");
+    assert!(d.app.merging.unfinished.is_some(), "a quick Enter goes on merging");
     d.app.run(Cmd::CancelMerge);
     d.keys("Left Enter");
-    assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.unfinished.is_none()), (before, true));
+    assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.merging.unfinished.is_none()), (before, true));
     assert_eq!((d.on_disk("notes.md"), d.on_disk("src/tree.rs")), ("ours\n".into(), OURS.into()));
     assert_eq!(d.on_disk("log.txt"), "loose\n", "work that had nothing to do with it stays");
     assert_eq!(d.app.max, None, "the other windows are back");
@@ -1031,7 +1031,7 @@ fn an_old_answer_does_not_lead_back_to_a_resolved_file() {
     d.app.press(Key::Enter.into());
     act(&mut d, vec![Event::Unfinished(None), Event::Status(Ok(before))]);
     assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("notes.md", 1));
-    let (during, merging) = (d.app.commit.status.clone(), d.app.unfinished.clone());
+    let (during, merging) = (d.app.commit.status.clone(), d.app.merging.unfinished.clone());
     d.app.press(Press::parse("Y").unwrap());
     d.app.press(Key::Enter.into());
     act(&mut d, vec![Event::Unfinished(merging), Event::Status(Ok(during))]);
@@ -1064,7 +1064,7 @@ fn a_merge_started_elsewhere_is_picked_up_and_handwork_is_kept() {
     let copy = fs::read_dir(&kept).unwrap().next().unwrap().unwrap().path().join("src/tree.rs");
     assert_eq!(fs::read_to_string(copy).unwrap(), by_hand);
     d.keys("Enter");
-    assert!(d.app.unfinished.is_none());
+    assert!(d.app.merging.unfinished.is_none());
 }
 
 #[test]
@@ -1103,7 +1103,7 @@ fn deleted_and_binary_files_are_kept_or_taken_whole() {
     assert_eq!(d.on_disk("README.md"), "# Trees and more\n");
     assert_eq!(fs::read(d.home.join("picture")).unwrap(), [0, 1, 2]);
     d.button("Finish the Merge");
-    assert!(d.app.unfinished.is_none(), "{}", d.asked());
+    assert!(d.app.merging.unfinished.is_none(), "{}", d.asked());
 }
 
 #[test]

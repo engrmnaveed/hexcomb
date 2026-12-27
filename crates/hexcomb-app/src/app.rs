@@ -7,8 +7,8 @@ mod lists;
 pub use lists::{tree, view, window};
 
 use crate::{
-    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Mode, Moved, NONE, Pane, Picking, Pointer,
-    ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Merging, Mode, Moved, NONE, Pane, Picking,
+    Pointer, ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
     connect::{Found, Places},
     count, edit,
     fetch::{Makers, Shop},
@@ -116,14 +116,7 @@ pub struct App {
     pub log: LogWindow,
     pub review: ReviewWindow,
     pub commit: CommitWindow,
-    /// A merge or rebase that Git has started and that waits for the user.
-    pub unfinished: Option<hexcomb_git::Unfinished>,
-    /// Files whose conflicts were resolved here since the merge began.
-    pub(crate) resolved: Vec<String>,
-    /// Go to the next conflict as soon as Git's new state is known: one without these, which were just resolved.
-    pub(crate) go_on: Option<Vec<(String, Option<hexcomb_git::Stages>)>>,
-    /// The user knows that a merge is waiting.
-    pub(crate) told: bool,
+    pub merging: Merging,
     pub(crate) next_look: Instant,
     /// What the agents on this computer say they are doing.
     pub agents: Vec<Agent>,
@@ -223,10 +216,7 @@ impl App {
             trail: vec![],
             ahead: vec![],
             review: ReviewWindow::default(),
-            unfinished: None,
-            resolved: vec![],
-            go_on: None,
-            told: false,
+            merging: Merging::default(),
             next_look: Instant::now(),
             agents,
             awaited: None,

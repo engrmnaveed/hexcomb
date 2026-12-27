@@ -39,7 +39,7 @@ pub(super) fn top(b: &mut Buffer, a: &App, w: u16) {
         }
         hot.push((from, so_far(&l), Cmd::Branches))
     }
-    if let Some(u) = &a.unfinished {
+    if let Some(u) = &a.merging.unfinished {
         let from = so_far(&l);
         let what = match u.what {
             What::Merge => "Merging",

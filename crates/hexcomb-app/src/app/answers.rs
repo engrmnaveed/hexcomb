@@ -22,7 +22,7 @@ impl App {
             }
             Event::Tracking(t) => self.log.tracking = t,
             Event::Moved => self.read_history(),
-            Event::Unfinished(u) => self.unfinished = u,
+            Event::Unfinished(u) => self.merging.unfinished = u,
             Event::Status(s) => {
                 self.status(s);
                 self.follow_conflicts()
@@ -147,28 +147,15 @@ impl App {
                 Act::Resolve { .. } | Act::Take { .. } | Act::Merge { stop: true, .. } | Act::FinishMerge { .. } | Act::CancelMerge { .. },
                 Ok(t),
             ) => {
-                match &a {
-                    Act::Resolve { path, stages, .. } => {
-                        self.resolved.push(path.clone());
-                        self.go_on = Some(vec![(path.clone(), Some(*stages))])
-                    }
-                    Act::Take { files, .. } => {
-                        self.resolved.extend(files.iter().map(|f| f.0.clone()));
-                        self.go_on = Some(files.iter().map(|f| (f.0.clone(), Some(f.1))).collect())
-                    }
-                    // A merge that went through leaves nothing to go on with.
-                    _ => {
-                        self.resolved.clear();
-                        self.go_on = t.is_empty().then(Vec::new)
-                    }
-                }
+                self.merging.decided(&a, &t);
                 if !t.is_empty() {
                     self.say(t)
                 }
             }
             // A file that was resolved elsewhere, and is taken as it is.
             (Act::Stage { paths, on: true }, Ok(_)) if self.conflicts().any(|s| paths.contains(&s.path)) => {
-                self.go_on = Some(self.conflicts().filter(|s| paths.contains(&s.path)).map(|s| (s.path.clone(), s.stages)).collect())
+                self.merging.go_on =
+                    Some(self.conflicts().filter(|s| paths.contains(&s.path)).map(|s| (s.path.clone(), s.stages)).collect())
             }
             (_, Ok(t)) => {
                 if !t.is_empty() {

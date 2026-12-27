@@ -31,7 +31,7 @@ impl App {
             Cmd::TakeYours | Cmd::TakeTheirs | Cmd::TakeBoth | Cmd::WritePart => no(!merge, "Open a file with conflicts first"),
             Cmd::FileYours | Cmd::FileTheirs => no(self.conflicts().next().is_none(), "There are no conflicts to resolve"),
             Cmd::FinishMerge | Cmd::CancelMerge => {
-                no(!self.unfinished.as_ref().is_some_and(|u| u.what == hexcomb_git::What::Merge), "No merge is waiting to be finished")
+                no(self.merging.what() != Some(hexcomb_git::What::Merge), "No merge is waiting to be finished")
             }
             Cmd::NextDiff | Cmd::PrevDiff | Cmd::Unified | Cmd::EditSource | Cmd::EditHere | Cmd::TakeBack | Cmd::Mark => {
                 no(diff.is_none(), "Open a comparison first: choose a commit or some work, then a file")

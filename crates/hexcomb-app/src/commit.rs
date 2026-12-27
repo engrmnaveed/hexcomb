@@ -179,7 +179,7 @@ impl App {
             self.commit.spot = Spot::Text;
             return self.say("Write a message first");
         }
-        if !amend && self.unfinished.is_none() && !self.commit.status.iter().any(|s| s.staged) {
+        if !amend && self.merging.unfinished.is_none() && !self.commit.status.iter().any(|s| s.staged) {
             return self.say("Tick at least one file first, with Space");
         }
         let push = if push {
