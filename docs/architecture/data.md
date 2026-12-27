@@ -91,7 +91,9 @@ flowchart LR
 
 ## What stays after Hexcomb is removed
 
-Removing takes away the program, the line in the shell's settings, the plugins, `grammars` and `tools`. It leaves your work: marks, comments, settings, copies of files you rolled back, and `keys.json`. It says where they are. Claude and Codex also keep the address of Hexcomb's plugins in their lists. To remove the rest too, delete Hexcomb's own folder.
+Removing takes away the program, the line in the shell's settings, the plugins, `grammars` and `tools`. It leaves your work: marks, comments, settings, copies of files you rolled back, and `keys.json`. It says where they are. To remove the rest too, delete Hexcomb's own folder.
+
+With the plugins, the address they came from leaves the lists of Claude and Codex as well. It stays if another plugin of yours comes from there, because Claude would remove that one too.
 
 ## Two windows at the same time
 

@@ -343,7 +343,8 @@ fn the_installer_asks_once_and_the_plugin_can_be_taken_out_again() {
 
     assert!(said(start(&["--connect", "claude"]).output().unwrap()).1.contains("Hexcomb is in Claude already"));
     assert!(said(start(&["--disconnect", "claude"]).output().unwrap()).1.contains("Hexcomb is no longer in Claude"));
-    assert!(asked().lines().last().unwrap().starts_with("plugin uninstall hexcomb"), "{}", asked());
+    let last: Vec<String> = asked().lines().rev().take(2).map(String::from).collect();
+    assert_eq!(last, ["plugin marketplace remove hexcomb", "plugin uninstall hexcomb@hexcomb"]);
     assert_eq!(said(start(&["--disconnect", "claude"]).output().unwrap()), (true, String::new()), "nothing to take out is fine");
 }
 
