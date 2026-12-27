@@ -51,9 +51,9 @@ It serves the [product direction](../product-direction.md) and the [interface de
 
 | You want to | Look at |
 |---|---|
-| Add an action | `commands!` in `hexcomb-app/src/keys.rs`, `menu.rs`, and `App::run` and `App::why_not` in `app.rs` |
-| Add slow work | `Job`, `Event`, `lane` and `replaces` in `hexcomb-app/src/jobs.rs`, and `App::take` in `app.rs` |
-| Change how something looks | `hexcomb-tui/src/draw.rs` |
+| Add an action | `commands!` in `hexcomb-app/src/keys.rs`, `menu.rs`, and `App::run` and `App::why_not` in `app/actions.rs` |
+| Add slow work | `Job` and `Event` in `hexcomb-app/src/jobs.rs`, `jobs/run.rs`, `lane`, `replaces` and `without_answer` in `jobs/threads.rs`, and `App::take` in `app/answers.rs` |
+| Change how something looks | `hexcomb-tui/src/draw`, with one file for each part of the screen. Colours are in `look.rs` |
 | Teach Hexcomb a language | `languages!` in `hexcomb-text/src/colours.rs`, then `read.rs`, `names.rs` and `search.rs` in `hexcomb-code` |
 | Add a language's own tool | `Tool` in `hexcomb-tools/src/lib.rs`, `find.rs`, `judge.rs`, and `scripts/tools.py` |
 | Change a download | `hexcomb-app/src/fetch.rs` and [Build and release](build-and-release.md) |

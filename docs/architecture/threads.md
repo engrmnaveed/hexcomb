@@ -4,7 +4,7 @@
 
 The main thread never waits for a file, for Git or for another program. All of that is a `Job`, and one of ten threads runs it. Each thread, called a lane, takes one kind of work, so a slow search can't hold up a commit.
 
-If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
+If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs/threads.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
 
 ## The ten lanes
 
@@ -51,7 +51,7 @@ flowchart LR
 | 8 | `Tool(…)` | Looks for, starts, asks and stops the languages' own tools | Both run |
 | 9 | `Tables` | Asks the reader about a database or a spreadsheet | Both run, but each tab asks only once at a time |
 
-Two functions in [`jobs.rs`](../../crates/hexcomb-app/src/jobs.rs) hold this: `lane` and `replaces`.
+Two functions in [`jobs/threads.rs`](../../crates/hexcomb-app/src/jobs/threads.rs) hold this: `lane` and `replaces`. What each job does is in [`jobs/run.rs`](../../crates/hexcomb-app/src/jobs/run.rs).
 
 ## How a newer question replaces an older one
 

@@ -10,8 +10,8 @@
 flowchart LR
     run["<b>run</b><br/>hexcomb-tui, lib.rs<br/>the loop on the main thread"]
     state["<b>App</b><br/>hexcomb-app<br/>the state, and all actions on it"]
-    runner["<b>Runner</b><br/>hexcomb-app, jobs.rs<br/>10 threads"]
-    draw["<b>draw</b><br/>hexcomb-tui, draw.rs<br/>turns the state into cells"]
+    runner["<b>Runner</b><br/>hexcomb-app, jobs<br/>10 threads"]
+    draw["<b>draw</b><br/>hexcomb-tui, draw<br/>turns the state into cells"]
     clip["<b>clip</b><br/>hexcomb-tui<br/>the clipboard"]
 
     run -->|"press, mouse, paste<br/>tick, take(Event)"| state
@@ -59,11 +59,11 @@ flowchart LR
     class input,windows,around group
 ```
 
-The groups are for reading. In the code, most modules add their own methods to `App` (`impl App` stands in 17 files), so each can call the others.
+The groups are for reading. In the code, most modules add their own methods to `App` (`impl App` stands in 21 files), so each can call the others.
 
 | Module | What is in it |
 |---|---|
-| `app` | `App` itself, what each key does in each window (`work_key`), every action (`run`), why an action can't be used (`why_not`), what each answer from the background changes (`take`), and the rhythm of looking for changes (`tick`) |
+| `app` | `App` itself, the settings, and the rhythm of looking for changes (`tick`). In its folder: `input`, what each key does in each window (`work_key`); `actions`, every action (`run`), and why one can't be used (`why_not`); `lists`, choosing and opening rows; `answers`, what each answer from the background changes (`take`) |
 | `keys`, `menu` | All actions with their names, keys and scopes in one table, the keymap with the user's own keys, and the menus. A test checks that every action is in a menu |
 | `mouse` | What sits where on the screen, and what a click, a drag or the wheel does. Every click ends in the same actions as a key |
 | `popups`, `picking`, `questions` | What can lie over the windows, lists to pick from, search in files, and what each button of a dialog does (`Then`) |
@@ -76,7 +76,7 @@ The groups are for reading. In the code, most modules add their own methods to `
 | `beside`, `connect` | The answers for other programs (`--status`, `--hook`), what agents are doing, and adding the plugins |
 | `tasks`, `fetch` | What goes on in the background, and downloads |
 | `layout`, `disk` | Where each window sits, and reading and saving files with care |
-| `jobs` | All slow work, and the threads for it. [Threads and jobs](threads.md) has the details |
+| `jobs` | All slow work: the kinds of jobs and answers. In its folder: `threads`, `run` (what each job does), `work` (what everybody changed), `compare`, and `act` (what changes the project). [Threads and jobs](threads.md) has the details |
 
 ## Who may change what
 
@@ -119,6 +119,6 @@ flowchart LR
 | Module of `hexcomb-tui` | What is in it |
 |---|---|
 | `lib.rs` | `run`: setting up the terminal and putting it back, the thread that waits for keys, the main loop, and the user's own keys file |
-| `draw.rs` | Everything on the screen: the windows, the comparison, the merge, and what opens over them. Also stand-ins for terminals with fewer colours or symbols |
+| `draw.rs` | `draw`: which parts are drawn, in which order, and where the caret is. The parts are in the folder `draw`: `bars` (the lines at the edges), `panes` (windows with lists), `editor`, `compare`, `merge` and `popups` (what opens over the windows). `look` has the colours, small helpers, and stand-ins for terminals with fewer colours or symbols |
 | `clip.rs` | Copying and pasting with the system's own program, or through the terminal |
 | `ask.rs` | `--connect`, `--disconnect` and `--offer` on the command line |
