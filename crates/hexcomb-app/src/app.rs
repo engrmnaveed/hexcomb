@@ -201,7 +201,7 @@ impl App {
             _ => Notes::default(),
         };
         if let Some(r) = &repo {
-            r.trust(notes.trusted())
+            r.trust(if r.knows_folder() { notes.trusted() } else { notes.trusts_folder(r.root()) })
         }
         let helpers = state.as_ref().map(|s| s.join("grammars").join(hexcomb_code::VERSION.to_string()));
         let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
@@ -308,7 +308,7 @@ impl App {
             a.begin(Doing::Review, "Looking for work to review", None);
             a.jobs.extend([Job::Ignored, Job::Pulse { seen: 0, status: true, review: true }]);
             a.looking = true;
-            if !a.notes.trusted() {
+            if !a.trusted() {
                 a.ask_trust()
             }
         }
@@ -360,9 +360,18 @@ impl App {
     pub(crate) fn ask_trust(&mut self) {
         // Someone who chose to look around safely must not give trust away with a quick Enter later.
         let at = usize::from(std::mem::replace(&mut self.asked_trust, true));
+        // Whoever has got such a folder from somewhere should know what it does.
+        let other = self.repo.as_ref().filter(|r| !r.knows_folder());
+        let other = other.map(|r| {
+            format!(
+                "Its Git repository is somewhere else, in {}, and the two don't name each other. Trust this only if you know why.\n\n",
+                clean(&r.common().to_string_lossy())
+            )
+        });
         let d = Dialog::new(
             format!("Trust {}?", self.name),
-            "Projects can have programs of their own that run on your computer, such as Git hooks when you commit, or their own version of a language's tool.\n\nIf you know where this project comes from, trust it to use everything. If not, look around safely: you can read and review all of it, and nothing in it can run.",
+            other.unwrap_or_default()
+                + "Projects can have programs of their own that run on your computer, such as Git hooks when you commit, or their own version of a language's tool.\n\nIf you know where this project comes from, trust it to use everything. If not, look around safely: you can read and review all of it, and nothing in it can run.",
             vec![("Trust Project", Then::Trust(true)), ("Look Around Safely", Then::Trust(false)), ("Quit", Then::Quit)],
         );
         self.dialog = Some(Dialog { at, ..d });

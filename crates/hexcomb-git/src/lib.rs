@@ -147,6 +147,30 @@ impl Repo {
         &self.git_dir
     }
 
+    /// Whether this repository and its working folder name each other. What only one of them says proves nothing: a folder from
+    /// anywhere can name any repository of the user, and a repository any folder.
+    pub fn knows_folder(&self) -> bool {
+        // Links are resolved in all of these paths, so a `.git` that is only a link to another one doesn't count.
+        let own = self.root.join(".git");
+        if self.git_dir == self.common && self.git_dir == own {
+            return true;
+        }
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default().trim_end_matches(['\n', '\r']).to_string();
+        let leads = |from: &Path, p: &str, to: &Path| real(&from.join(p)).is_ok_and(|p| p == *to);
+        if !read(&own).strip_prefix("gitdir:").is_some_and(|p| leads(&self.root, p.trim_start(), &self.git_dir)) {
+            return false;
+        }
+        // Git notes in each worktree's own folder which `.git` belongs to it, sometimes seen from there.
+        if self.git_dir.parent() == Some(&self.common.join("worktrees")) {
+            let git = PathBuf::from(read(&self.git_dir.join("gitdir")));
+            let folder = git.parent().and_then(Path::to_str).filter(|_| git.file_name().is_some_and(|n| n == ".git"));
+            return folder.is_some_and(|p| leads(&self.git_dir, p, &self.root));
+        }
+        // The repository of a submodule lies in the one around it, and names its folder.
+        let folder = self.shared.to_thread_local().config_snapshot().string("core.worktree").map(|p| p.to_string());
+        self.git_dir == self.common && folder.is_some_and(|p| leads(&self.git_dir, &p, &self.root))
+    }
+
     /// Until a project is trusted, nothing it configures may run and nothing in it may be changed.
     pub fn trust(&self, yes: bool) {
         self.trusted.store(yes, Ordering::Relaxed);

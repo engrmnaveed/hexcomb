@@ -99,7 +99,11 @@ impl App {
             Then::Connect(only) => self.connect_hosts(only),
             Then::Trust(yes) => {
                 if yes {
-                    if let Err(e) = self.notes.trust(true) {
+                    let kept = match &self.repo {
+                        Some(r) if !r.knows_folder() => self.notes.trust_folder(r.root()),
+                        _ => self.notes.trust(true),
+                    };
+                    if let Err(e) = kept {
                         self.say(format!("Your choice could not be saved: {e}"))
                     }
                     if let Some(r) = &self.repo {

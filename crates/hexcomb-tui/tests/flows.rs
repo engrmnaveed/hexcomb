@@ -1,7 +1,7 @@
 //! Whole pieces of work, from keys and clicks to results, in real Git repositories.
 mod desk;
 mod orchard;
-use desk::{Desk, command, git, init, put, save, start};
+use desk::{Desk, How, command, git, init, put, save, start};
 use orchard::{OURS, TREE};
 
 use hexcomb_app::{
@@ -1817,6 +1817,42 @@ fn a_new_project_is_not_trusted_until_the_user_says_so() {
     assert!(s.app.trusted());
     s.keys("Space");
     assert_eq!(git(&home, &["diff", "--cached", "--name-only"]), "x\n");
+}
+
+#[test]
+fn nobody_can_borrow_the_trust_of_another_project() {
+    let mut d = Desk::new();
+    assert!(d.app.trusted());
+    let open = |d: &Desk, name: &str| Desk::at(&d.top, &d.top.join(name), How::AtOnce, |_| {});
+    // A folder that says it belongs to a project of the user, as an archive could bring it.
+    for name in ["evil", "worse"] {
+        put(&d.top.join(name), ".git", "gitdir: ../project/.git\n");
+        put(&d.top.join(name), "a.txt", "x");
+        let s = open(&d, name);
+        assert!(
+            !s.app.trusted() && s.asked().starts_with(&format!("Trust {name}?\nIts Git repository is somewhere else, in ")),
+            "{}",
+            s.asked()
+        );
+    }
+    // Whoever trusts one of them trusts only this one, and is not asked again.
+    let mut s = open(&d, "evil");
+    s.keys("Enter");
+    assert!(s.app.trusted());
+    let s = open(&d, "evil");
+    assert!(s.app.trusted() && s.asked().is_empty(), "{}", s.asked());
+    assert!(!open(&d, "worse").app.trusted());
+    // Agents go on as before, and so does the project itself.
+    for folder in [d.home.clone(), d.agent("a")] {
+        let s = Desk::at(&d.top, &folder, How::AtOnce, |_| {});
+        assert!(s.app.trusted() && s.asked().is_empty(), "{}", folder.display())
+    }
+    d.look();
+    // It doesn't work the other way round either.
+    fs::remove_dir_all(d.top.join("notes")).unwrap();
+    let mut s = open(&d, "evil");
+    s.keys("Enter");
+    assert!(s.app.trusted() && !open(&d, "project").app.trusted());
 }
 
 #[test]
