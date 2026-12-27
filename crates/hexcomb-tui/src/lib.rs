@@ -27,7 +27,7 @@ use ratatui::crossterm::{
 };
 use std::{
     collections::HashMap,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::mpsc::{RecvTimeoutError, Sender, channel},
@@ -248,6 +248,10 @@ pub enum Start {
 
 /// Opens a project and runs until the user quits.
 pub fn run(folder: &Path, start: Start) -> Result<(), String> {
+    // Keys can come even if the picture goes into a file or to another program. Then it would wait for somebody who sees nothing.
+    if !io::stdout().is_terminal() {
+        return Err("Hexcomb needs a terminal to run in, but its output goes somewhere else. Programs can use hexcomb --status".into());
+    }
     let (repo, problem) = match Repo::open(folder) {
         Ok(r) => (Some(r), None),
         // No repository at all is fine. One that can't be opened deserves an explanation.
