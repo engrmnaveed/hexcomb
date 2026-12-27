@@ -791,6 +791,10 @@ fn a_program_beside_hexcomb_learns_what_waits_and_takes_the_comments_once() {
     let now = status(&d);
     assert_ne!(now.print, s.print, "another change is news");
     assert!(beside::status(&d.top, None).is_err(), "no Git project, no answer");
+    // A comparison that Git refuses is not the same as no changes.
+    git(&d.home, &["config", "diff.renameLimit", "many"]);
+    let no = beside::status(&d.agent("a"), Some(d.top.join("notes"))).unwrap_err();
+    assert!(no.contains("many"), "{no}");
 }
 
 #[test]
