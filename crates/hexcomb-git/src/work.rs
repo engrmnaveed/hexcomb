@@ -136,15 +136,18 @@ impl Repo {
     /// The files a commit changed, compared with its first parent.
     pub fn commit_files(&self, commit: Id, parent: Option<Id>) -> Result<Vec<FileChange>> {
         let (c, p) = (commit.to_string(), parent.map_or("--root".to_string(), |p| p.to_string()));
-        Ok(raw_changes(&self.ask(&self.root, &["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", "--no-commit-id", &p, &c])?))
+        Ok(raw_changes(
+            &self.ask_for_files(&self.root, &["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", "--no-commit-id", &p, &c])?,
+        ))
     }
 
     /// Everything that differs between a commit and the files in a working folder, new files included.
     pub fn changed_since(&self, folder: &Path, base: Id) -> Result<Vec<FileChange>> {
         let b = base.to_string();
-        let mut files = raw_changes(
-            &self.ask(folder, &["diff", "--raw", "-z", "-M", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=dirty", &b, "--"])?,
-        );
+        let mut files = raw_changes(&self.ask_for_files(
+            folder,
+            &["diff", "--raw", "-z", "-M", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=dirty", &b, "--"],
+        )?);
         let new = text(&self.ask(folder, &["ls-files", "--others", "--exclude-standard", "-z"])?);
         // A nested repository is listed as a folder. It has its own changes.
         files.extend(new.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).map(|p| FileChange {
@@ -162,7 +165,12 @@ impl Repo {
     }
 
     pub fn status(&self, folder: &Path) -> Result<Vec<Status>> {
-        let all = text(&self.ask(folder, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"])?);
+        let mut args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"];
+        // Git looks into a submodule with the settings that are in there.
+        if !self.trusted() {
+            args.push("--ignore-submodules=all")
+        }
+        let all = text(&self.ask_for_files(folder, &args)?);
         let (mut parts, mut out) = (all.split('\0'), vec![]);
         while let Some(l) = parts.next() {
             let fields = match l.as_bytes().first() {
@@ -359,8 +367,10 @@ impl Repo {
         self.act(&self.root, &["switch", "-c", name, &at.to_string()], None).map(drop)
     }
 
-    /// The files that would conflict if `theirs` were merged into `ours`. Nothing is changed.
+    /// The files that would conflict if `theirs` were merged into `ours`. Nothing is changed, but a project can have programs of its
+    /// own for merging, so it must be trusted.
     pub fn conflicts(&self, ours: Id, theirs: Id) -> Result<Vec<String>> {
+        self.must_be_trusted()?;
         let out = self.ask_any(
             &self.root,
             &["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", &ours.to_string(), &theirs.to_string()],
