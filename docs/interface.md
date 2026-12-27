@@ -293,7 +293,7 @@ Hexcomb checks the terminal when it starts. **F1** lists the keys that will arri
 
 ### Choosing your own keys
 
-Create `~/.config/hexcomb/keys.json` and give any action a list of keys. Actions have the same names as in the menu:
+Create `~/.config/hexcomb/keys.json`, or on Windows `%APPDATA%\hexcomb\keys.json`, and give any action a list of keys. Actions have the same names as in the menu:
 
 ```json
 {

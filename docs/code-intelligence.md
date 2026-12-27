@@ -185,7 +185,7 @@ You never have to know that a tool exists, or look for it.
 
 - **Hexcomb suggests, you decide.** Nothing is downloaded or started before you say yes. Hexcomb remembers your answer for each project in its own notes, never in the project.
 - **It uses what is there.** First the project's own version, then the one installed on the computer. Only then does it offer a download.
-- **Downloads come from the tool's own makers.** Hexcomb has a list with the exact version and checksum of each. Uninstalling Hexcomb removes them too.
+- **Downloads come from the tool's own makers.** Hexcomb has a list with the exact version and checksum of each. Only for the source code of Rust, which rust-analyzer needs, the checksum comes from the same place as the file, because every version of Rust has its own. Uninstalling Hexcomb removes them too.
 - **One tool per language,** for the folder you are looking at, not for every agent's folder.
 - **Its memory is always visible.** It stops when idle, and before the computer runs out.
 - **Everything slow happens in the background.** One line shows what is loading, also when it is several things. A list shows each of them, with its progress and a way to stop it.

@@ -90,7 +90,7 @@ footer{display:flex;flex-wrap:wrap;gap:12px 32px;justify-content:space-between;p
 <li>Opening a project runs nothing from it.</li>
 <li>Until you trust a project, you can look but not change anything with Git.</li>
 <li>It asks before anything that is hard to undo, and keeps copies of files it rolls back.</li>
-<li>It never uses the network unless you fetch, update or push.</li>
+<li>It uses the network only when you fetch, update or push, and to get what it needs to read a language, a database or a spreadsheet. It tells you when it does, and you can turn that off. Plugins and language tools come only after you say yes.</li>
 <li>There is no tracking.</li>
 </ul></section>
 <section id="install" class="two"><div><h2>Update it or remove it</h2><p>Hexcomb is one program file. On macOS and Linux it is in <code>~/.local/bin</code>, and on Windows in <code>%LOCALAPPDATA%\Programs\Hexcomb</code>.</p></div><div>
@@ -102,7 +102,7 @@ footer{display:flex;flex-wrap:wrap;gap:12px 32px;justify-content:space-between;p
 <div class="box"><p id="wget">macOS and Linux</p><div class="cmd"><code><span>wget</span> <span>-qO-</span> <span>https://16xlabs.com/hexcomb</span> <span>|</span> <span>sh</span></code><button type="button" aria-describedby="wget" aria-live="polite">Copy</button></div></div>
 <h3>What you need</h3><p>macOS 11 or newer, any 64-bit Linux, or Windows 11, on an Intel, AMD or ARM computer. Windows 10 should work too, but we haven’t tried it. <a href="https://github.com/engrmnaveed/hexcomb/blob/main/docs/installing.md">All about installing</a></p>
 </div></section>
-<section id="early"><h2>An early version</h2><p>Hexcomb is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. It doesn’t understand code yet, so there is no go to definition, completion or debugger. <a href="https://github.com/engrmnaveed/hexcomb/blob/main/docs/product-direction.md">See where it is heading</a>.</p></section>
+<section id="early"><h2>An early version</h2><p>Hexcomb is the first step towards one lean IDE for all kinds of projects, right in the terminal, on every system. It finds definitions and usages by name. It isn’t a full IDE yet: there is no completion and no debugger. <a href="https://github.com/engrmnaveed/hexcomb/blob/main/docs/product-direction.md">See where it is heading</a>.</p></section>
 </main>
 <footer><span>A 16xBrains project, licensed under Apache-2.0</span><a href="https://github.com/engrmnaveed/hexcomb">Source on GitHub</a></footer>
 <script>

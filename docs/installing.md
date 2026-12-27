@@ -28,7 +28,7 @@ powershell -c "irm https://16xlabs.com/hexcomb.ps1 | iex"
 2. It downloads the latest version from [GitHub](https://github.com/engrmnaveed/hexcomb/releases) and checks it against its SHA-256 checksum.
 3. It puts one file, `hexcomb`, in `~/.local/bin`. On Windows, that is `hexcomb.exe` in `%LOCALAPPDATA%\Programs\Hexcomb`.
 4. It adds `hxc` as a short name for the same program, unless something else on your computer already uses that name.
-5. If your terminal doesn't look there for programs yet, it adds one line to your shell's settings file and tells you which file. On Windows, it adds the folder to your own PATH.
+5. If your terminal doesn't look there for programs yet, it adds one line to your shell's settings and tells you in which file. With bash, that can be two files, because a login shell reads another one. On Windows, it adds the folder to your own PATH.
 
 It never asks for sudo or administrator rights. You can read the scripts first: [macOS and Linux](../scripts/install.sh), [Windows](../scripts/install.ps1).
 
