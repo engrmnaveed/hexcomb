@@ -117,6 +117,16 @@ mod tests {
         }
     }
 
+    /// The grammar for Swift has no name for the place where a macro's name stands.
+    #[test]
+    fn macros_in_swift_are_found() {
+        let text = "@freestanding(expression) macro shout() -> Int = #externalMacro(module: \"M\", type: \"L\")\n";
+        let all = read(text, Swift).unwrap().items;
+        assert_eq!(all.iter().map(|i| (i.name.as_str(), i.kind)).collect::<Vec<_>>(), [("shout", Kind::Macro)]);
+        let places = look_in("a.swift", &format!("{text}let n = #shout()\n"), Swift, "shout", &[]);
+        assert_eq!(places.iter().map(|p| (p.line, p.defines)).collect::<Vec<_>>(), [(0, Some(Kind::Macro)), (1, None)]);
+    }
+
     /// The quick look must never rule out what the thorough one finds.
     #[test]
     fn no_definition_is_ruled_out_by_what_stands_before_it() {

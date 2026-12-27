@@ -501,7 +501,7 @@ pub(crate) fn items(root: Node, text: &str, language: Language) -> Vec<Item> {
                 }
                 "enum_entry" => found.extend(fields("name").into_iter().filter(|x| x.kind() == "simple_identifier").map(|x| (Variant, x))),
                 "typealias_declaration" | "associatedtype_declaration" => name!(Type),
-                "macro_declaration" => name!(Macro),
+                "macro_declaration" => found.extend(first("simple_identifier").map(|x| (Macro, x))),
                 _ => {}
             },
             Language::Php => match k {
