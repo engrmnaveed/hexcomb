@@ -11,7 +11,7 @@ mod search;
 pub use grammars::{Grammars, VERSION, serve, start};
 pub use names::{Form, Import, Local, Spot, Use, under, uses_inside};
 pub use read::{Item, Kind, Mistake, Read, mistakes, read};
-pub use search::{Answer, Place, bare_members, best, look_in, related, wanted};
+pub use search::{Answer, Place, bare_members, best, excerpt, look_in, related, wanted};
 
 use hexcomb_text::Language;
 use tree_sitter::{Node, Parser, Tree};

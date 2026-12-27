@@ -79,15 +79,12 @@ pub fn look_in(path: &str, text: &str, language: Language, name: &str, beside: &
         let whole = text[from..].split(['\n', '\r']).next().unwrap_or("");
         let at = n.start_position().column..n.start_position().column + name.len();
         let kin = item.and_then(|i| i.owner.as_deref()).map_or(0, kin);
-        // Long lines are cut down to the part around the name.
-        let lead = whole.len() - whole.trim_start().len();
-        let first = whole.floor_char_boundary(if at.start > 160 { at.start - 60 } else { lead.min(at.start) });
-        let last = whole.ceil_char_boundary((first + 300).max(at.end).min(whole.len()));
+        let (text, mark) = excerpt(whole, &at);
         out.push(Place {
             path: path.to_string(),
             line: n.start_position().row,
-            mark: at.start - first..at.end - first,
-            text: whole[first..last].trim_end().to_string(),
+            mark,
+            text,
             at,
             defines: item.map(|i| i.kind),
             owner: item.and_then(|i| i.owner.clone()),
@@ -168,6 +165,15 @@ pub(crate) fn may_define(language: Language, before: &[u8]) -> bool {
         }
         _ => true,
     }
+}
+
+/// A line as it stands in a list, and where the name is in there. Long lines are cut down to the part around it, because the whole of
+/// a bundled file can be one line, and a list of thousands of them would fill the memory.
+pub fn excerpt(line: &str, at: &Range<usize>) -> (String, Range<usize>) {
+    let lead = line.len() - line.trim_start().len();
+    let first = line.floor_char_boundary(if at.start > 160 { at.start - 60 } else { lead.min(at.start) });
+    let last = line.ceil_char_boundary((first + 300).max(at.end).min(line.len()));
+    (line[first..last].trim_end().to_string(), at.start - first..at.end - first)
 }
 
 /// Goes through every file of a project that can use a name and contains it. Several threads hand over what they find.

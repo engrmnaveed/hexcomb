@@ -5,7 +5,7 @@ use crate::{
     keys::{Cmd, Key, Press},
     tools,
 };
-use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, is_code, wanted};
+use hexcomb_code::{Answer, Form, Grammars, Kind, Mistake, Place, bare_members, best, excerpt, is_code, wanted};
 use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_search::Names;
 use hexcomb_text::{Class, Language, clean, width};
@@ -63,10 +63,10 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
         return send(Event::Answered(a.run, String::new(), Answer::Nowhere("There is no name here that leads anywhere".into())));
     };
     let name = u.spot.name.clone();
+    let lines: Vec<&str> = a.text.lines().collect();
     let here = |line: usize, at: std::ops::Range<usize>| {
-        let text = a.text.lines().nth(line).unwrap_or("");
-        let lead = text.len() - text.trim_start().len();
-        Place { path: a.path.clone(), line, mark: at.start - lead..at.end - lead, text: text.trim().to_string(), at, ..Place::default() }
+        let (text, mark) = excerpt(lines.get(line).unwrap_or(&""), &at);
+        Place { path: a.path.clone(), line, mark, text, at, ..Place::default() }
     };
     // `mod tree;` names a file, so that is where it leads.
     let file = u.defines.as_ref().is_some_and(|d| d.kind == Kind::Module && d.promise);

@@ -9,7 +9,7 @@ use crate::{
     jobs::{Event, Job, Source},
     keys::{Key, Press},
 };
-use hexcomb_code::{Answer, Grammars, Place};
+use hexcomb_code::{Answer, Grammars, Place, excerpt};
 use hexcomb_search::Names;
 use hexcomb_text::{Language, clean};
 use hexcomb_tools::{
@@ -339,19 +339,8 @@ fn places(a: &crate::Ask, spots: &[Spot], g: Option<&Grammars>, name: &str) -> V
                 out.push(p.clone());
                 continue;
             }
-            let line = lines.get(s.line).copied().unwrap_or("").trim_end();
-            let lead = (line.len() - line.trim_start().len()).min(s.at.start);
-            // Generated files can have lines of any length.
-            let from = line.floor_char_boundary(if s.at.start > 160 { s.at.start - 60 } else { lead });
-            let to = line.ceil_char_boundary((from + 300).max(s.at.end).min(line.len()));
-            out.push(Place {
-                path: path.clone(),
-                line: s.line,
-                at: s.at.clone(),
-                text: line[from..to].to_string(),
-                mark: s.at.start - from..s.at.end - from,
-                ..Place::default()
-            })
+            let (text, mark) = excerpt(lines.get(s.line).copied().unwrap_or("").trim_end(), &s.at);
+            out.push(Place { path: path.clone(), line: s.line, at: s.at.clone(), text, mark, ..Place::default() })
         }
     }
     out

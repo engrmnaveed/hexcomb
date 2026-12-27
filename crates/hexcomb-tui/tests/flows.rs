@@ -2642,6 +2642,19 @@ fn random_keys_for_much_longer() {
     });
 }
 
+/// The whole of a bundled file is often one line. If every place in the list kept all of it, a large one would fill the memory.
+#[test]
+fn usages_in_a_bundled_file_keep_only_what_is_shown() {
+    let mut d = Desk::new();
+    let many: String = (0..500).map(|i| format!("e(e.a{i});")).collect();
+    put(&d.home, "bundle.js", &format!("function f(e){{{many}}}\n"));
+    d.caret("bundle.js", 1, 12);
+    d.keys("Alt+F7");
+    let all = &d.app.leads.places;
+    assert_eq!(all.len(), 1001);
+    assert!(all.iter().all(|p| p.text.len() < 400 && &p.text[p.mark.clone()] == "e"));
+}
+
 #[test]
 fn a_filtered_log_opens_at_once_and_keeps_its_place() {
     let mut d = Desk::new();
