@@ -592,10 +592,10 @@ impl App {
             Some(Pane::Project) => &mut self.tree_list,
             Some(Pane::Review) => &mut self.review.list,
             Some(Pane::Commit) => &mut self.commit.list,
-            Some(Pane::Branches) => &mut self.branch_list,
+            Some(Pane::Branches) => &mut self.log.branch_list,
             Some(Pane::Log) => &mut self.log.list,
-            Some(Pane::Files) => &mut self.file_list,
-            Some(Pane::Details) => return to(&mut self.message_top),
+            Some(Pane::Files) => &mut self.log.file_list,
+            Some(Pane::Details) => return to(&mut self.log.message_top),
             Some(Pane::Editor) => {
                 if let Some(t) = self.tab_mut() {
                     t.loose = Some(t.at());
@@ -624,9 +624,9 @@ impl App {
             Pane::Project => self.tree_list.loose = None,
             Pane::Review => self.review.list.loose = None,
             Pane::Commit => self.commit.list.loose = None,
-            Pane::Branches => self.branch_list.loose = None,
+            Pane::Branches => self.log.branch_list.loose = None,
             Pane::Log => self.log.list.loose = None,
-            Pane::Files => self.file_list.loose = None,
+            Pane::Files => self.log.file_list.loose = None,
             Pane::Editor => {
                 if let Some(t) = self.tab_mut() {
                     t.loose = None

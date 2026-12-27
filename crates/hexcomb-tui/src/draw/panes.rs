@@ -156,28 +156,28 @@ pub(super) fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R, hides: bool) -> O
             if a.repo.is_none() {
                 quiet(b, "This folder isn't a Git project.")
             }
-            let n = a.branch_rows.len();
-            for (y, k) in a.branch_list.view(n, h).enumerate() {
-                spot(a, p, i, y, k, matches!(a.branch_rows[k], BranchRow::Group(..)).then_some(0));
-                let l = branch_row(a, a.branch_rows[k], w, &find);
-                row(b, i, y, k == a.branch_list.sel, focus, l)
+            let n = a.log.branch_rows.len();
+            for (y, k) in a.log.branch_list.view(n, h).enumerate() {
+                spot(a, p, i, y, k, matches!(a.log.branch_rows[k], BranchRow::Group(..)).then_some(0));
+                let l = branch_row(a, a.log.branch_rows[k], w, &find);
+                row(b, i, y, k == a.log.branch_list.sel, focus, l)
             }
         }
         Pane::Log => log(b, a, i, focus, &find),
         Pane::Files => {
-            if a.file_rows.is_empty()
-                && let Some(c) = a.selected_commit()
+            if a.log.file_rows.is_empty()
+                && let Some(c) = a.log.selected_commit()
             {
-                quiet(b, if a.details.contains_key(&c.id) { "No changed files" } else { "Loading…" })
+                quiet(b, if a.log.details.contains_key(&c.id) { "No changed files" } else { "Loading…" })
             }
-            let range = a.file_list.view(a.file_rows.len(), h);
-            let kinds: Option<&Vec<FileChange>> = a.selected_commit().and_then(|c| a.details.get(&c.id));
+            let range = a.log.file_list.view(a.log.file_rows.len(), h);
+            let kinds: Option<&Vec<FileChange>> = a.log.selected_commit().and_then(|c| a.log.details.get(&c.id));
             for (y, k) in range.enumerate() {
-                let t = &a.file_rows[k];
+                let t = &a.log.file_rows[k];
                 spot(a, p, i, y, k, None);
                 let mut l = vec![Span::raw("  ".repeat(t.depth))];
                 file_name(&mut l, t, kinds.and_then(|d| d.get(t.files[0])).filter(|_| t.leaf).map(|f| f.kind), &find);
-                row(b, i, y, k == a.file_list.sel, focus, l)
+                row(b, i, y, k == a.log.file_list.sel, focus, l)
             }
         }
         Pane::Details => details(b, a, i),
@@ -293,7 +293,7 @@ fn branch_row(a: &App, r: BranchRow, w: usize, find: &str) -> Vec<Span<'static>>
     match r {
         BranchRow::Head => vec![Span::styled("  HEAD (Current Branch)", s(TEXT))],
         BranchRow::Group(k, n) => vec![
-            Span::styled(if a.is_closed(k) { "▸ " } else { "▾ " }, s(DIM)),
+            Span::styled(if a.log.is_closed(k) { "▸ " } else { "▾ " }, s(DIM)),
             Span::styled(
                 match k {
                     RefKind::Local => "Local",
@@ -307,7 +307,7 @@ fn branch_row(a: &App, r: BranchRow, w: usize, find: &str) -> Vec<Span<'static>>
         BranchRow::Branch(x) => {
             let v = &a.log.refs[x];
             let head = v.kind == RefKind::Local && a.log.head.branch.as_ref() == Some(&v.name);
-            let t = a.tracking.iter().find(|t| v.kind == RefKind::Local && t.branch == v.name);
+            let t = Some(v).filter(|v| v.kind == RefKind::Local).and_then(|v| a.log.track(&v.name));
             let cap = |n: u32| if n > 99 { "99+".to_string() } else { n.to_string() };
             let down = t.filter(|t| t.behind > 0).map_or(String::new(), |t| format!(" ↙{}", cap(t.behind)));
             let up = t.filter(|t| t.ahead > 0).map_or(String::new(), |t| format!(" ↗{}", cap(t.ahead)));
@@ -354,7 +354,7 @@ fn log(b: &mut Buffer, a: &mut App, i: R, focus: bool, find: &str) {
     let head = a.log.head.commit.and_then(|c| a.log.history.row(c));
     for (y, k) in range.enumerate() {
         spot(a, Pane::Log, i, y, k, None);
-        let Some(c) = a.commit_at(k) else { continue };
+        let Some(c) = a.log.commit_at(k) else { continue };
         let at = a.log.graph.row(k);
         let on = k == a.log.list.sel;
         if !on && a.log.mine.get(at) == Some(&true) {
@@ -401,7 +401,7 @@ fn log(b: &mut Buffer, a: &mut App, i: R, focus: bool, find: &str) {
 }
 
 fn details(b: &mut Buffer, a: &mut App, i: R) {
-    let Some(c) = a.selected_commit() else { return };
+    let Some(c) = a.log.selected_commit() else { return };
     let w = (i.width as usize).saturating_sub(2).max(1);
     let mut l: Vec<(String, Style)> = wrap(&c.subject, w).into_iter().map(|t| (t, bold(TEXT))).collect();
     l.push(Default::default());
@@ -420,8 +420,8 @@ fn details(b: &mut Buffer, a: &mut App, i: R) {
     if let Some(t) = a.log.history.row(c.id).and_then(|r| a.log.labels.get(&r)) {
         l.extend(wrap(&t.join(", "), w).into_iter().map(|t| (t, s(HONEY))))
     }
-    a.message_top = a.message_top.min(l.len().saturating_sub(i.height as usize));
-    for (y, (t, st)) in l.into_iter().skip(a.message_top).take(i.height as usize).enumerate() {
+    a.log.message_top = a.log.message_top.min(l.len().saturating_sub(i.height as usize));
+    for (y, (t, st)) in l.into_iter().skip(a.log.message_top).take(i.height as usize).enumerate() {
         put(b, i.x + 1, i.y + y as u16, i.width.saturating_sub(1), Span::styled(t, st))
     }
 }

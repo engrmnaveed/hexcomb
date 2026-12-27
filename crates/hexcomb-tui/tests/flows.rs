@@ -206,7 +206,7 @@ fn the_wheel_scrolls_without_choosing() {
     let sel = d.app.log.list.sel;
     (0..4).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
     // Which commit that is depends on the clock, because an agent's commit may fall in the same second.
-    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.commit_at(12).unwrap().subject.clone());
+    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.log.commit_at(12).unwrap().subject.clone());
     assert_eq!(top.y, r.y - 5, "row 12 is the first one now");
     assert!(d.text_at(top).contains(&first), "{first}");
     assert_eq!((d.app.log.list.sel, d.app.log.list.top), (sel, 12), "the same commit stays chosen");
@@ -1187,7 +1187,7 @@ fn commit_one_change_out_of_two() {
     assert_eq!(git(&d.home, &["show", "--format=%s", "--numstat"]), "Plant seven\n\n1\t1\tsrc/tree.rs\n");
     assert!(git(&d.home, &["show", "HEAD:src/tree.rs"]).contains("plant(7)"));
     assert!(fs::read_to_string(d.home.join("src/tree.rs")).unwrap().contains("plant(9)"), "the other change is still in the folder");
-    assert_eq!(d.app.commit_at(0).unwrap().subject, "Plant seven", "the log shows it at once");
+    assert_eq!(d.app.log.commit_at(0).unwrap().subject, "Plant seven", "the log shows it at once");
 }
 
 #[test]
@@ -1198,8 +1198,8 @@ fn your_own_commit_comes_first_when_an_agent_commits_in_the_same_second() {
     assert!(command(&d.agent("a")).args(amend).env("GIT_COMMITTER_DATE", same).status().unwrap().success());
     assert_eq!(git(&d.home, &["show", "-s", "--format=%ct", "main"]), git(&d.home, &["show", "-s", "--format=%ct", "agent/a"]));
     d.look();
-    assert_eq!(d.app.commit_at(0).unwrap().subject, "Add a log");
-    assert_eq!(d.app.commit_at(1).unwrap().subject, "Plant more");
+    assert_eq!(d.app.log.commit_at(0).unwrap().subject, "Add a log");
+    assert_eq!(d.app.log.commit_at(1).unwrap().subject, "Plant more");
 }
 
 /// With this setting, which is usual on Windows, files on disk have other line endings than in Git.
@@ -1298,10 +1298,10 @@ fn find_in_files_and_in_history() {
     d.keys("Enter");
     assert_eq!(d.app.log.graph.len(), 1);
     assert!(d.screen().contains("Text: plant more"));
-    let id = d.app.selected_commit().unwrap().id.to_string();
+    let id = d.app.log.selected_commit().unwrap().id.to_string();
     d.app.run(Cmd::FilterClear);
     assert_eq!(
-        (d.app.log.graph.len(), d.app.selected_commit().unwrap().id.to_string()),
+        (d.app.log.graph.len(), d.app.log.selected_commit().unwrap().id.to_string()),
         (all, id.clone()),
         "the same commit stays selected"
     );
@@ -1317,7 +1317,7 @@ fn find_in_files_and_in_history() {
     d.app.run(Cmd::FilterClear);
     d.keys("Home");
     d.write("start");
-    assert_eq!(d.app.selected_commit().unwrap().subject, "Start");
+    assert_eq!(d.app.log.selected_commit().unwrap().subject, "Start");
 }
 
 // ---- Finding the way in code -------------------------------------------------------------------------------------------
@@ -1694,7 +1694,7 @@ fn long_lines() -> Desk {
 #[test]
 fn long_lines_in_the_log_can_be_followed_with_keys() {
     let mut d = long_lines();
-    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    let here = |d: &Desk| d.app.log.selected_commit().unwrap().subject.clone();
     assert_eq!((d.app.log.graph.len(), here(&d).as_str()), (53, "Merge the map"));
     assert!(d.screen().contains("↓ Draw a map · Sam"), "the bottom line says where the arrow leads");
     d.keys("Shift+Right");
@@ -1733,7 +1733,7 @@ fn long_lines_in_the_log_can_be_followed_with_keys() {
 #[test]
 fn long_lines_in_the_log_can_be_followed_with_a_click() {
     let mut d = long_lines();
-    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    let here = |d: &Desk| d.app.log.selected_commit().unwrap().subject.clone();
     let s = d.screen();
     assert!(s.contains('↓') && !s.contains('↑'), "{s}");
     let branch = d.app.log.graph.len() - 2;
@@ -1758,7 +1758,7 @@ fn from_a_commit_to_its_differences_with_enter_alone() {
     d.write("Plant more");
     d.keys("Enter");
     assert_eq!(d.app.focus, Pane::Files);
-    assert_eq!(d.app.file_rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["src", "new.rs", "tree.rs"]);
+    assert_eq!(d.app.log.file_rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["src", "new.rs", "tree.rs"]);
     d.keys("Down Enter");
     assert!(d.app.tab().unwrap().title.starts_with("tree.rs ("));
     d.keys("F7");
@@ -2385,7 +2385,7 @@ fn a_filtered_log_opens_at_once_and_keeps_its_place() {
     d.keys("Ctrl+F");
     d.write("Water");
     d.keys("Enter Down Down Down");
-    let here = |d: &Desk| d.app.selected_commit().map(|c| c.subject.clone());
+    let here = |d: &Desk| d.app.log.selected_commit().map(|c| c.subject.clone());
     assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), 8), "{} {}", d.note(), d.asked());
     // An agent commits, once something that fits and once something that doesn't.
     for (n, more) in [("Water 9", 9), ("Weed", 9)] {

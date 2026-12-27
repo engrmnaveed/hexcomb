@@ -159,7 +159,7 @@ impl App {
         self.commit.amend = !self.commit.amend;
         if self.commit.amend
             && self.commit.message.text().trim().is_empty()
-            && let Some(c) = self.head_commit()
+            && let Some(c) = self.log.head_commit()
         {
             self.commit.message = Buffer::new(&if c.body.is_empty() { c.subject.clone() } else { format!("{}\n\n{}", c.subject, c.body) })
         }
@@ -228,8 +228,7 @@ impl App {
 
     pub(crate) fn push(&mut self) {
         let Some(branch) = self.log.head.branch.clone() else { return self.say("No branch is checked out, so there is nothing to push") };
-        let t = self.tracking.iter().find(|t| t.branch == branch);
-        let body = match t {
+        let body = match self.log.track(&branch) {
             Some(t) if t.ahead == 0 => return self.say(format!("{} already has everything", t.upstream)),
             Some(t) if t.behind > 0 => {
                 return self.say(format!("{} has {} you don't have. Update first", t.upstream, count(t.behind as usize, "commit")));

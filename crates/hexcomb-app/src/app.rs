@@ -7,8 +7,8 @@ mod lists;
 pub use lists::{tree, view, window};
 
 use crate::{
-    Area, Body, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, Mode, Moved, NONE, Pane, Picking, Pointer, ReviewWindow, Root,
-    Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Mode, Moved, NONE, Pane, Picking, Pointer,
+    ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
     connect::{Found, Places},
     count, edit,
     fetch::{Makers, Shop},
@@ -17,7 +17,7 @@ use crate::{
     menu::{self, Item},
 };
 use hexcomb_code::Grammars;
-use hexcomb_git::{Commit, FileChange, Filter, Graph, Head, History, Id, Kind, Reader, Ref, RefKind, Repo, Track};
+use hexcomb_git::{Filter, Kind, Repo};
 use hexcomb_review::{
     Notes,
     agents::{self, Agent},
@@ -25,10 +25,8 @@ use hexcomb_review::{
 use hexcomb_search::{Names, Ranker};
 use hexcomb_text::{Buffer, Language, Move, Pack, clean};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -60,39 +58,11 @@ pub struct Node {
     pub dir: bool,
     pub open: bool,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BranchRow {
-    Head,
-    Group(RefKind, usize),
-    Branch(usize),
-}
-
-#[derive(Default)]
-pub struct LogWindow {
-    pub history: Arc<History>,
-    pub graph: Graph,
-    /// Rows that belong to the branch that is checked out.
-    pub mine: Vec<bool>,
-    pub refs: Vec<Ref>,
-    pub head: Head,
-    pub labels: HashMap<usize, Vec<String>>,
-    pub list: List,
-    pub filter: Filter,
-    pub loaded: bool,
-    pub busy: bool,
-    pub problem: Option<String>,
-    pub(crate) seen: u64,
-    pub(crate) whole: Option<Graph>,
-    pub(crate) seek: Option<Id>,
-    /// Where jumps along the lines started, for going back.
-    pub(crate) back: Vec<Id>,
-}
 
 pub struct App {
     pub root: PathBuf,
     pub name: String,
     pub repo: Option<Repo>,
-    pub(crate) reader: Option<Reader>,
     pub notes: Notes,
     pub(crate) state: Option<PathBuf>,
     pub term: Terminal,
@@ -155,15 +125,6 @@ pub struct App {
     pub(crate) trail: Vec<crate::leads::Step>,
     pub(crate) ahead: Vec<crate::leads::Step>,
     pub log: LogWindow,
-    pub(crate) commits: RefCell<HashMap<Id, Rc<Commit>>>,
-    pub branch_rows: Vec<BranchRow>,
-    pub branch_list: List,
-    pub(crate) closed: HashSet<RefKind2>,
-    pub tracking: Vec<Track>,
-    pub details: HashMap<Id, Vec<FileChange>>,
-    pub file_rows: Vec<TreeRow>,
-    pub file_list: List,
-    pub message_top: usize,
     pub review: ReviewWindow,
     pub commit: CommitWindow,
     /// A merge or rebase that Git has started and that waits for the user.
@@ -192,7 +153,6 @@ pub struct App {
     /// Those that the user has been asked about. Nobody is asked twice.
     pub(crate) asked_hosts: Vec<String>,
 }
-type RefKind2 = u8;
 
 /// How often Hexcomb looks for changes made by others, at most. It slows down if looking takes long.
 const LOOK: Duration = Duration::from_secs(3);
@@ -214,7 +174,7 @@ impl App {
         let toolbox = Toolbox::new(state.as_ref().map(|s| s.join("tools")), Makers::ours(), root.clone(), repo.is_some());
         let agents = state.as_ref().map(|s| agents::all(s, chrono::Utc::now().timestamp())).unwrap_or_default();
         let mut a = App {
-            reader: repo.as_ref().map(Repo::reader),
+            log: LogWindow::new(repo.as_ref()),
             commit: CommitWindow {
                 status: vec![],
                 rows: vec![],
@@ -276,16 +236,6 @@ impl App {
             named: vec![],
             trail: vec![],
             ahead: vec![],
-            log: LogWindow::default(),
-            commits: RefCell::default(),
-            branch_rows: vec![],
-            branch_list: List::default(),
-            closed: HashSet::new(),
-            tracking: vec![],
-            details: HashMap::new(),
-            file_rows: vec![],
-            file_list: List::default(),
-            message_top: 0,
             review: ReviewWindow::default(),
             unfinished: None,
             resolved: vec![],
@@ -451,34 +401,6 @@ impl App {
     pub fn waiting(&self) -> String {
         count(self.commit.status.len(), "file")
     }
-}
-
-/// The names shown next to commits. A branch and its remote twin share one label, as in "origin & main".
-pub(crate) fn labels(refs: &[Ref], h: &History) -> HashMap<usize, Vec<String>> {
-    let mut at: HashMap<usize, Vec<&Ref>> = HashMap::new();
-    for r in refs {
-        if let Some(i) = h.row(r.target) {
-            at.entry(i).or_default().push(r)
-        }
-    }
-    at.into_iter()
-        .map(|(i, here)| {
-            let twin = |r: &Ref| here.iter().find(|x| x.kind == RefKind::Remote && x.name.split_once('/').is_some_and(|n| n.1 == r.name));
-            let mut out = vec![];
-            for r in &here {
-                match r.kind {
-                    RefKind::Local => out.push(match twin(r) {
-                        Some(t) => format!("{} & {}", t.name.split_once('/').unwrap().0, r.name),
-                        None => r.name.clone(),
-                    }),
-                    RefKind::Remote
-                        if here.iter().any(|x| x.kind == RefKind::Local && r.name.split_once('/').is_some_and(|n| n.1 == x.name)) => {}
-                    _ => out.push(r.name.clone()),
-                }
-            }
-            (i, out.iter().map(|n| clean(n)).collect())
-        })
-        .collect()
 }
 
 /// A date the way JetBrains writes it: minutes ago, today, yesterday, or the day itself.

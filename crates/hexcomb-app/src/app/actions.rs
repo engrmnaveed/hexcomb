@@ -331,7 +331,7 @@ impl App {
                 }
             }
             Cmd::NewBranch => {
-                if let Some(c) = self.selected_commit() {
+                if let Some(c) = self.log.selected_commit() {
                     let t = format!("It will start at “{}”.", c.subject);
                     self.dialog = Some(
                         Dialog::new("New branch", t, vec![("Create and Switch", Then::NewBranch(c.id)), ("Cancel", Then::Close)])
@@ -339,12 +339,10 @@ impl App {
                     )
                 }
             }
-            Cmd::SwitchBranch | Cmd::MergeBranch => match self.branch_rows.get(self.branch_list.sel) {
-                Some(BranchRow::Branch(b)) => {
-                    let r = self.log.refs[*b].clone();
-                    if c == Cmd::SwitchBranch { self.switch(&r) } else { self.merge_ref(&r) }
-                }
-                _ => self.say("Choose a branch in the Git window first"),
+            Cmd::SwitchBranch | Cmd::MergeBranch => match self.log.selected_branch().cloned() {
+                Some(r) if c == Cmd::SwitchBranch => self.switch(&r),
+                Some(r) => self.merge_ref(&r),
+                None => self.say("Choose a branch in the Git window first"),
             },
             Cmd::ChangedFiles => self.go(Pane::Files),
             Cmd::FullMessage => self.go(Pane::Details),
@@ -353,7 +351,7 @@ impl App {
             Cmd::ChildCommit => self.go_to_child(),
             Cmd::JumpBack => self.jump_back(),
             Cmd::CopyId => {
-                if let Some(c) = self.selected_commit() {
+                if let Some(c) = self.log.selected_commit() {
                     self.effects.push(Effect::Copy(c.id.to_string()));
                     self.say(format!("Copied {}", &c.id.to_string()[..10]))
                 }
@@ -422,8 +420,8 @@ impl App {
                 crate::DiffLine::Note { text, .. } => Some(text.clone()),
             }),
             (Pane::Editor, Some(Body::Merge(m))) => m.words(m.sel).first().map(|t| t.to_string()),
-            (Pane::Log, _) => self.selected_commit().map(|c| c.id.to_string()),
-            (Pane::Details, _) => self.selected_commit().map(|c| format!("{}\n\n{}", c.subject, c.body).trim().to_string()),
+            (Pane::Log, _) => self.log.selected_commit().map(|c| c.id.to_string()),
+            (Pane::Details, _) => self.log.selected_commit().map(|c| format!("{}\n\n{}", c.subject, c.body).trim().to_string()),
             (p, _) => Some(self.row_text(p, self.list_of(p).sel)),
         };
         match t.filter(|t| !t.is_empty()) {

@@ -13,14 +13,14 @@ impl App {
                 if l.history.complete {
                     self.end(Doing::History)
                 }
-                self.loaded(l)
+                self.log.came(l, &mut self.jobs)
             }
             Event::History(Err(e)) => {
                 self.end(Doing::History);
                 self.log.loaded = true;
                 self.log.problem = Some(clean(&e))
             }
-            Event::Tracking(t) => self.tracking = t,
+            Event::Tracking(t) => self.log.tracking = t,
             Event::Moved => self.read_history(),
             Event::Unfinished(u) => self.unfinished = u,
             Event::Status(s) => {
@@ -37,23 +37,7 @@ impl App {
                 self.looking = false;
                 self.next_look = Instant::now() + LOOK.max(Duration::from_millis(millis * 20))
             }
-            Event::Found(f, r) => {
-                if f == self.log.filter {
-                    self.log.busy = false;
-                    match r {
-                        Ok(g) => {
-                            self.log.graph = g;
-                            // The rest of a long history can still bring the commit that is looked for.
-                            let was = self.log.seek;
-                            if self.log.history.complete {
-                                self.log.seek = None
-                            }
-                            self.land(was)
-                        }
-                        Err(e) => self.log.problem = Some(clean(&e)),
-                    }
-                }
-            }
+            Event::Found(f, r) => self.log.found(f, r, &mut self.jobs),
             Event::Fetching(p, n) => {
                 if let Some(size) = self.shop.size(p) {
                     self.progress(Doing::Grammar(p), n, size)
@@ -85,22 +69,10 @@ impl App {
             }
             Event::Tables(id, r) => self.tables_read(id, *r),
             Event::Ignored(i) => self.ignored = i.into_iter().collect(),
-            Event::Details(id, r) => {
-                let r = match r {
-                    Ok(r) => r,
-                    Err(e) => return self.say(e),
-                };
-                if self.selected_commit().is_some_and(|c| c.id == id) {
-                    self.file_rows = tree(r.iter().map(|f| f.path.as_str()));
-                    if self.focus == Pane::Files {
-                        self.file_list.sel = self.file_rows.iter().position(|r| r.leaf).unwrap_or(0)
-                    }
-                }
-                if self.details.len() > 300 {
-                    self.details.clear()
-                }
-                self.details.insert(id, r);
-            }
+            Event::Details(id, r) => match r {
+                Ok(r) => self.log.details_came(id, r, self.focus == Pane::Files),
+                Err(e) => self.say(e),
+            },
             Event::Compared(s, f, d) => self.compared(s, f, *d),
             Event::Painted(s, p, a, b, m) => self.painted(s, p, a, b, m),
             Event::Coloured { tab, version, colours } => self.coloured(tab, version, colours),

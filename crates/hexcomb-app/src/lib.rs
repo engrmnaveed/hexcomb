@@ -33,6 +33,7 @@ pub use commit::*;
 pub use conflicts::*;
 pub use layout::*;
 pub use leads::*;
+pub use log::{BranchRow, LogWindow};
 pub use mouse::*;
 pub use popups::*;
 pub use review::*;

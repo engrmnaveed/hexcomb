@@ -29,7 +29,7 @@ pub(super) fn top(b: &mut Buffer, a: &App, w: u16) {
             head.branch.clone().unwrap_or_else(|| head.commit.map_or("no commits yet".into(), |c| format!("at {}", &c.to_string()[..8])));
         l.push(Span::styled("  ⎇ ", s(DIM)));
         l.push(Span::styled(clean(&cut(&branch, 40)), s(TEXT)));
-        if let Some(t) = a.tracking.iter().find(|t| Some(&t.branch) == head.branch.as_ref()) {
+        if let Some(t) = head.branch.as_ref().and_then(|b| a.log.track(b)) {
             if t.behind > 0 {
                 l.push(Span::styled(format!(" ↙{}", t.behind), s(BLUE)))
             }
@@ -143,7 +143,7 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
         }
         Line::from(l)
     };
-    let far = if a.focus == Pane::Log && matches!(a.mode, Mode::Work) { a.far() } else { vec![] };
+    let far = if a.focus == Pane::Log && matches!(a.mode, Mode::Work) { a.log.far() } else { vec![] };
     let l = match &a.mode {
         Mode::Nav { .. } => keys(
             "NAVIGATE",

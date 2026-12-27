@@ -7,10 +7,10 @@ impl App {
             Pane::Project => self.tree.len(),
             Pane::Review => self.review.rows.len(),
             Pane::Commit => self.commit.rows.len(),
-            Pane::Branches => self.branch_rows.len(),
+            Pane::Branches => self.log.branch_rows.len(),
             Pane::Log => self.log.graph.len(),
-            Pane::Files => self.file_rows.len(),
-            Pane::Details => self.selected_commit().map_or(0, |c| c.body.lines().count() + 6),
+            Pane::Files => self.log.file_rows.len(),
+            Pane::Details => self.log.selected_commit().map_or(0, |c| c.body.lines().count() + 6),
             Pane::Editor => self.tab().map_or(0, Tab::rows),
             Pane::Message => 0,
         }
@@ -20,10 +20,10 @@ impl App {
             Pane::Project => self.tree_list,
             Pane::Review => self.review.list,
             Pane::Commit => self.commit.list,
-            Pane::Branches => self.branch_list,
+            Pane::Branches => self.log.branch_list,
             Pane::Log => self.log.list,
-            Pane::Files => self.file_list,
-            Pane::Details => List { sel: self.message_top, ..List::default() },
+            Pane::Files => self.log.file_list,
+            Pane::Details => List { sel: self.log.message_top, ..List::default() },
             Pane::Editor => List { sel: self.tab().filter(|t| t.file().is_none()).map_or(0, Tab::at), ..List::default() },
             Pane::Message => List::default(),
         }
@@ -31,18 +31,18 @@ impl App {
     pub(crate) fn row_text(&self, p: Pane, i: usize) -> String {
         match p {
             Pane::Project => self.tree.get(i).map(|n| n.name.clone()),
-            Pane::Files => self.file_rows.get(i).map(|r| r.label.clone()),
+            Pane::Files => self.log.file_rows.get(i).map(|r| r.label.clone()),
             Pane::Commit => self.commit.rows.get(i).map(|r| r.label.clone()),
             Pane::Review => self.review.rows.get(i).map(|r| match r {
                 crate::ReviewRow::Work(w) => self.review.works[*w].branch.clone(),
                 crate::ReviewRow::File(w, f) => self.review.works[*w].files[*f].0.path.clone(),
             }),
-            Pane::Branches => self.branch_rows.get(i).map(|r| match r {
+            Pane::Branches => self.log.branch_rows.get(i).map(|r| match r {
                 BranchRow::Branch(b) => self.log.refs[*b].name.clone(),
                 _ => String::new(),
             }),
             Pane::Log => {
-                (i < self.log.graph.len()).then(|| self.commit_at(i).map(|c| format!("{} {} {}", c.subject, c.author, c.id))).flatten()
+                (i < self.log.graph.len()).then(|| self.log.commit_at(i).map(|c| format!("{} {} {}", c.subject, c.author, c.id))).flatten()
             }
             _ => None,
         }
@@ -53,13 +53,13 @@ impl App {
             Pane::Project => self.tree_list.sel = i,
             Pane::Review => self.review.list.sel = i,
             Pane::Commit => self.commit.list.sel = i,
-            Pane::Branches => self.branch_list.sel = i,
+            Pane::Branches => self.log.branch_list.sel = i,
             Pane::Log => {
                 self.log.list.sel = i;
-                self.picked()
+                self.log.picked(&mut self.jobs)
             }
-            Pane::Files => self.file_list.sel = i,
-            Pane::Details => self.message_top = i,
+            Pane::Files => self.log.file_list.sel = i,
+            Pane::Details => self.log.message_top = i,
             Pane::Editor => {
                 if let Some(d) = self.diff_mut() {
                     d.sel = i;
@@ -101,17 +101,7 @@ impl App {
         match self.focus {
             Pane::Project => self.fold(right),
             Pane::Review => self.open_review(Some(right)),
-            Pane::Branches => {
-                if let Some(BranchRow::Group(k, _)) = self.branch_rows.get(self.branch_list.sel) {
-                    let k = *k as u8;
-                    if right {
-                        self.closed.remove(&k);
-                    } else {
-                        self.closed.insert(k);
-                    }
-                    self.branch_tree()
-                }
-            }
+            Pane::Branches => self.log.fold(right),
             Pane::Editor => {
                 if let Some(t) = self.tab_mut() {
                     t.side = if right { t.side + 8 } else { t.side.saturating_sub(8) }
@@ -135,27 +125,22 @@ impl App {
             }
             Pane::Review => self.open_review(None),
             Pane::Commit => self.open_change(),
-            Pane::Branches => match self.branch_rows.get(self.branch_list.sel).copied() {
+            Pane::Branches => match self.log.branch_rows.get(self.log.branch_list.sel).copied() {
                 Some(BranchRow::Branch(b)) => {
                     let t = self.log.refs[b].target;
                     self.show_commit(t)
                 }
                 Some(BranchRow::Head) => self.run(Cmd::CurrentBranch),
-                Some(BranchRow::Group(k, _)) => {
-                    let shut = self.closed.contains(&(k as u8));
-                    self.sideways(shut)
-                }
+                Some(BranchRow::Group(k, _)) => self.log.fold(self.log.is_closed(k)),
                 None => {}
             },
             Pane::Log => {
                 self.go(Pane::Files);
-                self.file_list.sel = self.file_rows.iter().position(|r| r.leaf).unwrap_or(0)
+                self.log.first_file()
             }
             Pane::Files => {
-                if let (Some(r), Some(c)) = (self.file_rows.get(self.file_list.sel).filter(|r| r.leaf), self.selected_commit())
-                    && let Some(f) = self.details.get(&c.id).and_then(|d| d.get(r.files[0])).cloned()
-                {
-                    self.compare(Source::Commit { id: c.id }, f)
+                if let Some((id, f)) = self.log.selected_file() {
+                    self.compare(Source::Commit { id }, f)
                 }
             }
             Pane::Editor => self.enter_tab(),
