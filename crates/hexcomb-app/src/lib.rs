@@ -36,6 +36,7 @@ pub use leads::*;
 pub use log::{BranchRow, LogWindow};
 pub use mouse::*;
 pub use popups::*;
+pub use project::{Node, ProjectWindow};
 pub use review::*;
 pub use tables::{Record, TableView};
 pub use tabs::*;

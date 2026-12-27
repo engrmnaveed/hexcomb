@@ -60,7 +60,7 @@ impl App {
         self.commit.status = s;
         let at = was.and_then(|w| self.commit.rows.iter().position(|r| r.leaf && self.commit.status[r.files[0]].path == w));
         self.commit.list.sel = at.unwrap_or(self.commit.list.sel).min(self.commit.rows.len().saturating_sub(1));
-        self.colours = self.commit.status.iter().map(|s| (s.path.clone(), s.kind)).collect();
+        self.project.colours = self.commit.status.iter().map(|s| (s.path.clone(), s.kind)).collect();
         let again: Vec<FileChange> = self
             .tabs
             .iter()

@@ -102,10 +102,10 @@ pub(super) fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R, hides: bool) -> O
     };
     match p {
         Pane::Project => {
-            for (y, k) in a.tree_list.view(a.tree.len(), h).enumerate() {
-                let t = &a.tree[k];
+            for (y, k) in a.project.list.view(a.project.tree.len(), h).enumerate() {
+                let t = &a.project.tree[k];
                 spot(a, p, i, y, k, t.dir.then_some(t.depth as u16 * 2));
-                let col = match a.colour_of(&t.path) {
+                let col = match a.project.colour_of(&t.path) {
                     None => TEXT,
                     Some(None) => RUST,
                     Some(Some(k)) => state(k),
@@ -115,7 +115,7 @@ pub(super) fn pane(b: &mut Buffer, a: &mut App, p: Pane, r: R, hides: bool) -> O
                     Span::styled(if t.dir { "▪ " } else { "  " }, s(DIM)),
                 ];
                 l.extend(marked(&t.name, &find, s(col)));
-                row(b, i, y, k == a.tree_list.sel, focus, l)
+                row(b, i, y, k == a.project.list.sel, focus, l)
             }
         }
         Pane::Review => {

@@ -369,7 +369,7 @@ impl App {
                 &self.log.filter.user.clone(),
             ),
             Cmd::FilterPath => {
-                let start = if self.focus == Pane::Project { self.tree.get(self.tree_list.sel).map(|n| n.path.clone()) } else { None }
+                let start = if self.focus == Pane::Project { self.project.selected().map(|n| n.path.clone()) } else { None }
                     .unwrap_or(self.log.filter.path.clone());
                 self.ask_filter("Show commits that changed this", "A file or folder in the project.", Then::FilterPath, &start)
             }

@@ -8,7 +8,7 @@ pub use lists::{tree, view, window};
 
 use crate::{
     Area, Body, BranchRow, CommitWindow, Dialog, Doing, Field, Finder, Leads, Left, LogWindow, Mode, Moved, NONE, Pane, Picking, Pointer,
-    ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
+    ProjectWindow, ReviewWindow, Root, Spot, Tab, Task, Then, ToolView, Toolbox, TreeRow,
     connect::{Found, Places},
     count, edit,
     fetch::{Makers, Shop},
@@ -17,7 +17,7 @@ use crate::{
     menu::{self, Item},
 };
 use hexcomb_code::Grammars;
-use hexcomb_git::{Filter, Kind, Repo};
+use hexcomb_git::{Filter, Repo};
 use hexcomb_review::{
     Notes,
     agents::{self, Agent},
@@ -25,7 +25,7 @@ use hexcomb_review::{
 use hexcomb_search::{Names, Ranker};
 use hexcomb_text::{Buffer, Language, Move, Pack, clean};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -49,14 +49,6 @@ impl List {
 pub enum Effect {
     Copy(String),
     Paste,
-}
-
-pub struct Node {
-    pub path: String,
-    pub name: String,
-    pub depth: usize,
-    pub dir: bool,
-    pub open: bool,
 }
 
 pub struct App {
@@ -106,10 +98,7 @@ pub struct App {
     /// Letters typed to jump within a list.
     pub find: String,
     pub(crate) last_find: String,
-    pub tree: Vec<Node>,
-    pub tree_list: List,
-    pub colours: HashMap<String, Kind>,
-    pub ignored: HashSet<String>,
+    pub project: ProjectWindow,
     pub tabs: Vec<Tab>,
     pub tab: usize,
     pub recent: Vec<String>,
@@ -184,6 +173,7 @@ impl App {
                 loaded: false,
                 spot: Spot::Text,
             },
+            project: ProjectWindow::new(root.clone()),
             root,
             name,
             repo,
@@ -220,10 +210,6 @@ impl App {
             pointer: Pointer::default(),
             find: String::new(),
             last_find: String::new(),
-            tree: vec![],
-            tree_list: List::default(),
-            colours: HashMap::new(),
-            ignored: HashSet::new(),
             tabs: vec![],
             tab: 0,
             recent: vec![],
@@ -254,7 +240,6 @@ impl App {
             asked_hosts: vec![],
         };
         a.read_settings();
-        a.tree = a.children("", 0);
         a.read_names();
         if a.repo.is_none() {
             a.show_git = false;

@@ -68,7 +68,7 @@ impl App {
                 }
             }
             Event::Tables(id, r) => self.tables_read(id, *r),
-            Event::Ignored(i) => self.ignored = i.into_iter().collect(),
+            Event::Ignored(i) => self.project.ignored = i.into_iter().collect(),
             Event::Details(id, r) => match r {
                 Ok(r) => self.log.details_came(id, r, self.focus == Pane::Files),
                 Err(e) => self.say(e),
@@ -203,14 +203,14 @@ impl App {
                 | Act::Resolve { .. }
                 | Act::CancelMerge { .. }
         ) {
-            self.reload_tree();
+            self.project.reload();
             self.read_names()
         }
     }
 
     pub(crate) fn reload(&mut self) {
         self.check_files();
-        self.reload_tree();
+        self.project.reload();
         self.read_names();
         if self.repo.is_some() {
             self.read_history();

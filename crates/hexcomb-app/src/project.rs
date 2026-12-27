@@ -1,12 +1,42 @@
 //! The Project window: folders, files and their colours.
-use crate::app::*;
+use crate::app::List;
 use hexcomb_git::Kind;
 use hexcomb_text::clean;
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
-impl App {
-    pub(crate) fn children(&self, dir: &str, depth: usize) -> Vec<Node> {
-        let mut out: Vec<Node> = std::fs::read_dir(self.root.join(dir))
+pub struct Node {
+    pub path: String,
+    pub name: String,
+    pub depth: usize,
+    pub dir: bool,
+    pub open: bool,
+}
+
+/// The Project window, and all that it knows. It reads folders by itself, and changes nothing outside.
+pub struct ProjectWindow {
+    folder: PathBuf,
+    pub tree: Vec<Node>,
+    pub list: List,
+    /// Files that differ from the last commit.
+    pub(crate) colours: HashMap<String, Kind>,
+    /// Files and folders that Git leaves alone.
+    pub(crate) ignored: HashSet<String>,
+}
+
+impl ProjectWindow {
+    pub(crate) fn new(folder: PathBuf) -> Self {
+        let mut p = ProjectWindow { folder, tree: vec![], list: List::default(), colours: HashMap::new(), ignored: HashSet::new() };
+        p.tree = p.children("", 0);
+        p
+    }
+    pub(crate) fn selected(&self) -> Option<&Node> {
+        self.tree.get(self.list.sel)
+    }
+    fn children(&self, dir: &str, depth: usize) -> Vec<Node> {
+        let mut out: Vec<Node> = std::fs::read_dir(self.folder.join(dir))
             .into_iter()
             .flatten()
             .flatten()
@@ -25,8 +55,9 @@ impl App {
         out.sort_by_cached_key(|n| (!n.dir, n.name.to_lowercase()));
         out
     }
+    /// Opens or closes the selected folder. If there is nothing to open or close, it goes down into it, or up out of it.
     pub(crate) fn fold(&mut self, open: bool) {
-        let i = self.tree_list.sel;
+        let i = self.list.sel;
         let Some(n) = self.tree.get(i) else { return };
         let (dir, was, depth, path) = (n.dir, n.open, n.depth, n.path.clone());
         if open && dir && !was {
@@ -34,19 +65,19 @@ impl App {
             self.tree[i].open = true;
             self.tree.splice(i + 1..i + 1, kids);
         } else if open && dir {
-            self.shift(1)
+            self.list.sel = (i + 1).min(self.tree.len() - 1)
         } else if !open && dir && was {
             let end = (i + 1..self.tree.len()).find(|&j| self.tree[j].depth <= depth).unwrap_or(self.tree.len());
             self.tree.drain(i + 1..end);
             self.tree[i].open = false
         } else if !open && depth > 0 {
-            self.tree_list.sel = (0..i).rev().find(|&j| self.tree[j].depth < depth).unwrap_or(0)
+            self.list.sel = (0..i).rev().find(|&j| self.tree[j].depth < depth).unwrap_or(0)
         }
     }
     /// Reads the folders again, keeping what was open and selected.
-    pub(crate) fn reload_tree(&mut self) {
+    pub(crate) fn reload(&mut self) {
         let open: HashSet<String> = self.tree.iter().filter(|n| n.open).map(|n| n.path.clone()).collect();
-        let was = self.tree.get(self.tree_list.sel).map(|n| n.path.clone());
+        let was = self.selected().map(|n| n.path.clone());
         self.tree = self.children("", 0);
         let mut i = 0;
         while i < self.tree.len() {
@@ -57,10 +88,8 @@ impl App {
             }
             i += 1
         }
-        self.tree_list.sel = was
-            .and_then(|w| self.tree.iter().position(|n| n.path == w))
-            .unwrap_or(self.tree_list.sel)
-            .min(self.tree.len().saturating_sub(1))
+        self.list.sel =
+            was.and_then(|w| self.tree.iter().position(|n| n.path == w)).unwrap_or(self.list.sel).min(self.tree.len().saturating_sub(1))
     }
     /// How a file or folder differs from the last commit, taking its parent folders into account.
     pub fn colour_of(&self, path: &str) -> Option<Option<Kind>> {

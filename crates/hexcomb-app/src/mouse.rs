@@ -589,7 +589,7 @@ impl App {
         }
         let to = |top: &mut usize| *top = top.saturating_add_signed(by as isize);
         let list = match self.pane_at(x, y) {
-            Some(Pane::Project) => &mut self.tree_list,
+            Some(Pane::Project) => &mut self.project.list,
             Some(Pane::Review) => &mut self.review.list,
             Some(Pane::Commit) => &mut self.commit.list,
             Some(Pane::Branches) => &mut self.log.branch_list,
@@ -621,7 +621,7 @@ impl App {
     /// Back to following the selection, because the user went on with the keyboard.
     pub(crate) fn follow(&mut self) {
         match self.focus {
-            Pane::Project => self.tree_list.loose = None,
+            Pane::Project => self.project.list.loose = None,
             Pane::Review => self.review.list.loose = None,
             Pane::Commit => self.commit.list.loose = None,
             Pane::Branches => self.log.branch_list.loose = None,

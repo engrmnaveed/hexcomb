@@ -4,7 +4,7 @@ use super::*;
 impl App {
     pub fn rows(&self, p: Pane) -> usize {
         match p {
-            Pane::Project => self.tree.len(),
+            Pane::Project => self.project.tree.len(),
             Pane::Review => self.review.rows.len(),
             Pane::Commit => self.commit.rows.len(),
             Pane::Branches => self.log.branch_rows.len(),
@@ -17,7 +17,7 @@ impl App {
     }
     pub fn list_of(&self, p: Pane) -> List {
         match p {
-            Pane::Project => self.tree_list,
+            Pane::Project => self.project.list,
             Pane::Review => self.review.list,
             Pane::Commit => self.commit.list,
             Pane::Branches => self.log.branch_list,
@@ -30,7 +30,7 @@ impl App {
     }
     pub(crate) fn row_text(&self, p: Pane, i: usize) -> String {
         match p {
-            Pane::Project => self.tree.get(i).map(|n| n.name.clone()),
+            Pane::Project => self.project.tree.get(i).map(|n| n.name.clone()),
             Pane::Files => self.log.file_rows.get(i).map(|r| r.label.clone()),
             Pane::Commit => self.commit.rows.get(i).map(|r| r.label.clone()),
             Pane::Review => self.review.rows.get(i).map(|r| match r {
@@ -50,7 +50,7 @@ impl App {
     }
     pub(crate) fn select(&mut self, i: usize) {
         match self.focus {
-            Pane::Project => self.tree_list.sel = i,
+            Pane::Project => self.project.list.sel = i,
             Pane::Review => self.review.list.sel = i,
             Pane::Commit => self.commit.list.sel = i,
             Pane::Branches => self.log.branch_list.sel = i,
@@ -99,7 +99,7 @@ impl App {
     }
     pub(crate) fn sideways(&mut self, right: bool) {
         match self.focus {
-            Pane::Project => self.fold(right),
+            Pane::Project => self.project.fold(right),
             Pane::Review => self.open_review(Some(right)),
             Pane::Branches => self.log.fold(right),
             Pane::Editor => {
@@ -113,10 +113,10 @@ impl App {
     pub(crate) fn enter(&mut self) {
         match self.focus {
             Pane::Project => {
-                if let Some(n) = self.tree.get(self.tree_list.sel) {
+                if let Some(n) = self.project.selected() {
                     if n.dir {
                         let open = n.open;
-                        self.fold(!open)
+                        self.project.fold(!open)
                     } else {
                         let p = n.path.clone();
                         self.open_file(&p, None)
