@@ -169,7 +169,7 @@ impl App {
             let f = &mut self.finder;
             f.replacing = !f.replacing;
             f.stop = if f.replacing && !f.query.text.is_empty() { Stop::With } else { Stop::What };
-            return;
+            return self.leave_agents_out();
         }
         if self.finder.replacing && self.replace_key(p) {
             return;
@@ -224,6 +224,7 @@ impl App {
         f.run += 1;
         (f.hits, f.sel, f.problem, f.total) = (vec![], 0, None, Default::default());
         f.off.clear();
+        f.old = false;
         f.query.text = f.field.value();
         f.busy = !f.query.text.is_empty();
         if let Some(id) = f.here.filter(|_| f.busy) {

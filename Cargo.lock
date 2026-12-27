@@ -1617,6 +1617,7 @@ dependencies = [
  "hexcomb-tables",
  "hexcomb-text",
  "hexcomb-tools",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.11.3",

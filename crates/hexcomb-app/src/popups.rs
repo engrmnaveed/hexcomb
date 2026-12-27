@@ -1,6 +1,6 @@
 //! Things that open over the windows: text fields, lists to pick from, search in files, and questions.
 use crate::{
-    FileAct, Pane, Stop,
+    FileAct, FileStep, Pane, Stop,
     connect::Host,
     jobs::Act,
     keys::{Key, Press},
@@ -203,6 +203,8 @@ pub struct Finder {
     pub off: HashSet<(String, u32)>,
     /// Only this tab is searched, as it is on screen.
     pub(crate) here: Option<u64>,
+    /// The user has changed files since this was found.
+    pub(crate) old: bool,
 }
 impl Default for Finder {
     fn default() -> Self {
@@ -219,6 +221,7 @@ impl Default for Finder {
             with: Field::new(""),
             stop: Stop::What,
             off: HashSet::new(),
+            old: false,
             here: None,
         }
     }
@@ -262,6 +265,8 @@ pub enum Then {
     },
     Rename(String),
     Files(FileAct),
+    /// Goes on without this step, so that the ones before it can be taken back.
+    Forget(FileStep),
     /// Replaces what is chosen in the search, or saves these tabs first and searches again.
     Replace,
     SaveFirst(Vec<u64>),

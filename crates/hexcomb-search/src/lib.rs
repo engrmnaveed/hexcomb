@@ -1,7 +1,7 @@
 //! Finds files by name and text inside files, without keeping an index.
 //!
 //! Ignored files stay out of the way, as Git's own rules say. This crate must never write anything.
-use grep_matcher::{Captures, Match, Matcher};
+use grep_matcher::{Captures, LineTerminator, Match, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::{WalkBuilder, WalkState};
@@ -11,6 +11,7 @@ use nucleo_matcher::{
 };
 use std::{
     cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     path::Path,
     sync::{
@@ -159,9 +160,23 @@ pub struct Hit {
     pub text: String,
     /// Which bytes of `text` matched.
     pub ranges: Vec<(u32, u32)>,
-    /// The whole line, of which `text` may be only a part, and where that part starts.
-    pub line_text: String,
+    /// The whole line, unless it is a very long one, and where `text` starts in it.
+    pub whole: Option<String>,
     pub from: u32,
+    /// How often the line has what is looked for. That can be more than `ranges` says.
+    pub places: u32,
+    /// Tells whether the line is still the same later on.
+    pub print: u64,
+}
+
+/// Longer lines are not kept as a whole. Thousands of them would take a lot of memory.
+const WHOLE: usize = 1000;
+
+/// A number for a line without its line break. Another line has another one.
+pub fn fingerprint(line: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    line.hash(&mut h);
+    h.finish()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -174,7 +189,9 @@ pub struct Total {
 
 fn matcher(q: &Query) -> Result<RegexMatcher, String> {
     let mut b = RegexMatcherBuilder::new();
-    b.case_insensitive(!q.case).word(q.word).fixed_strings(!q.regex).line_terminator(Some(b'\n'));
+    b.case_insensitive(!q.case).word(q.word).fixed_strings(!q.regex);
+    // `^` and `$` are about each line. On Windows a line ends with two signs, and neither belongs to what is in it.
+    b.multi_line(true).crlf(true);
     b.build(&q.text).map_err(|e| first_line(&e.to_string()))
 }
 
@@ -269,7 +286,11 @@ pub fn text(root: &Path, q: &Query, limit: usize, stop: &AtomicBool, found: impl
     let m = matcher(q)?;
     let (hits, files, more) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
     walk(root).max_filesize(Some(LARGEST)).build_parallel().run(|| {
-        let mut s = SearcherBuilder::new().line_number(true).binary_detection(BinaryDetection::quit(0)).build();
+        let mut s = SearcherBuilder::new()
+            .line_terminator(LineTerminator::crlf())
+            .line_number(true)
+            .binary_detection(BinaryDetection::quit(0))
+            .build();
         let (m, hits, files, more, found) = (&m, &hits, &files, &more, &found);
         Box::new(move |e| {
             if stop.load(Relaxed) || more.load(Relaxed) {
@@ -345,10 +366,13 @@ fn first_line(e: &str) -> String {
 }
 
 fn hit(m: &RegexMatcher, path: &str, number: u32, line: &str) -> Hit {
-    let mut ranges: Vec<(usize, usize)> = vec![];
+    let (mut ranges, mut places) = (Vec::<(usize, usize)>::new(), 0);
     let _ = m.find_iter(line.as_bytes(), |r| {
-        ranges.push((r.start(), r.end()));
-        ranges.len() < 50
+        if ranges.len() < 50 {
+            ranges.push((r.start(), r.end()))
+        }
+        places += 1;
+        true
     });
     // Long lines are cut down to the part around the first match.
     let first = ranges.first().map_or(0, |r| r.0);
@@ -361,7 +385,16 @@ fn hit(m: &RegexMatcher, path: &str, number: u32, line: &str) -> Hit {
         .map(|r| ((r.0 - from) as u32, (r.1.min(to) - from) as u32))
         .filter(|r| r.1 > r.0)
         .collect();
-    Hit { path: path.into(), line: number, text: line[from..to].into(), ranges, line_text: line.into(), from: from as u32 }
+    Hit {
+        path: path.into(),
+        line: number,
+        text: line[from..to].into(),
+        ranges,
+        whole: (line.len() <= WHOLE).then(|| line.into()),
+        from: from as u32,
+        places,
+        print: fingerprint(line.as_bytes()),
+    }
 }
 
 struct Collect<'a> {
@@ -457,8 +490,26 @@ mod tests {
         let text: Vec<String> = ["fn tree() {}", "    // A Tree, two trees", ""].map(String::from).into();
         let (h, t) = lines("a.rs", &text, &q("tree"), 9).unwrap();
         assert_eq!((h.len(), h[1].line, h[1].text.as_str(), h[1].from), (2, 2, "// A Tree, two trees", 4));
-        assert_eq!((h[1].line_text.as_str(), t.hits, t.more), ("    // A Tree, two trees", 2, false));
+        assert_eq!((h[1].whole.as_deref(), h[1].places, t.hits, t.more), (Some("    // A Tree, two trees"), 2, 2, false));
+        // Of a long line only a part is kept, and enough to know it again.
+        let long = "x".repeat(400) + &"tree ".repeat(200);
+        let (h, _) = lines("a.rs", std::slice::from_ref(&long), &q("tree"), 9).unwrap();
+        assert_eq!((h[0].whole.as_deref(), h[0].places, h[0].print), (None, 200, fingerprint(long.as_bytes())));
+        assert!(h[0].text.len() <= 400 && h[0].ranges.len() <= 50);
         assert!(lines("a.rs", &text, &q("tree"), 1).unwrap().1.more);
+    }
+
+    #[test]
+    fn a_line_ends_before_its_line_break_on_windows_too() {
+        let d = project("crlf");
+        std::fs::write(d.0.join("w.txt"), "one  \r\ntwo;\r\nthree \n").unwrap();
+        let found = |t: &str| {
+            let (h, _) = search(&d, Query { regex: true, ..q(t) }, 100);
+            h.into_iter().filter(|h| h.path == "w.txt").map(|h| (h.line, h.places)).collect::<Vec<_>>()
+        };
+        assert_eq!((found(r"\s+$"), found(";$"), found("^two;$")), (vec![(1, 1), (3, 1)], vec![(2, 1)], vec![(2, 1)]));
+        let end = Swap::new(&Query { regex: true, ..q(r"\s+$") }, "").unwrap();
+        assert_eq!((end.line(b"one  "), end.line(b"two;")), (Some((b"one".to_vec(), 1)), None));
     }
 
     #[test]

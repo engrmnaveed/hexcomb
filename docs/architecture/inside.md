@@ -71,6 +71,7 @@ The groups are for reading. In the code, there are two kinds of modules:
 | `mouse` | What sits where on the screen, and what a click, a drag or the wheel does. Every click ends in the same actions as a key |
 | `popups`, `picking`, `questions` | What can lie over the windows, lists to pick from, search in files, and what each button of a dialog does (`Then`) |
 | `project`, `review`, `commit`, `log` | One window each. `log` is the whole Git window, with the branches, the files and the message of a commit |
+| `disk`, `atomic` | Writing, moving and copying files so that nothing gets lost, also if somebody else writes at the same moment |
 | `files`, `replace` | Creating, renaming and deleting files, taking the last steps back (`FileStep`), and find and replace. Whatever can take a moment is a `FileAct` and runs in the background |
 | `tabs`, `inplace` | The editor's tabs: files and comparisons, saving, writing in the middle of a comparison, and taking back a change |
 | `conflicts` | The merge window, finishing or cancelling a merge, and what Hexcomb remembers while one is waiting (`Merging`) |

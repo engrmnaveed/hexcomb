@@ -3,6 +3,7 @@
 //! Keys, clicks and answers from background jobs go in. The state of every window comes out, for an interface to draw.
 //! Nothing here, or below, may depend on a terminal or graphics library.
 mod app;
+mod atomic;
 pub mod beside;
 mod commit;
 mod conflicts;
@@ -35,7 +36,7 @@ mod tools;
 pub use app::*;
 pub use commit::*;
 pub use conflicts::*;
-pub use files::{FileAct, FileStep, Outcome};
+pub use files::{FileAct, FileStep, Outcome, Swapped};
 pub use layout::*;
 pub use leads::*;
 pub use log::{BranchRow, LogWindow};

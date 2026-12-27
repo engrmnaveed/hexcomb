@@ -258,7 +258,8 @@ fn becomes(
     h: &hexcomb_app::search::Hit,
     swap: &hexcomb_app::search::Swap,
 ) -> (std::borrow::Cow<'static, str>, Vec<(std::ops::Range<usize>, Style)>) {
-    let (line, from) = (h.line_text.as_str(), h.from as usize);
+    // Of a very long line, only the part on screen is known here.
+    let (line, from) = h.whole.as_deref().map_or((h.text.as_str(), 0), |l| (l, h.from as usize));
     let end = from + h.text.len();
     let (mut text, mut marks, mut at) = (String::new(), vec![], from);
     for (r, new) in swap.parts(line.as_bytes()) {

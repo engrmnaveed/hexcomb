@@ -100,6 +100,7 @@ impl App {
                         }
                         Err(e) => f.problem = Some(clean(&e)),
                     }
+                    self.leave_agents_out()
                 }
             }
             Event::MergeChecked(a, c) => self.merge_checked(a, c),

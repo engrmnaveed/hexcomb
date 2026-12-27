@@ -2,7 +2,7 @@
 mod desk;
 mod orchard;
 use desk::{Desk, Folder, git, init, put, save, start};
-use hexcomb_app::{Mode, Mouse, Pane, Stop, Target, jobs::Event, keys::Cmd, notes::agents::State, search::Names};
+use hexcomb_app::{Mode, Mouse, Outcome, Pane, Stop, Target, Then, jobs::Event, keys::Cmd, notes::agents::State, search::Names};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -306,9 +306,13 @@ fn nothing_new_is_covered_by_what_comes_back() {
     put(&d.home, "README.md", "third");
     d.app.go(Pane::Project);
     d.keys("Ctrl+Z");
-    assert!(d.asked().contains("There is something else at README.md now. The copy is in"), "{}", d.asked());
+    assert!(
+        d.asked().starts_with("There is something else at README.md now\nWhat you deleted can go beside it, as README (2).md."),
+        "{}",
+        d.asked()
+    );
     assert_eq!(read(&d, "README.md"), "third");
-    d.keys("Enter");
+    d.keys("Esc");
     fs::remove_file(d.home.join("README.md")).unwrap();
     d.keys("Ctrl+Z");
     assert_eq!(read(&d, "README.md"), "second");
@@ -395,12 +399,11 @@ fn replacing_in_the_open_file_is_one_step_that_undo_takes_back() {
 #[test]
 fn replacing_in_the_project_changes_only_what_was_chosen() {
     let mut d = Desk::new();
-    // Files as they come from many programs: other line ends, a mark at the start, no line break at the end, and not even UTF-8.
-    let files: [(&str, &[u8], &[u8]); 6] = [
+    // Files as they come from many programs: other line ends, a mark at the start, and no line break at the end.
+    let files: [(&str, &[u8], &[u8]); 5] = [
         ("w/crlf.txt", b"old one\r\nkeep\r\nold two\r\n", b"new one\r\nkeep\r\nnew two\r\n"),
         ("w/mark.txt", b"\xef\xbb\xbfold\nold", b"\xef\xbb\xbfnew\nnew"),
         ("w/end.txt", b"a\n\n\nold", b"a\n\n\nnew"),
-        ("w/latin.txt", b"caf\xe9 old\nna\xefve\n", b"caf\xe9 new\nna\xefve\n"),
         ("w/mixed.txt", b"old\r\nx\nold\n", b"new\r\nx\nnew\n"),
         ("w/run.sh", b"#!/bin/sh\necho old old\n", b"#!/bin/sh\necho new new\n"),
     ];
@@ -425,11 +428,11 @@ fn replacing_in_the_project_changes_only_what_was_chosen() {
     d.keys("Tab");
     d.app.finder.sel = i;
     d.keys("Space Enter");
-    assert!(d.asked().starts_with("Replace 10 places in 6 files?") && d.asked().contains("“old” becomes “new”"), "{}", d.asked());
+    assert!(d.asked().starts_with("Replace 9 places in 5 files?") && d.asked().contains("“old” becomes “new”"), "{}", d.asked());
     d.keys("Enter");
     let now = |d: &Desk| files.map(|f| fs::read(d.home.join(f.0)).unwrap());
     assert_eq!(now(&d), files.map(|f| f.2.to_vec()));
-    assert!(d.note().starts_with("Replaced 10 places in 6 files."), "{}", d.note());
+    assert!(d.note().starts_with("Replaced 9 places in 5 files."), "{}", d.note());
     for (path, text) in [("build/ignored.txt", "old"), ("w/binary", "old\0old"), ("w/left.txt", "old\n")] {
         assert_eq!(read(&d, path), text)
     }
@@ -504,7 +507,11 @@ fn a_pattern_can_use_parts_and_mistakes_are_said_before_anything_happens() {
     d.write("sow($1, $1)");
     d.keys("Enter Enter");
     assert!(read(&d, "src/tree.rs").contains("sow(1, 1);"), "{}", read(&d, "src/tree.rs"));
-    // Back to finding only, with the same key as in the hint, and Enter opens a place again.
+    // Back to finding only, with the same key as in the hint. What is gone isn't in the list any more, and Enter opens a place again.
+    d.keys("Ctrl+Shift+F");
+    assert!(d.app.finder.hits.is_empty() && d.screen().contains("0 matches in 0 files"), "{}", d.screen());
+    d.keys("Esc");
+    back(&mut d);
     d.keys("Ctrl+Shift+F");
     assert!(!d.app.finder.replacing);
     d.keys("Ctrl+R");
@@ -540,6 +547,259 @@ fn a_mouse_can_do_all_of_it_too() {
     assert!(d.asked().starts_with("Delete a.txt?"), "{}", d.asked());
     d.button("Delete");
     assert!(!d.home.join("a.txt").exists());
+}
+
+// ---- What the audit found ----------------------------------------------------------------------------------------------
+fn replace(d: &mut Desk, what: &str, with: &str) {
+    d.keys("Ctrl+Shift+R Ctrl+A");
+    d.write(what);
+    d.keys("Enter Ctrl+A Delete");
+    d.write(with);
+    d.keys("Enter");
+}
+fn back(d: &mut Desk) {
+    d.app.go(Pane::Project);
+    d.keys("Ctrl+Z")
+}
+
+/// Only where capital letters make a difference can both be there. On the other disks, there is one file with either name.
+#[test]
+#[cfg(unix)]
+fn a_link_never_takes_the_place_of_what_it_leads_to() {
+    let mut d = Desk::new();
+    let (link, file) = (d.home.join("readme.md"), d.home.join("README.md"));
+    if link.exists() {
+        at(&mut d, "README.md");
+        d.keys("Shift+F6 Ctrl+A");
+        d.write("readme.md");
+        d.keys("Enter");
+        assert_eq!(d.note(), "Renamed to readme.md");
+        assert!(tree(&d).contains(&"readme.md") && !tree(&d).contains(&"README.md"));
+        return;
+    }
+    std::os::unix::fs::symlink("README.md", &link).unwrap();
+    d.keys("F5");
+    at(&mut d, "readme.md");
+    d.keys("Shift+F6 Ctrl+A");
+    d.write("README.md");
+    d.keys("Enter");
+    assert!(d.asked().contains("README.md is there already"), "{}", d.asked());
+    assert_eq!((fs::read_to_string(&file).unwrap().as_str(), fs::read_link(&link).unwrap()), ("# Trees\n", "README.md".into()));
+}
+
+#[test]
+fn several_replacements_in_the_same_files_can_all_be_taken_back() {
+    let mut d = Desk::new();
+    put(&d.home, "a.txt", "one\n");
+    put(&d.home, "b.txt", "one one\n");
+    for (what, with) in [("one", "two"), ("two", "three"), ("three", "four")] {
+        replace(&mut d, what, with);
+        d.keys("Enter");
+    }
+    assert_eq!((read(&d, "a.txt").as_str(), read(&d, "b.txt").as_str()), ("four\n", "four four\n"));
+    for want in ["three", "two", "one"] {
+        back(&mut d);
+        assert_eq!((d.asked(), read(&d, "a.txt")), (String::new(), format!("{want}\n")));
+        assert_eq!(read(&d, "b.txt"), format!("{want} {want}\n"));
+    }
+    // Also if a file, or the folder around it, got another name in between.
+    put(&d.home, "deep/c.txt", "one\n");
+    replace(&mut d, "one", "two");
+    d.keys("Enter");
+    for (from, to) in [("deep/c.txt", "deep/d.txt"), ("deep", "deeper")] {
+        at(&mut d, from);
+        d.keys("Shift+F6 Ctrl+A");
+        d.write(to);
+        d.keys("Enter");
+    }
+    replace(&mut d, "two", "three");
+    d.keys("Enter");
+    assert_eq!(read(&d, "deeper/d.txt"), "three\n");
+    for _ in 0..4 {
+        back(&mut d);
+        assert_eq!(d.asked(), "")
+    }
+    assert_eq!((read(&d, "deep/c.txt").as_str(), read(&d, "a.txt").as_str()), ("one\n", "one\n"));
+    fs::remove_dir_all(d.home.join("deep")).unwrap();
+    // If somebody wrote into one of them in between, that stays, with every step.
+    replace(&mut d, "one", "two");
+    d.keys("Enter");
+    replace(&mut d, "two", "three");
+    d.keys("Enter");
+    put(&d.home, "a.txt", "an agent was here\n");
+    for _ in 0..2 {
+        back(&mut d);
+        assert!(d.asked().contains("a.txt: it changed again since then"), "{}", d.asked());
+        d.keys("Esc")
+    }
+    assert_eq!((read(&d, "a.txt").as_str(), read(&d, "b.txt").as_str()), ("an agent was here\n", "one one\n"));
+}
+
+#[test]
+fn only_text_that_is_utf_8_is_replaced() {
+    let mut d = Desk::new();
+    // In Shift-JIS, the second half of a sign can look like an A.
+    let odd: [(&str, &[u8]); 3] =
+        [("o/sjis.txt", b"\x83\x41\x83\x65 A\n"), ("o/latin.txt", b"Gr\xf6\xdfe A\n"), ("o/wide.txt", b"\xff\xfeA\0\n\0")];
+    fs::create_dir_all(d.home.join("o")).unwrap();
+    odd.iter().for_each(|(p, b)| fs::write(d.home.join(p), b).unwrap());
+    put(&d.home, "o/plain.txt", "A\n");
+    replace(&mut d, "A", "Qx");
+    d.keys("Enter");
+    assert_eq!(read(&d, "o/plain.txt"), "Qx\n");
+    assert!(d.asked().contains("o/sjis.txt: it isn't UTF-8 text"), "{}", d.asked());
+    odd.iter().for_each(|(p, b)| assert_eq!(fs::read(d.home.join(p)).unwrap(), *b, "{p}"));
+}
+
+#[test]
+fn blanks_go_from_the_ends_of_lines_with_any_line_ends() {
+    let mut d = Desk::new();
+    fs::write(d.home.join("w.txt"), "one  \r\ntwo;\r\nthree \n").unwrap();
+    d.keys("Ctrl+Shift+R");
+    d.write(r"\s+$");
+    d.keys("Shift+Tab X Tab Enter Enter");
+    assert!(d.asked().starts_with("Replace 2 places in 1 file?"), "{}", d.asked());
+    d.keys("Enter");
+    assert_eq!((read(&d, "w.txt").as_str(), d.asked()), ("one\r\ntwo;\r\nthree\n", String::new()));
+    replace(&mut d, ";$", " end");
+    d.keys("Enter");
+    assert_eq!(read(&d, "w.txt"), "one\r\ntwo end\r\nthree\n");
+}
+
+#[test]
+fn a_file_that_is_only_for_reading_is_left_alone() {
+    let mut d = Desk::new();
+    put(&d.home, "locked.txt", "qq\n");
+    let mut rights = fs::metadata(d.home.join("locked.txt")).unwrap().permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(d.home.join("locked.txt"), rights.clone()).unwrap();
+    replace(&mut d, "qq", "rr");
+    d.keys("Enter");
+    assert_eq!(read(&d, "locked.txt"), "qq\n");
+    assert!(d.asked().contains("locked.txt: it is only for reading"), "{}", d.asked());
+    // Nothing happened, so there is nothing to boast about, and no step to take back.
+    assert!(!d.note().contains("Replaced"), "{}", d.note());
+    d.keys("Esc");
+    back(&mut d);
+    assert_eq!(d.note(), "There is nothing to take back here");
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    fs::set_permissions(d.home.join("locked.txt"), rights).unwrap()
+}
+
+#[test]
+fn folders_that_were_made_on_the_way_go_again() {
+    let mut d = Desk::new();
+    at(&mut d, "README.md");
+    d.keys("Shift+F6 Ctrl+A");
+    d.write("docs/more/README.md");
+    d.keys("Enter");
+    assert_eq!(read(&d, "docs/more/README.md"), "# Trees\n");
+    at(&mut d, "src");
+    d.keys("Delete Left Enter");
+    d.keys("+");
+    d.write("/");
+    d.keys("Esc");
+    at(&mut d, "log.txt");
+    d.keys("+");
+    d.write("src/deep/c.txt");
+    d.keys("Enter");
+    assert!(d.home.join("src/deep/c.txt").exists());
+    back(&mut d);
+    assert!(!d.home.join("src").exists(), "nothing is left that would be in the way of the next step");
+    back(&mut d);
+    assert_eq!((d.note(), d.home.join("src/tree.rs").exists()), ("src is back", true));
+    back(&mut d);
+    assert_eq!((read(&d, "README.md").as_str(), d.home.join("docs").exists()), ("# Trees\n", false));
+}
+
+#[test]
+fn a_step_that_has_no_place_any_more_can_go_beside_it_or_be_left_out() {
+    let mut d = Desk::new();
+    for text in ["second", "third"] {
+        at(&mut d, "README.md");
+        d.keys("Delete Left Enter");
+        put(&d.home, "README.md", text);
+        d.keys("F5");
+    }
+    back(&mut d);
+    assert!(d.asked().starts_with("There is something else at README.md now"), "{}", d.asked());
+    d.keys("Enter");
+    assert_eq!((read(&d, "README.md").as_str(), read(&d, "README (2).md").as_str()), ("third", "second"));
+    assert_eq!(d.note(), "README.md is back as README (2).md");
+    back(&mut d);
+    d.keys("Tab Enter");
+    assert_eq!((d.asked(), all(&d.home).iter().filter(|p| p.ends_with("README (3).md")).count()), (String::new(), 0));
+    back(&mut d);
+    assert_eq!(d.note(), "There is nothing to take back here");
+    let kept = all(&d.top.join("notes/deleted"));
+    assert!(kept.iter().any(|p| fs::read_to_string(p).unwrap() == "# Trees\n"), "the copy stays: {kept:?}");
+}
+
+#[test]
+fn what_is_typed_after_the_question_is_not_lost() {
+    let mut d = Desk::new();
+    d.app.open_file("src/tree.rs", None);
+    d.settle();
+    at(&mut d, "src");
+    d.keys("Delete");
+    let Some(Then::Files(act)) = d.app.dialog.as_ref().map(|q| q.buttons[0].1.clone()) else { panic!() };
+    // The question said nothing about unsaved text, because there was none.
+    assert!(!d.asked().contains("haven't saved"));
+    d.keys("Esc");
+    d.app.go(Pane::Editor);
+    d.write("typed later ");
+    d.app.take(Event::Changed(Box::new(act), Ok(Outcome::default())));
+    assert!(open(&d).starts_with("typed later "), "the tab is still there");
+    // Whoever agrees to lose it gets no second question.
+    at(&mut d, "src");
+    d.keys("Delete");
+    assert!(d.asked().contains("What you haven't saved in tree.rs would be lost."), "{}", d.asked());
+    d.keys("Left Enter");
+    assert!(d.app.tab().is_none());
+}
+
+#[test]
+fn an_agents_folder_inside_the_project_is_left_out_unless_the_user_wants_it() {
+    let mut d = Desk::new();
+    put(&d.home, "a.txt", "zebra\n");
+    save(&d.home, "Zebra");
+    git(&d.home, &["worktree", "add", "-q", ".agents/in", "-b", "agent/in"]);
+    put(&d.home.join(".agents/in"), "b.txt", "zebra\n");
+    d.keys("F5");
+    replace(&mut d, "zebra", "horse");
+    assert!(d.asked().starts_with("Replace 1 place in 1 file?") && !d.asked().contains("agent"), "{}", d.asked());
+    d.keys("Enter");
+    assert_eq!((read(&d, "a.txt").as_str(), read(&d, ".agents/in/a.txt").as_str()), ("horse\n", "zebra\n"));
+    // Two lines are left now, both of the agent's. A chooses all of them.
+    d.keys("Ctrl+Shift+R");
+    let found = |d: &Desk| d.app.finder.hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>();
+    assert_eq!(found(&d), [".agents/in/a.txt", ".agents/in/b.txt"]);
+    assert_eq!(d.app.finder.chosen().count(), 0);
+    d.keys("Tab Tab A Enter");
+    assert!(d.asked().contains("2 files of them belong to an agent's work"), "{}", d.asked());
+}
+
+#[test]
+fn a_place_is_called_as_it_is_on_the_disk() {
+    let mut d = Desk::new();
+    let same = d.home.join("SRC").exists();
+    at(&mut d, "log.txt");
+    d.keys("Enter");
+    at(&mut d, "log.txt");
+    d.keys("Shift+F6 Ctrl+A");
+    d.write("SRC/log.txt");
+    d.keys("Enter");
+    let want = if same { "src/log.txt" } else { "SRC/log.txt" };
+    assert_eq!((d.app.tab().unwrap().path.as_str(), tree(&d).contains(&want)), (want, true));
+    // Without a change, a name with a blank at its end stays as it is, where the system has such names.
+    if cfg!(unix) {
+        put(&d.home, "trail ", "x");
+        d.keys("F5");
+        at(&mut d, "trail ");
+        d.keys("Shift+F6 Enter");
+        assert!(d.home.join("trail ").exists() && !d.home.join("trail").exists(), "{}", d.asked());
+    }
 }
 
 // ---- What others do ----------------------------------------------------------------------------------------------------

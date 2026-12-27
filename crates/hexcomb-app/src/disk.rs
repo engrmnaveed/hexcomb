@@ -1,8 +1,10 @@
 //! Reading and saving the files people edit.
+use crate::atomic;
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -62,76 +64,180 @@ pub enum Unsaved {
 
 /// Saves a file completely or not at all, and never over changes it doesn't know about.
 pub fn save(p: &Path, text: &str, known: Option<Stamp>, force: bool) -> Result<Option<Stamp>, Unsaved> {
-    if !force && stamp(p) != known {
-        return Err(Unsaved::ChangedOnDisk);
-    }
-    write(p, text.as_bytes()).map(|()| stamp(p)).map_err(Unsaved::Failed)
+    if force { write(p, text.as_bytes()).map_err(Unsaved::Failed) } else { write_over(p, text.as_bytes(), known, None) }.map(|()| stamp(p))
 }
 
+/// Writes a file completely or not at all, whatever is in it.
 pub(crate) fn write(p: &Path, text: &[u8]) -> io::Result<()> {
-    // Save through a link to the real file, instead of replacing the link.
     let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
-    let temp = p.with_file_name(format!(".{name}.hexcomb-{}", std::process::id()));
+    let temp = prepare(&p, text)?;
+    fs::rename(&temp, &p).inspect_err(|_| drop(fs::remove_file(&temp)))
+}
+
+/// The same, but only over the state that is known. Whatever somebody else writes up to the last moment stays. `copy` is where a
+/// copy of the old version lies already, if there is one.
+pub(crate) fn write_over(p: &Path, text: &[u8], known: Option<Stamp>, copy: Option<&Path>) -> Result<(), Unsaved> {
+    // Save through a link to the real file, instead of replacing the link.
+    let p = &p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    if stamp(p) != known {
+        return Err(Unsaved::ChangedOnDisk);
+    }
+    let temp = &prepare(p, text).map_err(Unsaved::Failed)?;
+    let drop_ours = |e: Unsaved| {
+        let _ = fs::remove_file(temp);
+        Err(e)
+    };
+    // Until now the text went to the disk, and that takes a while.
+    if stamp(p) != known {
+        return drop_ours(Unsaved::ChangedOnDisk);
+    }
+    if known.is_none() {
+        return match atomic::rename_new(temp, p) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => drop_ours(Unsaved::ChangedOnDisk),
+            r => r.map_err(Unsaved::Failed).or_else(drop_ours),
+        };
+    }
+    let ours = stamp(temp);
+    match atomic::exchange(temp, p) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return fs::rename(temp, p).map_err(Unsaved::Failed).or_else(drop_ours),
+        Err(e) => return drop_ours(Unsaved::Failed(e)),
+    }
+    // The old version has the other name now, so there is still time to see what came into it at the very last moment.
+    if stamp(temp) == known {
+        // A program that has it open can still write into it. As the copy, it keeps that too.
+        if copy.is_none_or(|c| fs::rename(temp, c).is_err()) {
+            let _ = fs::remove_file(temp);
+        }
+        return Ok(());
+    }
+    atomic::exchange(temp, p).map_err(|e| Unsaved::Failed(kept_at(temp, e)))?;
+    if stamp(temp) != ours {
+        // And something came into ours in the meantime, too.
+        return Err(Unsaved::Failed(kept_at(temp, io::Error::other("somebody else wrote into it at the same moment"))));
+    }
+    drop_ours(Unsaved::ChangedOnDisk)
+}
+fn kept_at(p: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{e}. One version of it is in {}", p.display()))
+}
+
+/// Writes a text beside its file, with the same rights, and makes sure that it is really on the disk.
+fn prepare(p: &Path, text: &[u8]) -> io::Result<PathBuf> {
+    let temp = aside(p)?;
     let done = (|| {
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
         f.write_all(text)?;
-        if let Ok(m) = fs::metadata(&p) {
+        if let Ok(m) = fs::metadata(p) {
             f.set_permissions(m.permissions())?
         }
-        f.sync_all()?;
-        fs::rename(&temp, &p)
+        f.sync_all()
     })();
-    if done.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    done
+    done.map(|()| temp.clone()).inspect_err(|_| drop(fs::remove_file(&temp)))
+}
+/// A name in the same folder that nobody has.
+fn aside(p: &Path) -> io::Result<PathBuf> {
+    let folder = p.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = |n: u32| folder.join(format!(".hexcomb-{}-{n}", std::process::id()));
+    (0..).map(name).find(|t| fs::symlink_metadata(t).is_err()).ok_or(io::ErrorKind::AlreadyExists.into())
 }
 
-/// Moves a file or a folder with everything in it, also to another disk. It never replaces anything, and if it can't copy all of it,
-/// everything stays where it was.
-pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(to).is_ok() {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
+/// What could not be removed after all of it was copied: where it is now, and why.
+pub type Rest = Option<(PathBuf, io::Error)>;
+
+/// Moves a file or a folder with everything in it, also to another disk. It never covers anything, and if not all of it can be
+/// copied, everything stays where it was.
+pub fn move_to(from: &Path, to: &Path) -> io::Result<Rest> {
     if let Some(d) = to.parent() {
         fs::create_dir_all(d)?
     }
-    match fs::rename(from, to) {
+    match atomic::rename_new(from, to) {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
-        r => return r,
+        r => return r.map(|()| None),
     }
-    copy_all(from, to).inspect_err(|_| drop(remove_all(to)))?;
-    remove_all(from).map_err(|e| {
-        let t = format!("a copy was made in {}, but not everything could be removed: {e}", to.display());
-        io::Error::new(e.kind(), t)
-    })
+    // Copying takes a while. Under another name, nobody finds it any more who would go on writing into it.
+    let away = aside(from)?;
+    atomic::rename_new(from, &away)?;
+    let part = aside(to)?;
+    if let Err(e) = copy_all(&away, &part).and_then(|()| atomic::rename_new(&part, to)) {
+        let _ = remove_all(&part);
+        return Err(match atomic::rename_new(&away, from) {
+            Ok(()) => e,
+            Err(_) => io::Error::new(e.kind(), format!("{e}. It is in {} now", away.display())),
+        });
+    }
+    Ok(remove_all(&away).err().map(|e| (away, e)))
 }
 fn remove_all(p: &Path) -> io::Result<()> {
     if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
 }
+
+/// Copies everything, and again whatever changed meanwhile. A program can still have a file open whose name is another one now.
 fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+    let (mut done, mut folders) = (HashMap::new(), vec![]);
+    for _ in 0..20 {
+        if copy_news(from, to, &mut done, &mut folders)? == 0 {
+            break;
+        }
+    }
+    // Only now, because nothing could be put into a folder that is only for reading.
+    folders.into_iter().rev().try_for_each(|(p, rights)| fs::set_permissions(p, rights))
+}
+fn copy_news(
+    from: &Path,
+    to: &Path,
+    done: &mut HashMap<PathBuf, Option<Stamp>>,
+    folders: &mut Vec<(PathBuf, fs::Permissions)>,
+) -> io::Result<usize> {
     let m = fs::symlink_metadata(from)?;
+    if m.is_dir() {
+        let mut n = 0;
+        if done.insert(from.into(), None).is_none() {
+            fs::create_dir(to)?;
+            folders.push((to.into(), m.permissions()));
+            n += 1
+        }
+        for f in fs::read_dir(from)? {
+            let f = f?;
+            match copy_news(&f.path(), &to.join(f.file_name()), done, folders) {
+                // Its own program has just removed it.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(f.path()).is_err() => {}
+                r => n += r?,
+            }
+        }
+        return Ok(n);
+    }
     if m.is_symlink() {
-        let at = fs::read_link(from)?;
-        #[cfg(unix)]
-        return std::os::unix::fs::symlink(at, to);
-        #[cfg(windows)]
-        return if from.is_dir() { std::os::windows::fs::symlink_dir(at, to) } else { std::os::windows::fs::symlink_file(at, to) };
+        if done.insert(from.into(), None).is_none() {
+            let at = fs::read_link(from)?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(at, to)?;
+            #[cfg(windows)]
+            if from.is_dir() { std::os::windows::fs::symlink_dir(at, to) } else { std::os::windows::fs::symlink_file(at, to) }?;
+            return Ok(1);
+        }
+        return Ok(0);
     }
-    if m.is_file() {
-        return fs::copy(from, to).map(drop);
-    }
-    if !m.is_dir() {
+    if !m.is_file() {
         return Err(io::Error::other(format!("{} is neither a file nor a folder", from.display())));
     }
-    fs::create_dir(to)?;
-    for f in fs::read_dir(from)? {
-        let f = f?;
-        copy_all(&f.path(), &to.join(f.file_name()))?
+    let now = stamp(from);
+    if done.insert(from.into(), now) == Some(now) {
+        return Ok(0);
     }
-    fs::set_permissions(to, m.permissions())
+    // A file that is only for reading can't be copied over.
+    let _ = fs::remove_file(to);
+    fs::copy(from, to)?;
+    // It is the same file as before, so whoever remembers its state should recognise it.
+    if let Ok(t) = m.modified() {
+        let rights = m.permissions();
+        let f = if cfg!(unix) { fs::File::open(to) } else { fs::OpenOptions::new().write(true).open(to) };
+        let _ = f.and_then(|f| f.set_modified(t));
+        fs::set_permissions(to, rights)?
+    }
+    Ok(1)
 }
+
 /// Removes copies that were kept for longer than anyone wants them back. Each folder has the time of its step as its name, and
 /// whatever is called something else is left alone.
 pub fn forget_old_copies(state: &Path) {

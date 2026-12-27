@@ -5,7 +5,7 @@ use crate::{
     jobs::MOST_HITS,
     keys::{Cmd, Key, Press},
 };
-use hexcomb_search::{Hit, Swap};
+use hexcomb_search::{Hit, Swap, fingerprint};
 use std::collections::BTreeMap;
 
 /// Where the keys go while something is being replaced. Tab walks through them.
@@ -65,8 +65,9 @@ impl App {
         let marked = self.selected_text().filter(|t| !t.contains('\n'));
         let text = marked.clone().or_else(|| (here.is_some() && !self.last_find.is_empty()).then(|| self.last_find.clone()));
         let f = &mut self.finder;
-        // What was found in one file says nothing about all of them, and an open file may have changed since.
-        let again = f.here != here || here.is_some() || text.is_some();
+        // What was found in one file says nothing about all of them, and files may have changed since. Whoever replaces something
+        // needs the lines as they are now.
+        let again = replacing || f.old || f.here != here || here.is_some() || text.is_some();
         (f.replacing, f.here, f.stop) = (replacing, here, Stop::What);
         if let Some(t) = text {
             f.field = crate::Field::new(&t)
@@ -90,6 +91,23 @@ impl App {
         match r {
             Ok((hits, total)) => (f.hits, f.total) = (hits, total),
             Err(e) => f.problem = Some(hexcomb_text::clean(&e)),
+        }
+    }
+
+    /// Whether a file belongs to somebody's work in a folder of its own inside this project.
+    fn is_agents(&self, path: &str) -> bool {
+        let full = self.root.join(path);
+        self.review
+            .works
+            .iter()
+            .filter_map(|w| w.folder.as_ref())
+            .any(|d| *d != self.root && d.starts_with(&self.root) && full.starts_with(d))
+    }
+    /// Whoever replaces something in the project doesn't mean the copies that agents work on. They can still be chosen.
+    pub(crate) fn leave_agents_out(&mut self) {
+        if self.finder.replacing && self.finder.here.is_none() && !self.finder.busy && self.finder.off.is_empty() {
+            let theirs = self.finder.hits.iter().filter(|h| self.is_agents(&h.path)).map(|h| (h.path.clone(), h.line)).collect();
+            self.finder.off = theirs
         }
     }
 
@@ -144,7 +162,7 @@ impl App {
         };
         let mut files: BTreeMap<&str, usize> = BTreeMap::new();
         for h in f.chosen() {
-            *files.entry(&h.path).or_default() += swap.parts(h.line_text.as_bytes()).len()
+            *files.entry(&h.path).or_default() += h.places as usize
         }
         let (places, n) = (files.values().sum::<usize>(), files.len());
         if places == 0 {
@@ -179,19 +197,25 @@ impl App {
         } else {
             String::new()
         };
+        let theirs = files.keys().filter(|p| self.is_agents(p)).count();
+        let theirs = if theirs == 0 {
+            String::new()
+        } else {
+            format!("\n\n{} of them belong to an agent's work, in a folder of its own.", count(theirs, "file"))
+        };
         let k = self.key_for(Cmd::Undo);
-        let body = format!("{what}{more}\n\nHexcomb copies these files first. To take it back, press {k} in the Project window.");
+        let body = format!("{what}{more}{theirs}\n\nHexcomb copies these files first. To take it back, press {k} in the Project window.");
         let title = format!("Replace {} in {}?", count(places, "place"), count(n, "file"));
         self.dialog = Some(Dialog::new(title, body, vec![("Replace", Then::Replace), ("Cancel", Then::Close)]))
     }
     pub(crate) fn replace_in_project(&mut self) {
         let Some(keep) = self.safe_place("replaced") else { return };
         let f = &self.finder;
-        let mut files: Vec<(String, Vec<(u32, String)>)> = vec![];
+        let mut files: Vec<(String, Vec<(u32, u64)>)> = vec![];
         for h in f.chosen() {
             match files.last_mut().filter(|l| l.0 == h.path) {
-                Some(l) => l.1.push((h.line, h.line_text.clone())),
-                None => files.push((h.path.clone(), vec![(h.line, h.line_text.clone())])),
+                Some(l) => l.1.push((h.line, h.print)),
+                None => files.push((h.path.clone(), vec![(h.line, h.print)])),
             }
         }
         let c = FileAct::Replace { query: f.query.clone(), with: f.with.value(), files, keep };
@@ -214,7 +238,7 @@ impl App {
         let Some(b) = self.tabs[i].open_text() else { return };
         let (mut lines, mut places) = (b.lines().to_vec(), 0);
         for h in self.finder.chosen() {
-            let Some(l) = lines.get_mut(h.line as usize - 1).filter(|l| **l == h.line_text) else { continue };
+            let Some(l) = lines.get_mut(h.line as usize - 1).filter(|l| fingerprint(l.as_bytes()) == h.print) else { continue };
             if let Some((Ok(new), n)) = swap.line(l.as_bytes()).map(|(l, n)| (String::from_utf8(l), n)) {
                 *l = new;
                 places += n

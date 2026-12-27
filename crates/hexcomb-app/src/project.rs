@@ -6,7 +6,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 pub struct Node {
@@ -48,7 +48,10 @@ impl ProjectWindow {
     }
     fn children(&self, dir: &str, depth: usize) -> Vec<Node> {
         // The time comes first. Whatever happens while the folder is read is news then, and never missed.
-        self.read.borrow_mut().insert(dir.into(), self.time_of(dir));
+        // Some disks count time in steps, so a folder that has just changed is read once more with the next look.
+        let time = self.time_of(dir);
+        let settled = !time.is_some_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_millis(100)));
+        self.read.borrow_mut().insert(dir.into(), time.filter(|_| settled));
         let mut out: Vec<Node> = std::fs::read_dir(self.folder.join(dir))
             .into_iter()
             .flatten()

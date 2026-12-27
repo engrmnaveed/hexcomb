@@ -79,7 +79,7 @@ In the Project window:
 - **Nothing is simply gone.** What you delete moves to Hexcomb's own folder and stays there for 30 days. Ctrl+Z brings it back until you quit. After that, it is still in the folder `deleted`. [Where that is](architecture/data.md)
 - **What others do shows by itself.** Files that your agents make or remove come and go within a few seconds.
 - **Open files go along.** If you rename or move a file, its tab stays open, with everything you haven't saved.
-- **Nothing is ever covered.** If a name is taken, Hexcomb says so, and you can type another one. New files stay inside the project.
+- **Nothing is ever covered.** If a name is taken, Hexcomb says so, and you can type another one. If something else is in the place of a file that you bring back, it can go beside it. New files stay inside the project.
 - **Code that uses a renamed file** isn't changed. With the language's own tool, it shows the errors at once.
 
 ## Finding and replacing
@@ -95,7 +95,9 @@ In the Project window:
 - **In the list, Space leaves a line out,** and A all of them.
 - **In a pattern,** `$1` stands for what the first pair of brackets found. Write `${1}` if a letter or a number follows.
 - **In the open file,** it is one step that Ctrl+Z takes back, and nothing is saved yet.
-- **In the project,** Hexcomb first copies every file that changes. Ctrl+Z in the Project window takes all of it back. A file that has changed since the search, for example because an agent works on it, is left alone, and Hexcomb says so.
+- **In the project,** Hexcomb first copies every file that changes. Ctrl+Z in the Project window takes all of it back.
+- **Some files are left alone,** and Hexcomb says which: those that have changed since the search, for example because an agent works on them, those that are only for reading, and those that aren't UTF-8 text.
+- **If an agent works in a folder inside your project,** its lines are in the list, but not chosen. Space or A chooses them.
 
 ## Reviewing
 

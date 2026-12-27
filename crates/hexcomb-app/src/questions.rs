@@ -191,6 +191,7 @@ impl App {
             Then::Make { folder, dir } => self.make(folder, &typed, dir),
             Then::Rename(path) => self.rename(path, &typed),
             Then::Files(c) => self.change_files(c),
+            Then::Forget(s) => self.forget_step(&s),
             Then::Filter(f) => self.filter(f),
             Then::FilterText => self.filter(Filter { text: line, ..self.log.filter.clone() }),
             Then::FilterUser => self.filter(Filter { user: line, ..self.log.filter.clone() }),
