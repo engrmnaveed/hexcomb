@@ -14,6 +14,13 @@ const STATUS = {
   text: '',
 }
 const COMMENTS = { comments: [4, 7], text: 'Please address these review comments on the branch `agent/heights`.\n\n1. Why ten?\n' }
+/** Comments as Hexcomb writes them, each with its number, the file, the line and the code. */
+const written = (...all: [id: number, say: string][]) => ({
+  comments: all.map(([id]) => id),
+  text: `Please address these review comments on the branch \`agent/heights\`.\n${all
+    .map(([, say], i) => `\n${i + 1}. src/tree.rs, line ${say.length}\n\n\`\`\`\nplant(1);\n\`\`\`\n\n${say}\n`)
+    .join('')}`,
+})
 const BAND = {
   plugin: 'hexcomb',
   component: 'AbovePrompt',
@@ -48,6 +55,7 @@ function world(on: On, surface: 'desktop' | 'terminal', isInstalled = true) {
     draft: '',
     toasts: [] as string[],
     isRunning: true,
+    canMark: true,
     notesAt: 1,
     clock: mock.clock(on),
   }
@@ -74,6 +82,7 @@ function world(on: On, surface: 'desktop' | 'terminal', isInstalled = true) {
     if (!isInstalled || name !== '/home/me/.local/bin/hexcomb') throw new Error('ENOENT')
     if (args[0] === '--help') return said('--status [folder]')
     w.ran.push(`${args.join(' ')}${e.init?.terminal ? ' (whole terminal)' : ''}`)
+    if (args[0] === '--sent' && !w.canMark) return said('', 1)
     if (args[0] === '--sent') w.status = { ...w.status, comments: [], text: '' }
     return said(args[0] === '--status' ? JSON.stringify(w.status) : '')
   })
@@ -204,6 +213,74 @@ test('in a terminal, Hexcomb takes the screen, and the comments wait in the prom
   await $.prompt.submit({ text: `First this:\n${COMMENTS.text}`, wait: false, origin: { kind: 'composer' } })
   await w.clock.settle()
   expect(w.ran).toContain('--sent 4,7 /work/orchard')
+})
+
+test('only comments that are in the prompt count as sent', async ($, on) => {
+  const w = world(on, 'terminal')
+  await $.session.start({ cwd: '/work/orchard', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+  // The list in the first one looks as if another comment began there.
+  const [why, plum, last] = ['Why ten? Do this:\n\n1. count\n\n2. plant', 'Plums, please', 'And water them']
+  w.status = { ...w.status, ...written([4, why]) }
+  await $.command.run(TYPED)
+  expect(w.filled).toEqual([w.status.text])
+
+  // Before Enter, the user goes back and writes one more, which stands before the other.
+  w.status = { ...w.status, ...written([7, plum], [4, why]) }
+  await $.command.run(TYPED)
+  expect(w.filled).toHaveLength(2)
+  expect(w.filled[1]).toContain(plum)
+  expect(w.filled[1]).not.toContain('Why ten?')
+
+  // A third one was written in another window, and nobody has put it into the prompt.
+  w.status = { ...w.status, ...written([7, plum], [4, why], [9, last]) }
+  await $.turn.complete(TURN)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /comment/ }))?.text).toBe('1 comment from your review')
+  // What others send leaves the prompt as it is.
+  await $.prompt.submit({ text: 'It is noon', wait: false, origin: { kind: 'scheduled-trigger' } })
+  await w.clock.settle()
+  expect((await ui.find({ type: 'Text', text: /comment/ }))?.text).toBe('1 comment from your review')
+
+  // The user may change the words in the prompt. It is the same comment.
+  await $.prompt.submit({ text: w.draft.replace('Plums', 'More plums'), wait: false, origin: { kind: 'composer' } })
+  await w.clock.settle()
+  expect(w.ran.filter(one => one.startsWith('--sent'))).toEqual(['--sent 7,4 /work/orchard'])
+  await ui.unmount()
+})
+
+test('comments that were deleted from the prompt are offered again', async ($, on) => {
+  const w = world(on, 'terminal')
+  await $.session.start({ cwd: '/work/orchard', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+  w.status = { ...w.status, ...written([4, 'Why ten?']) }
+  await $.command.run(TYPED)
+  await $.prompt.submit({ text: 'Something else', wait: false, origin: { kind: 'composer' } })
+  await w.clock.settle()
+  expect(w.ran.some(one => one.startsWith('--sent'))).toBe(false)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /comment/ }))?.text).toBe('1 comment from your review')
+
+  // Whoever copied them in Hexcomb and pasted them has sent them as well.
+  await $.prompt.submit({ text: w.status.text, wait: false, origin: { kind: 'composer' } })
+  await w.clock.settle()
+  expect(w.ran).toContain('--sent 4 /work/orchard')
+  await ui.unmount()
+})
+
+test('if Hexcomb cannot remember what was sent, the user hears about it', async ($, on) => {
+  const w = world(on, 'desktop')
+  w.canMark = false
+  w.status = { ...w.status, ...written([4, 'Why ten?']) }
+  await $.session.start({ cwd: '/work/orchard', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'send' })
+  await w.clock.settle()
+  expect(w.prompts).toHaveLength(1)
+  expect(w.toasts.join()).toContain('Claude has your comments')
+  await ui.unmount()
 })
 
 test('Hexcomb hears what Claude does, for as long as it is true', async ($, on) => {
