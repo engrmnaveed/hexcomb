@@ -96,7 +96,7 @@ The list of the languages' own tools, `tools.json`, comes from `scripts/tools.py
 |---|---|---|
 | Hexcomb's version | `Cargo.toml` at the top, in the dependencies between our crates, the tag, `CHANGELOG.md` | `ready` in `release.yml`, and Cargo |
 | Grammars | `VERSION` in `hexcomb-code/src/grammars.rs`, the address in `grammars.json`, the tag | A test, and `release-grammars.yml` |
-| Reader | `VERSION` in `hexcomb-tables/src/lib.rs`, the address in `reader.json`, `Pack::file` in `hexcomb-text`, the tag | A test, and `release-grammars.yml` |
+| Reader | `VERSION` in `hexcomb-tables/src/lib.rs`, the address in `reader.json`, the tag | A test, and `release-grammars.yml` |
 | The order of the crates | `scripts/publish-crates.sh` | A test in `rules.rs` |
 
 ## Trying it on one computer

@@ -56,7 +56,7 @@ Every arrow in both directions is a pair of pipes: standard input and standard o
 
 **With the reader.** Hexcomb sends the length as 8 bytes, a `Question` as JSON (`Look` or `Compare`), and then the versions of the file that aren't on the disk. The reader answers with one `Answer` as JSON (`Book`, `Difference` or `Trouble`) and ends. The types are in `hexcomb-tables`, which both programs use.
 
-Neither side says a version number. The number is in the place where Hexcomb looks for the program: the folder `grammars/1` and the file `reader-1`. A change to the questions or answers needs a new number, `VERSION`, in `hexcomb-code/src/grammars.rs` or in `hexcomb-tables/src/lib.rs`.
+Neither side says a version number. The number is in the place where Hexcomb looks for the program: the folder `grammars/1`, and the file `reader-2` beside it. A change to the questions or answers needs a new number, `VERSION`, in `hexcomb-code/src/grammars.rs` or in `hexcomb-tables/src/lib.rs`.
 
 ## Who starts Hexcomb
 

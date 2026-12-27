@@ -77,7 +77,7 @@ The groups are for reading. In the code, there are two kinds of modules:
 | `leads` | Where a name leads, the way back, and what is wrong on a line |
 | `tools` | The languages' own tools: offering, starting, asking, resting |
 | `beside`, `connect` | The answers for other programs (`--status`, `--hook`), what agents are doing, and adding the plugins |
-| `tasks`, `fetch` | What goes on in the background, and downloads |
+| `tasks`, `fetch`, `packs` | What goes on in the background, downloads, and what Hexcomb gets by itself: grammars and the reader (`Part`) |
 | `layout`, `disk` | Where each window sits, worked out from the screen's size and what the user chose, and reading and saving files with care |
 | `settings` | The only place that reads or writes `settings.json` |
 | `jobs` | All slow work: the kinds of jobs and answers. In its folder: `threads`, `run` (what each job does), `work` (what everybody changed), `compare`, and `act` (what changes the project). [Threads and jobs](threads.md) has the details |

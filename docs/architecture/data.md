@@ -29,7 +29,7 @@ flowchart LR
         settings["settings.json"]
         rolled["rolled-back/(date)/"]
         builds["tools/builds/(folder)/"]
-        grammars["grammars/1/"]
+        grammars["grammars/"]
         tools["tools/(name)-(version)/"]
     end
     stays["stays until you delete it"]
@@ -60,7 +60,8 @@ flowchart LR
 | `agents/(session).json` | What one session of an agent does: worktree, name, state, why it waits, since when, and until when that is believed. The name is a fingerprint of the folder and the session | JSON |
 | `settings.json` | The same for all projects: the sizes of the windows, whether the mouse and automatic downloads are on, and which programs you were asked about | JSON |
 | `rolled-back/(date)/` | Copies of files before they are rolled back, or before a conflict's result replaces what someone wrote by hand. They have the same paths as in the project | Copies |
-| `grammars/1/` | The programs for packs of grammars (`kotlin`, `scala`, `csharp`, `ruby`, `dart`, `queries`), and `reader-2` for databases and spreadsheets. The number is that of the way they talk | Programs |
+| `grammars/1/` | The programs for packs of grammars (`kotlin`, `scala`, `csharp`, `ruby`, `dart`, `queries`). The number is that of the way they talk. When a new one comes, the older folder goes | Programs |
+| `grammars/reader-2` | The program for databases and spreadsheets, with a number of its own. Up to 0.8.6 it was in `grammars/1/`. The first start of a newer Hexcomb moves it, and removes older ones | Program |
 | `tools/(name)-(version)/` | A language's tool, as its makers publish it | Programs |
 | `tools/sources/rust-(version)/` | The source code of the Rust language, if it isn't installed | Text |
 | `tools/builds/(folder)/` | What a tool would otherwise write into the project: Swift's build, a `Cargo.lock`, a copy of `compile_commands.json`. `used` notes the last use | Whatever the tool writes |

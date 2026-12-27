@@ -54,7 +54,7 @@ It serves the [product direction](../product-direction.md) and the [interface de
 | Add an action | `commands!` in `hexcomb-app/src/keys.rs`, `menu.rs`, and `App::run` and `App::why_not` in `app/actions.rs` |
 | Add slow work | `Job` and `Event` in `hexcomb-app/src/jobs.rs`, `jobs/run.rs`, `lane`, `replaces` and `without_answer` in `jobs/threads.rs`, and `App::take` in `app/answers.rs` |
 | Change how something looks | `hexcomb-tui/src/draw`, with one file for each part of the screen. Colours are in `look.rs` |
-| Teach Hexcomb a language | `languages!` in `hexcomb-text/src/colours.rs`, then `read.rs`, `names.rs` and `search.rs` in `hexcomb-code` |
+| Teach Hexcomb a language | `languages!` in `hexcomb-text/src/colours.rs`. In `hexcomb-code`, the compiler then asks for an entry in `habits.rs`, `items.rs` and `imports.rs`. Nothing asks for `is_name` and `declares` in `names.rs`, and `may_define` in `search.rs`, so think of them |
 | Add a language's own tool | `Tool` in `hexcomb-tools/src/lib.rs`, `find.rs`, `judge.rs`, and `scripts/tools.py` |
 | Change a download | `hexcomb-app/src/fetch.rs` and [Build and release](build-and-release.md) |
 
