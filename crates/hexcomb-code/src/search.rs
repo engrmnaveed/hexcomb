@@ -3,9 +3,11 @@
 //! There is no index. Only files that contain the name are read, at the moment someone asks. That costs nothing at the start,
 //! keeps nothing in memory, and is never out of date while agents are changing files.
 use crate::{
-    Form, Import, Item, Kind, LARGEST, Use, is_code,
+    Form, Import, Item, Kind, LARGEST, Use,
+    imports::brings_in,
+    is_code,
     items::items,
-    names::{brings_in, declared_scope, form, is_name},
+    names::{declared_scope, form, is_name},
     parse, walk,
 };
 use hexcomb_search::Names;

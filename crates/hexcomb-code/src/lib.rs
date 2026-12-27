@@ -4,13 +4,15 @@
 //! It goes by names and structure alone and never runs anything, so it works in every project and on every branch. The price is
 //! that it can't always tell two things with the same name apart. This crate must never write anything.
 mod grammars;
+mod imports;
 mod items;
 mod names;
 mod read;
 mod search;
 
 pub use grammars::{Grammars, VERSION, serve, start};
-pub use names::{Form, Import, Local, Spot, Use, under, uses_inside};
+pub use imports::Import;
+pub use names::{Form, Local, Spot, Use, under, uses_inside};
 pub use read::{Item, Kind, Mistake, Read, mistakes, read};
 pub use search::{Answer, Place, bare_members, best, excerpt, look_in, related, wanted};
 
@@ -114,7 +116,7 @@ mod tests {
         ] {
             let r = read(&text, language).unwrap();
             assert!(r.items.iter().any(|i| i.name == "last"), "{language:?}: what follows is still found");
-            names::imports(parse(&text, language).unwrap().root_node(), &text, language);
+            imports::imports(parse(&text, language).unwrap().root_node(), &text, language);
         }
     }
 
