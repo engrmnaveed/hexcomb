@@ -13,7 +13,7 @@ pub use hexcomb_app::{
 use hexcomb_app::{
     App, Effect, Mouse,
     git::Repo,
-    jobs::{Event as Answer, Runner},
+    jobs::{Event as Answer, Runner, broke_off},
     keys::{Key, Keymap, Press, Terminal},
 };
 use ratatui::crossterm::{
@@ -28,8 +28,9 @@ use ratatui::crossterm::{
 use std::{
     collections::HashMap,
     io::{self, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::mpsc::{RecvTimeoutError, channel},
+    sync::mpsc::{RecvTimeoutError, Sender, channel},
     thread,
     time::{Duration, Instant},
 };
@@ -42,6 +43,52 @@ enum Msg {
     Redraw,
     Gone,
     Done(Answer),
+}
+
+/// Passes on what the terminal reports, until one of them is gone.
+fn listen_to_keys(tx: &Sender<Msg>, every_key: bool) {
+    let mut next = None;
+    loop {
+        let m = match next.take().map_or_else(event::read, Ok) {
+            Ok(Event::Key(k)) => {
+                let Some(p) = translate(k, every_key) else { continue };
+                let mut run = vec![p];
+                // Windows types pasted text key by key, faster than any person, so what is waiting is looked at together.
+                while cfg!(windows) && event::poll(Duration::from_millis(if run.len() > 4 { 5 } else { 0 })).unwrap_or(false) {
+                    match event::read() {
+                        Ok(Event::Key(k)) => run.extend(translate(k, every_key)),
+                        Ok(e) => {
+                            next = Some(e);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                match pasted(&run) {
+                    Some(t) => Msg::Paste(t),
+                    None => {
+                        let last = run.pop();
+                        if run.into_iter().any(|p| tx.send(Msg::Key(p)).is_err()) {
+                            return;
+                        }
+                        Msg::Key(last.unwrap())
+                    }
+                }
+            }
+            Ok(Event::Paste(t)) => Msg::Paste(t),
+            Ok(Event::Mouse(m)) => match point(m) {
+                Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
+                None => continue,
+            },
+            Ok(Event::Resize(..)) => Msg::Redraw,
+            Ok(_) => continue,
+            Err(_) => Msg::Gone,
+        };
+        let end = matches!(m, Msg::Gone);
+        if tx.send(m).is_err() || end {
+            return;
+        }
+    }
 }
 
 /// Turns a terminal's key into ours. Cmd counts as Ctrl, for terminals that pass it on.
@@ -220,10 +267,15 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
             let _ = execute!(io::stdout(), DisableBracketedPaste);
         }
     };
-    let before = std::panic::take_hook();
+    let (before, main) = (std::panic::take_hook(), thread::current().id());
     std::panic::set_hook(Box::new(move |p| {
-        restore();
-        before(p)
+        // Only this thread takes Hexcomb down with it. On all others the screen stays as it is, and the app says what broke off.
+        if thread::current().id() == main {
+            restore();
+            before(p)
+        } else {
+            broke_off(p)
+        }
     }));
     if extended {
         let _ = execute!(io::stdout(), PushKeyboardEnhancementFlags(F::DISAMBIGUATE_ESCAPE_CODES));
@@ -263,50 +315,8 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     let (tx, rx) = channel();
     let sink = tx.clone();
     let runner = Runner::new(root, repo, app.grammars.clone(), app.toolbox.clone(), move |e| drop(sink.send(Msg::Done(e))));
-    thread::spawn(move || {
-        let mut next = None;
-        loop {
-            let m = match next.take().map_or_else(event::read, Ok) {
-                Ok(Event::Key(k)) => {
-                    let Some(p) = translate(k, every_key) else { continue };
-                    let mut run = vec![p];
-                    // Windows types pasted text key by key, faster than any person, so what is waiting is looked at together.
-                    while cfg!(windows) && event::poll(Duration::from_millis(if run.len() > 4 { 5 } else { 0 })).unwrap_or(false) {
-                        match event::read() {
-                            Ok(Event::Key(k)) => run.extend(translate(k, every_key)),
-                            Ok(e) => {
-                                next = Some(e);
-                                break;
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                    match pasted(&run) {
-                        Some(t) => Msg::Paste(t),
-                        None => {
-                            let last = run.pop();
-                            if run.into_iter().any(|p| tx.send(Msg::Key(p)).is_err()) {
-                                return;
-                            }
-                            Msg::Key(last.unwrap())
-                        }
-                    }
-                }
-                Ok(Event::Paste(t)) => Msg::Paste(t),
-                Ok(Event::Mouse(m)) => match point(m) {
-                    Some(what) => Msg::Mouse(what, m.column, m.row, m.modifiers.contains(M::SHIFT)),
-                    None => continue,
-                },
-                Ok(Event::Resize(..)) => Msg::Redraw,
-                Ok(_) => continue,
-                Err(_) => Msg::Gone,
-            };
-            let end = matches!(m, Msg::Gone);
-            if tx.send(m).is_err() || end {
-                return;
-            }
-        }
-    });
+    // If one key ends this thread, the next one starts it again. Without it, no key would do anything any more.
+    thread::spawn(move || while catch_unwind(AssertUnwindSafe(|| listen_to_keys(&tx, every_key))).is_err() {});
     let (colour, classic) = (full_colour(), classic_console());
     let mut end = Ok(());
     let (mut listening, mut later) = (false, None);

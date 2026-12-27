@@ -11,6 +11,7 @@ use hexcomb_app::{
 use hexcomb_tui::{State, draw};
 use ratatui::{Terminal as Screen, backend::TestBackend};
 use std::{
+    cell::Cell,
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
@@ -2635,6 +2636,60 @@ fn random_keys_for_much_longer() {
             s.spawn(move || (0..5).for_each(|n| random_keys(100 + t * 10 + n, n % 2 == 0)));
         }
     });
+}
+
+/// A mistake in Hexcomb can end a job at any point. Here each kind of answer breaks off its job once.
+#[test]
+fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
+    let d = Desk::new();
+    let repo = Repo::open(&d.home).unwrap();
+    let mut app = App::new(d.home.clone(), Some(repo.clone()), Some(d.top.join("notes")), Terminal::default(), Keymap::default());
+    app.size = (200, 56);
+    let (tx, rx) = channel();
+    let broken = std::sync::Arc::new(Mutex::new(HashSet::new()));
+    let seen = broken.clone();
+    let send = move |e: Event| {
+        thread_local! {
+            static SPARE: Cell<bool> = const { Cell::new(false) };
+        }
+        let what = format!("{e:?}").split(['(', ' ']).next().unwrap().to_string();
+        // What comes right after is about the job that broke off, and that must arrive.
+        if what == "Pulsed" || SPARE.replace(false) || !seen.lock().unwrap().insert(what.clone()) {
+            return drop(tx.send(e));
+        }
+        SPARE.set(true);
+        panic!("broken on purpose: {what}")
+    };
+    let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), send);
+    let started = Instant::now();
+    let whole = |a: &App| {
+        let all = ["History", "Status", "Review", "Files", "Ignored"].iter().all(|e| broken.lock().unwrap().contains(*e));
+        let log = a.log.history.complete && a.log.problem.is_none() && a.commit.loaded && a.names_ready;
+        all && log && a.review.works.len() == 3 && a.review.problem.is_none() && a.tasks.is_empty()
+    };
+    // Only then is the review asked for more than once.
+    app.left = Some(Left::Review);
+    let mut looked = false;
+    // Everything is asked for again and again, as a person would.
+    while !whole(&app) {
+        assert!(started.elapsed() < Duration::from_secs(30), "something never came back: {:?}", broken.lock().unwrap());
+        for j in app.jobs.drain(..) {
+            runner.submit(j)
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(e) => {
+                looked |= matches!(e, Event::Pulsed { .. });
+                app.take(e)
+            }
+            // Asking again earlier would only stop the look that is going on.
+            Err(_) if looked => {
+                looked = false;
+                app.run(Cmd::Reload);
+                app.tick()
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 /// The same app with its real threads, where answers arrive in any order.

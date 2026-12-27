@@ -6,6 +6,7 @@ use crate::{
     leads::{self, Ask},
     paper::{Paper, Papers},
     tables::{self, Version},
+    tasks::Doing,
     tools::{Checked, Order, Toolbox},
 };
 use hexcomb_code::{Answer, Grammars, Item, Mistake, Place};
@@ -20,6 +21,7 @@ use hexcomb_tools::{Found, Tool};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    panic::{AssertUnwindSafe, Location, PanicHookInfo, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -310,6 +312,8 @@ pub enum Event {
     Used(u64, bool),
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
+    /// A job broke off that has no other way to say so, and what it was for if the user sees that.
+    Broke(Option<Doing>, String),
 }
 
 /// A file with conflicts, ready to be resolved.
@@ -1026,6 +1030,90 @@ fn replaces(j: &Job) -> Option<u8> {
     }
 }
 
+/// What tells the app that a job broke off, so that nothing waits for its answer forever.
+fn without_answer(job: &Job) -> Box<dyn FnOnce(String) -> Vec<Event>> {
+    match job {
+        Job::History => Box::new(|why| vec![Event::History(Err(why))]),
+        Job::Pulse { review, .. } => {
+            let review = *review;
+            Box::new(move |why| review.then_some(Event::Review(Err(why))).into_iter().chain([Event::Pulsed { millis: 0 }]).collect())
+        }
+        Job::Search(_, f) => {
+            let f = f.clone();
+            Box::new(|why| vec![Event::Found(f, Err(why))])
+        }
+        Job::Details { id, .. } => {
+            let id = *id;
+            Box::new(move |why| vec![Event::Details(id, Err(why))])
+        }
+        Job::Compare { source, file } => {
+            let (source, file) = (source.clone(), file.clone());
+            Box::new(|why| vec![Event::Compared(source, file, Box::new(Compared { why: Some(why), ..Compared::default() }))])
+        }
+        Job::Merge { path, stages } => {
+            let (path, stages) = (path.clone(), *stages);
+            Box::new(move |why| vec![Event::Merge(path, stages, Box::new(Err(why)))])
+        }
+        Job::Find { run, .. } => {
+            let run = *run;
+            Box::new(move |why| vec![Event::Searched(run, Err(why))])
+        }
+        Job::Tables { tab, .. } => {
+            let tab = *tab;
+            Box::new(move |why| vec![Event::Tables(tab, Box::new(Err(why)))])
+        }
+        Job::Ask(a) => {
+            let (run, usages) = (a.run, a.usages);
+            Box::new(move |why| {
+                if usages {
+                    vec![Event::Used(run, false), Event::Broke(None, why)]
+                } else {
+                    vec![Event::Answered(run, String::new(), Answer::Nowhere(why))]
+                }
+            })
+        }
+        Job::Fetch { pack, .. } => {
+            let pack = *pack;
+            Box::new(move |why| vec![Event::Fetched(pack, Err(why))])
+        }
+        Job::Tool(Order::Get(t, _)) => {
+            let t = *t;
+            Box::new(move |why| vec![Event::Got(t, Err(why))])
+        }
+        Job::Tool(Order::Start(t, root, _)) => {
+            let (t, root) = (*t, root.clone());
+            Box::new(move |why| vec![Event::Started(t, root, Err(why))])
+        }
+        Job::Tool(Order::Check(c)) => {
+            let t = c.tool;
+            Box::new(move |why| vec![Event::Lost(t, why)])
+        }
+        Job::Connect(_, all) => {
+            let all: Vec<Host> = all.iter().map(|f| f.host).collect();
+            Box::new(|why| vec![Event::Connected(all.into_iter().map(|h| (h, Err(why.clone()))).collect())])
+        }
+        Job::Act(act) => {
+            let act = act.clone();
+            Box::new(|why| vec![Event::Done(act, Err(why))])
+        }
+        Job::Files => Box::new(|why| vec![Event::Broke(Some(Doing::Files), why)]),
+        Job::Ignored | Job::Colour { .. } | Job::Hosts(..) | Job::Tool(Order::Seek(_) | Order::Stop(_)) => {
+            Box::new(|why| vec![Event::Broke(None, why)])
+        }
+    }
+}
+
+/// Where something broke off. A job can have helping threads, and then the first place is the one that matters.
+static BROKE_AT: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Notes where a job broke off, for the message about it. Only the hook for panics is told.
+pub fn broke_off(p: &PanicHookInfo) {
+    let place = |l: &Location| Some(format!("{}:{}", Path::new(l.file()).file_name()?.to_str()?, l.line()));
+    if let (Some(at), Ok(mut all)) = (p.location().and_then(place), BROKE_AT.lock()) {
+        all.push(at)
+    }
+}
+
 impl Runner {
     pub fn new(
         root: PathBuf,
@@ -1036,10 +1124,23 @@ impl Runner {
     ) -> Self {
         let lanes: Vec<Arc<Lane>> = (0..LANES).map(|_| Arc::default()).collect();
         for l in &lanes {
-            let (l, send, mut bench) = (l.clone(), send.clone(), Bench::new(root.clone(), repo.clone(), grammars.clone(), toolbox.clone()));
+            let (l, send) = (l.clone(), send.clone());
+            let (root, repo, grammars, toolbox) = (root.clone(), repo.clone(), grammars.clone(), toolbox.clone());
             std::thread::spawn(move || {
+                let fresh = || Bench::new(root.clone(), repo.clone(), grammars.clone(), toolbox.clone());
+                let mut bench = fresh();
                 while let Some((job, stop)) = l.next() {
-                    bench.run(job, &stop, &send)
+                    let sorry = without_answer(&job);
+                    // A mistake in one job must not end all the others that would come after it on this thread.
+                    if catch_unwind(AssertUnwindSafe(|| bench.run(job, &stop, &send))).is_err() {
+                        // What it remembered may be half done.
+                        bench = fresh();
+                        let all = BROKE_AT.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default();
+                        let at = all.first().map_or(String::new(), |at| format!(" ({at})"));
+                        sorry(format!("This broke off because of a mistake in Hexcomb{at}. Everything else goes on"))
+                            .into_iter()
+                            .for_each(&send)
+                    }
                 }
             });
         }

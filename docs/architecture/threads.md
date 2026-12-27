@@ -4,6 +4,8 @@
 
 The main thread never waits for a file, for Git or for another program. All of that is a `Job`, and one of ten threads runs it. Each thread, called a lane, takes one kind of work, so a slow search can't hold up a commit.
 
+If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
+
 ## The ten lanes
 
 ```mermaid
