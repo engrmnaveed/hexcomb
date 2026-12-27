@@ -1,10 +1,18 @@
 <p>
-<img src="docs/images/readme/hero.png" alt="Hexcomb. Review what your coding agents did, and land it, without leaving the chat. Beside Claude and Codex, in their desktop apps or in any terminal." width="100%">
+<img src="docs/images/readme/hero.png" alt="Hexcomb. The lean IDE in your terminal, made for coding with agents. Code, search, Git and review in one light program. Beside Claude and Codex, or on its own." width="100%">
 </p>
 
 [![Version](https://img.shields.io/github/v/release/engrmnaveed/hexcomb?label=version&style=flat-square&labelColor=101114&color=f5b83d)](https://github.com/engrmnaveed/hexcomb/releases/latest) [![Runs on macOS, Linux and Windows](https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](#what-you-need) [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-f5b83d?style=flat-square&labelColor=101114&color=f5b83d)](LICENSE)
 
-Hexcomb brings side-by-side diffs, a branch graph and history to wherever you talk to your agents: beside the chat in the desktop apps of Claude and Codex, or in any terminal. It covers all of your agents' work at once. **Everything works with the keyboard alone.** If you have a mouse, it works too, and makes some things quicker.
+**Hexcomb is an IDE that runs in your terminal.** You have your project's files on the left, the code next to them, and its history below. From there you search everything, go to definitions, edit with errors marked as you type, compare versions side by side, commit and merge. It is all there at the first start, with no plugins to choose and nothing to configure. In a typical project it takes about 20 MB of memory.
+
+**The debugger is out, your agent is in.** Coding agents build, run and debug now, so Hexcomb leaves out the tools for that, which are most of what makes an IDE heavy. In their place it has what no IDE needed before: it shows what each of your agents changed, remembers what you have looked at, and hands your comments back.
+
+<p>
+<img src="docs/images/readme/ide.png" alt="Hexcomb with a project open: the folders on the left, a Rust file in the editor, and the Git log with its branch graph below" width="100%">
+</p>
+
+**Everything works with the keyboard alone.** If you have a mouse, it works too, and makes some things quicker.
 
 ## Install
 
@@ -28,9 +36,115 @@ hxc
 
 That is short for `hexcomb`, which works too. The first time, it asks whether you trust the project.
 
-**Do you use Claude or Codex?** The installer asks whether to add Hexcomb to it, so that it opens beside the chat. [More about that](#use-it-beside-claude-or-codex)
+**Do you use Claude or Codex?** The installer asks whether to add Hexcomb to it, so that it also opens beside the chat. [More about that](#use-it-beside-claude-or-codex)
 
 It needs no sudo and no administrator rights. [Other ways to install, updating and removing](#more-about-installing)
+
+## What's in it
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/project.png" alt="The Project window with folders and files, one of them blue and one red, and an open file beside it" width="100%">
+<br><br><b>Look through your project</b><br>
+Folders and files, as in any IDE. Colours show which ones are new or changed, and typing a few letters jumps to a name.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/editor.png" alt="Rust code in the editor, in colours" width="100%">
+<br><br><b>Read and edit</b><br>
+Several files in tabs, with the code in colour. You just type, with undo and redo, and with the usual keys to copy, delete or comment out whole lines.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/find.png" alt="Find in Files with 24 matches for the word limit" width="100%">
+<br><br><b>Find anything</b><br>
+Search file names, file contents and actions.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/follow.png" alt="Usages of Tree: five places in two files" width="100%">
+<br><br><b>Follow the code</b><br>
+Go to a definition, find who uses it, and go back. It works at once, with nothing to install.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/errors.png" alt="A TypeScript file with four errors, among them a property that does not exist" width="100%">
+<br><br><b>See errors while you type</b><br>
+Syntax errors are marked at once. For nine languages, Hexcomb can also find wrong types and unknown names.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/history.png" alt="The log, with a coloured graph of branches and merges" width="100%">
+<br><br><b>Explore history</b><br>
+A branch graph, side-by-side diffs, and filters by text, person, branch, date and path.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/finish.png" alt="The Commit window with one of two files ticked, and a message" width="100%">
+<br><br><b>Commit, merge and push</b><br>
+Commit whole files or single changes, and resolve conflicts with both sides next to the result.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/tables.png" alt="A table of trees from a database, with the changed values marked" width="100%">
+<br><br><b>Look into databases and spreadsheets</b><br>
+SQLite databases and Excel files open like any other file, and a comparison shows which rows changed.
+<br><br>
+</td>
+</tr>
+</table>
+
+**Languages:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts are part of Hexcomb. For Kotlin, Scala, C#, Ruby, Dart and SQL, it gets a small grammar by itself when a project needs it. [What works in which language](docs/interface.md#finding-your-way-in-code)
+
+**Databases and spreadsheets:** SQLite databases and Excel files open like any other file, and a review shows which rows an agent changed in them. Hexcomb gets the small program that reads them when a project has such files. [How it works](docs/interface.md#databases-and-spreadsheets)
+
+**Exact answers, if you want them:** in TypeScript, JavaScript, Python, PHP, Go, Swift, Rust, C and C++ projects, Hexcomb offers the language's own tool. It finds wrong types and unknown names while you type and while you review, and always the right definition. Nothing is downloaded or started before you say yes. [How it works](docs/interface.md#exact-answers-from-the-languages-own-tools)
+
+## Made for working with agents
+
+Do Claude Code, Codex or other agents write code for you, maybe several at once? Hexcomb shows all of their work in one place. You review it, send back what isn't right, and merge the rest, without leaving the chat.
+
+<p>
+<img src="docs/images/readme/demo.gif" alt="Hexcomb from start to finish: the list of all agents' work, marking changes as reviewed, commenting on a line, and merging a branch" width="100%">
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/work.png" alt="The Review window: main and three agents, each with the number of changes still to review" width="100%">
+<br><br><b>See all work waiting for you</b><br>
+Every worktree and unmerged branch is in one list, with how many changes you haven't looked at yet.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/remembers.png" alt="A change marked as reviewed, and a newer one below it that waits for a look" width="100%">
+<br><br><b>It remembers what you reviewed</b><br>
+If an agent edits something you already approved, only that change comes back.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
+<br><br><b>Send comments back</b><br>
+Write them on a line, then hand them all to your agent. <a href="#use-it-beside-claude-or-codex">With Claude and Codex</a>, they get there without copying.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/broken.png" alt="The Review window, with a red cross next to the agent and the file that has a syntax error" width="100%">
+<br><br><b>See what is broken</b><br>
+Syntax errors are marked while you type, and next to the agent that left them.
+<br><br>
+</td>
+</tr>
+</table>
 
 ## Use it beside Claude or Codex
 
@@ -84,93 +198,30 @@ codex plugin add hexcomb@hexcomb
 
 [The guide](docs/beside-your-agent.md) has the details, and says what the plugins do on your computer.
 
-## See it work
+## If you come from another editor
 
-<p>
-<img src="docs/images/readme/demo.gif" alt="Hexcomb from start to finish: the list of all agents' work, marking changes as reviewed, commenting on a line, and merging a branch" width="100%">
-</p>
+| From | What is different | What you may miss |
+|---|---|---|
+| **Vim, Neovim or Emacs** | What you put together there from plugins and settings is here at the first start, and works the same on every computer. You just type, as in most editors | Their plugins, macros and ways of editing text |
+| **A desktop IDE or VS Code** | It runs in any terminal, also on another computer over SSH, and starts in a moment | Completion while you type, refactorings, plugins, and tools to build, run and debug |
 
 > [!NOTE]
-> **This is an early version,** and the first step towards one lean IDE for all kinds of projects, right in the terminal. It finds its way in code by names at once. It can tell you about wrong types if you let it use the language's own tool, so far for nine languages. [Where it is heading](docs/product-direction.md)
-
-## What it does
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/work.png" alt="The Review window: main and three agents, each with the number of changes still to review" width="100%">
-<br><br><b>See all work waiting for you</b><br>
-Every worktree and unmerged branch is in one list, with how many changes you haven't looked at yet.
-<br><br>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/remembers.png" alt="A change marked as reviewed, and a newer one below it that waits for a look" width="100%">
-<br><br><b>It remembers what you reviewed</b><br>
-If an agent edits something you already approved, only that change comes back.
-<br><br>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
-<br><br><b>Send comments back</b><br>
-Write them on a line, then hand them all to your agent. <a href="#use-it-beside-claude-or-codex">With Claude and Codex</a>, they get there without copying.
-<br><br>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/history.png" alt="The log, with a coloured graph of branches and merges" width="100%">
-<br><br><b>Explore history</b><br>
-A branch graph, side-by-side diffs, and filters by text, person, branch, date and path.
-<br><br>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/find.png" alt="Find in Files with 24 matches for the word limit" width="100%">
-<br><br><b>Find anything</b><br>
-Search file names, file contents and actions.
-<br><br>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/finish.png" alt="The Commit window with one of two files ticked, and a message" width="100%">
-<br><br><b>Finish the job</b><br>
-Make small edits, commit whole files or single changes, merge, resolve conflicts, and push.
-<br><br>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/images/readme/follow.png" alt="Usages of Tree: five places in two files" width="100%">
-<br><br><b>Follow the code</b><br>
-Go to a definition, find who uses it, and go back. It works at once, also in an agent's branch, with nothing to install.
-<br><br>
-</td>
-<td width="50%" valign="top">
-<img src="docs/images/readme/broken.png" alt="The Review window, with a red cross next to the agent and the file that has a syntax error" width="100%">
-<br><br><b>See what is broken</b><br>
-Syntax errors are marked while you type, and next to the agent that left them.
-<br><br>
-</td>
-</tr>
-</table>
-
-**Languages:** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift, PHP and shell scripts are part of Hexcomb. For Kotlin, Scala, C#, Ruby, Dart and SQL, it gets a small grammar by itself when a project needs it. [What works in which language](docs/interface.md#finding-your-way-in-code)
-
-**Databases and spreadsheets:** SQLite databases and Excel files open like any other file, and a review shows which rows an agent changed in them. Hexcomb gets the small program that reads them when a project has such files. [How it works](docs/interface.md#databases-and-spreadsheets)
-
-**Exact answers, if you want them:** in TypeScript, JavaScript, Python, PHP, Go, Swift, Rust, C and C++ projects, Hexcomb offers the language's own tool. It finds wrong types and unknown names while you type and while you review, and always the right definition. Nothing is downloaded or started before you say yes. [How it works](docs/interface.md#exact-answers-from-the-languages-own-tools)
+> **This is an early version.** Two basics are still missing: creating, renaming and deleting files, and find and replace. [Where Hexcomb is heading](docs/product-direction.md)
 
 ## The keys to know
 
 | Key | What it does |
 |---|---|
 | <kbd>Ctrl</kbd> <kbd>N</kbd> | Navigation mode: arrows choose a window, Enter goes in |
+| <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>1</kbd> | The project's files |
 | <kbd>Ctrl</kbd> <kbd>N</kbd>, then <kbd>M</kbd> | The menu, which has every action |
+| <kbd>Ctrl</kbd> <kbd>P</kbd> | Open a file by its name |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Search in all files |
+| <kbd>Ctrl</kbd> <kbd>B</kbd> | Go to the definition, or from there to its usages |
+| <kbd>Ctrl</kbd> <kbd>O</kbd> | Go back |
 | <kbd>F8</kbd> | Next change to review |
 | <kbd>Space</kbd> | Mark it as reviewed and go on |
 | <kbd>C</kbd> | Comment on the line |
-| <kbd>Ctrl</kbd> <kbd>B</kbd> | Go to the definition, or from there to its usages |
-| <kbd>Ctrl</kbd> <kbd>O</kbd> | Go back |
 | <kbd>F1</kbd> | All keys that work in your terminal |
 | <kbd>Ctrl</kbd> <kbd>Q</kbd> | Quit |
 
