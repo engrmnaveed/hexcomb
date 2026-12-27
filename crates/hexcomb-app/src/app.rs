@@ -312,6 +312,9 @@ impl App {
                 a.ask_trust()
             }
         }
+        if let (true, Some(f)) = (a.notes.damaged(), a.notes.file()) {
+            a.say(format!("The marks and comments for this project can't be read. The damaged file is kept: {}", f.display()))
+        }
         a
     }
 
@@ -1610,7 +1613,8 @@ impl App {
                 self.commit.message = Buffer::new("");
                 self.commit.amend = false;
                 self.commit.spot = Spot::Text;
-                self.keep_draft();
+                // At worst, the message that was just used is there again next time.
+                let _ = self.keep_draft();
                 self.say(if t.starts_with("Committed") { t } else { "Committed".to_string() });
                 if self.focus == Pane::Message {
                     self.go(Pane::Commit)

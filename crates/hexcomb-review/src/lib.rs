@@ -11,9 +11,10 @@ pub mod agents;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
+    fs::{File, OpenOptions, TryLockError},
     io,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 /// The fingerprint of one change.
@@ -124,6 +125,9 @@ pub struct Notes {
     saved: Saved,
     /// When the file was last written, as far as this window knows.
     seen: Option<SystemTime>,
+    damaged: bool,
+    /// The last change is known only here, because it couldn't be saved.
+    behind: bool,
 }
 
 /// Marks this old are dropped, so the file can't grow for ever.
@@ -145,26 +149,48 @@ pub fn state_folder() -> Option<PathBuf> {
 }
 
 impl Notes {
-    /// Opens the notes for a project. A damaged file is kept aside, never overwritten.
+    /// Opens the notes for a project. This only reads.
     pub fn open(folder: &Path, project: &Path) -> Self {
         let name = project.to_string_lossy();
         let file = folder.join(format!("{}.json", Print::of(&name, &[]).hex()));
-        let mut n = Notes { seen: written(&file), saved: read(&file).unwrap_or_default(), file };
-        n.saved.project = name.into_owned();
-        n
+        let (saved, damaged) = match read(&file) {
+            Ok(s) => (s.unwrap_or_default(), false),
+            Err(e) => (Saved::default(), e.kind() == io::ErrorKind::InvalidData),
+        };
+        Notes { seen: written(&file), saved: Saved { project: name.into_owned(), ..saved }, file, damaged, behind: false }
+    }
+    /// The file made no sense, so marks and comments are missing. It is kept beside the new one, which comes with the next change.
+    pub fn damaged(&self) -> bool {
+        self.damaged
     }
 
-    /// Makes a change and saves it. The file is read again first, so two open windows don't undo each other's work.
+    /// Makes a change and saves it. If that isn't possible, it counts until Hexcomb ends.
     fn update(&mut self, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
-        if let Some(s) = read(&self.file) {
-            self.saved = Saved { project: std::mem::take(&mut self.saved.project), ..s };
-        }
+        let turn = self.catch_up();
+        self.behind = true;
         change(&mut self.saved);
+        let _turn = turn?;
+        save(&self.file, serde_json::to_string_pretty(&self.saved)?.as_bytes())?;
+        (self.seen, self.damaged, self.behind) = (written(&self.file), false, false);
+        Ok(())
+    }
+    /// Reads the file again before a change, so two open windows don't undo each other's work. Nobody else can write while the answer
+    /// lives.
+    fn catch_up(&mut self) -> io::Result<Option<File>> {
         let folder = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
         std::fs::create_dir_all(folder)?;
-        save(&self.file, serde_json::to_string_pretty(&self.saved)?.as_bytes())?;
-        self.seen = written(&self.file);
-        Ok(())
+        let turn = turn(folder);
+        match read(&self.file) {
+            Ok(Some(s)) => self.saved = Saved { project: std::mem::take(&mut self.saved.project), ..s },
+            Ok(None) => {}
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                let name = |n: usize| self.file.with_extension(if n == 1 { "damaged.json".into() } else { format!("damaged-{n}.json") });
+                std::fs::rename(&self.file, (1..).map(name).find(|f| !f.exists()).unwrap())?
+            }
+            // Without knowing what is in there, writing could throw something away.
+            Err(e) => return Err(e),
+        }
+        Ok(turn)
     }
     /// Reads the notes again if another window or program has written them. Says whether anything is different now.
     pub fn look_again(&mut self) -> bool {
@@ -173,7 +199,7 @@ impl Notes {
             return false;
         }
         self.seen = now;
-        let Some(s) = read(&self.file) else { return false };
+        let Ok(Some(s)) = read(&self.file) else { return false };
         let s = Saved { project: std::mem::take(&mut self.saved.project), ..s };
         let other = s != self.saved;
         self.saved = s;
@@ -248,7 +274,7 @@ impl Notes {
     }
 
     pub fn set_draft(&mut self, text: &str) -> io::Result<()> {
-        if self.saved.draft == text { Ok(()) } else { self.update(|s| s.draft = text.into()) }
+        if self.saved.draft == text && !self.behind { Ok(()) } else { self.update(|s| s.draft = text.into()) }
     }
 
     /// Remembers that an agent has some comments now.
@@ -281,13 +307,30 @@ impl Notes {
 fn written(file: &Path) -> Option<SystemTime> {
     std::fs::metadata(file).ok()?.modified().ok()
 }
-fn read(file: &Path) -> Option<Saved> {
-    let text = std::fs::read(file).ok()?;
-    match serde_json::from_slice(&text) {
-        Ok(s) => Some(s),
-        Err(_) => {
-            let _ = std::fs::rename(file, file.with_extension("damaged.json"));
-            None
+
+/// What a file says. `None` if there is none yet, and the error `InvalidData` if it is damaged.
+fn read(file: &Path) -> io::Result<Option<Saved>> {
+    match std::fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        r => serde_json::from_slice(&r?).map(Some).map_err(|_| io::ErrorKind::InvalidData.into()),
+    }
+}
+
+/// Waits until nobody else is between reading and writing notes, or one of two changes would be lost. Everybody else has to wait for
+/// as long as the answer lives. Some file systems know no such thing, and another program could hang, so after a moment it goes on
+/// without.
+fn turn(folder: &Path) -> Option<File> {
+    let mut o = OpenOptions::new();
+    o.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let f = o.open(folder.join("notes.lock")).ok()?;
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Some(f),
+            Err(TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(2)),
+            Err(_) => return None,
         }
     }
 }
@@ -295,7 +338,7 @@ fn read(file: &Path) -> Option<Saved> {
 /// Writes a file completely or not at all, readable only by its owner.
 fn save(file: &Path, text: &[u8]) -> io::Result<()> {
     let temp = file.with_extension(format!("{}.tmp", std::process::id()));
-    let mut o = std::fs::OpenOptions::new();
+    let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
@@ -360,15 +403,60 @@ mod tests {
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&c.file).unwrap().permissions()) & 0o777, 0o600);
     }
 
+    /// Two agents' hooks and a window can all write in the same moment.
+    #[test]
+    fn nothing_is_lost_when_many_write_at_once() {
+        let d = temp("many");
+        let print = |who: u8, n: u8| Print::of("a", &[&[who, n]]);
+        std::thread::scope(|s| {
+            for who in 0..4 {
+                let folder = &d.0;
+                s.spawn(move || {
+                    let mut n = Notes::open(folder, Path::new("/p"));
+                    (0..25).for_each(|i| n.mark(&[print(who, i)], true, 1_800_000_000).unwrap())
+                });
+            }
+        });
+        let n = Notes::open(&d.0, Path::new("/p"));
+        let lost = (0..4).flat_map(|w| (0..25).map(move |i| (w, i))).filter(|(w, i)| !n.reviewed(&print(*w, *i))).count();
+        assert_eq!(lost, 0);
+    }
+
     #[test]
     fn a_damaged_file_is_kept_aside() {
         let d = temp("damaged");
         let mut n = Notes::open(&d.0, Path::new("/p"));
         n.trust(true).unwrap();
-        std::fs::write(&n.file, "{ not json").unwrap();
-        let n = Notes::open(&d.0, Path::new("/p"));
-        assert!(!n.trusted());
-        assert_eq!(std::fs::read_to_string(n.file.with_extension("damaged.json")).unwrap(), "{ not json");
+        for (text, aside) in [("{ not json", "damaged.json"), ("[1", "damaged-2.json"), ("", "damaged-3.json")] {
+            std::fs::write(&n.file, text).unwrap();
+            // Whoever only asks, as the plugins do, leaves it for the window that can say so.
+            for _ in 0..2 {
+                n = Notes::open(&d.0, Path::new("/p"));
+                assert!(n.damaged() && !n.trusted());
+            }
+            n.trust(true).unwrap();
+            assert!(!n.damaged() && !Notes::open(&d.0, Path::new("/p")).damaged());
+            assert_eq!(std::fs::read_to_string(n.file.with_extension(aside)).unwrap(), text, "and none of them replaces another");
+        }
+    }
+
+    /// Something else may hold the file for a moment. What can't be read must not be replaced by what little is known.
+    #[test]
+    #[cfg(unix)]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp("unread");
+        let m = marks("a\nb\n", "A\nb\n");
+        Notes::open(&d.0, Path::new("/p")).mark(&m, true, 1_800_000_000).unwrap();
+        let file = Notes::open(&d.0, Path::new("/p")).file;
+        let allow = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        // The administrator can read everything.
+        if std::fs::read(&file).is_err() {
+            assert!(Notes::open(&d.0, Path::new("/p")).trust(true).is_err());
+        }
+        allow(0o600);
+        assert!(Notes::open(&d.0, Path::new("/p")).reviewed(&m[0]));
     }
 
     #[test]

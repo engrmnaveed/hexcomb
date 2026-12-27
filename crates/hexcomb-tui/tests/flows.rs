@@ -2638,6 +2638,32 @@ fn random_keys_for_much_longer() {
     });
 }
 
+#[test]
+fn nobody_loses_a_message_or_marks_without_a_word() {
+    let mut d = Desk::new();
+    d.app.go(Pane::Message);
+    d.write("Plant");
+    // Something else is where Hexcomb keeps its notes, so nothing can be saved there.
+    let notes = d.top.join("notes");
+    fs::rename(&notes, d.top.join("notes before")).unwrap();
+    fs::write(&notes, "").unwrap();
+    d.keys("Ctrl+Q");
+    assert!(d.asked().contains("Quit without your commit message?") && !d.app.quit);
+    d.keys("Enter");
+    assert!(!d.app.quit && d.app.commit.message.text() == "Plant", "a quick Enter stays");
+    d.keys("Ctrl+Q");
+    d.button("Quit");
+    assert!(d.app.quit);
+    fs::remove_file(&notes).unwrap();
+    fs::rename(d.top.join("notes before"), &notes).unwrap();
+
+    let file = d.app.notes.file().unwrap().to_path_buf();
+    fs::write(&file, "{").unwrap();
+    let again = Desk::open(d.top.clone(), d.home.clone(), false);
+    assert!(again.note().contains("can't be read") && again.note().contains(file.to_str().unwrap()), "{}", again.note());
+    std::mem::forget(again);
+}
+
 /// A mistake in Hexcomb can end a job at any point. Here each kind of answer breaks off its job once.
 #[test]
 fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {

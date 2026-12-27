@@ -211,6 +211,8 @@ impl Default for Finder {
 pub enum Then {
     Close,
     Quit,
+    /// The commit message could not be kept.
+    QuitWithoutDraft,
     SaveAllAndQuit,
     Do(Act),
     Trust(bool),

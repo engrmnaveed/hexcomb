@@ -55,7 +55,8 @@ flowchart LR
 | File | What is in it | Format |
 |---|---|---|
 | `(project).json` | One for each repository, shared by all of its worktrees: whether it is trusted, which changes are reviewed and since when, comments, a commit message that isn't used yet, and which languages' tools are wanted. The name is a fingerprint of the path of its `.git` folder | JSON, readable only by you on macOS and Linux |
-| `(project).damaged.json` | The file from before, if it could not be read. A new one is started then | As it was |
+| `(project).damaged.json` | The file from before, if it made no sense. Hexcomb says so when it opens the project, and puts it aside with the next change. A second one is called `damaged-2` | As it was |
+| `notes.lock` | Nothing. Whoever changes a `(project).json` holds it meanwhile | Empty |
 | `agents/(session).json` | What one session of an agent does: worktree, name, state, why it waits, since when, and until when that is believed. The name is a fingerprint of the folder and the session | JSON |
 | `settings.json` | The same for all projects: the sizes of the windows, whether the mouse and automatic downloads are on, and which programs you were asked about | JSON |
 | `rolled-back/(date)/` | Copies of files before they are rolled back, or before a conflict's result replaces what someone wrote by hand. They have the same paths as in the project | Copies |
@@ -94,6 +95,6 @@ Removing takes away the program, the line in the shell's settings, the plugins, 
 
 ## Two windows at the same time
 
-- Every change to `(project).json` reads the file again first, changes one thing and writes it completely or not at all. Other windows notice the new time of the file within 3 seconds.
+- Every change to `(project).json` waits for its turn (`notes.lock`), reads the file again, changes one thing and writes it completely or not at all. If the file can't be read, it isn't written either. Other windows notice the new time of the file within 3 seconds.
 - `settings.json` is written whole by the window that changed something last. `hexcomb --offer` changes only its own part of it.
 - Two windows can fetch the same grammar at once. Each downloads into a file of its own, and the first one to finish wins.

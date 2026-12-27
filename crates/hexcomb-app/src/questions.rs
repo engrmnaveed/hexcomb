@@ -89,6 +89,7 @@ impl App {
         match then {
             Then::Close => {}
             Then::Quit => self.leave(),
+            Then::QuitWithoutDraft => self.quit = true,
             Then::Do(a) => self.act(a),
             Then::SaveAllAndQuit => {
                 if (0..self.tabs.len()).all(|i| self.save(i, false)) {
@@ -220,13 +221,13 @@ impl App {
         }
     }
     pub(crate) fn leave(&mut self) {
-        self.keep_draft();
-        self.quit = true
+        let Err(e) = self.keep_draft() else { return self.quit = true };
+        let body = format!("It isn't used yet, and Hexcomb can't keep it for the next time: {e}");
+        let choice = vec![("Quit", Then::QuitWithoutDraft), ("Stay", Then::Close)];
+        self.dialog = Some(Dialog::new("Quit without your commit message?", body, choice).careful())
     }
-    pub(crate) fn keep_draft(&mut self) {
+    pub(crate) fn keep_draft(&mut self) -> std::io::Result<()> {
         let t = self.commit.message.plain();
-        if !self.commit.amend {
-            let _ = self.notes.set_draft(&t);
-        }
+        if self.commit.amend { Ok(()) } else { self.notes.set_draft(&t) }
     }
 }
