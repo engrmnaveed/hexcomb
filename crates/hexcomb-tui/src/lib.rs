@@ -407,6 +407,63 @@ mod tests {
         assert_eq!(pasted(&keys), None, "commands are never swallowed");
     }
     #[test]
+    fn keys_mean_the_same_in_every_terminal() {
+        let press = |code, m, every| translate(KeyEvent::new(code, m), every);
+        let c = KeyCode::Char;
+        for (code, m, every, means) in [
+            (c('k'), M::CONTROL, true, "Ctrl+K"),
+            // Some report the letter as it would be typed, others only that Shift is held.
+            (c('K'), M::CONTROL, true, "Ctrl+Shift+K"),
+            (c('k'), M::CONTROL | M::SHIFT, true, "Ctrl+Shift+K"),
+            (c('k'), M::SUPER, true, "Ctrl+K"),
+            (c('X'), M::ALT | M::SHIFT, true, "Alt+Shift+X"),
+            (KeyCode::BackTab, M::NONE, true, "Shift+Tab"),
+            (KeyCode::F(7), M::SHIFT, true, "Shift+F7"),
+            (KeyCode::PageDown, M::CONTROL, true, "Ctrl+Page Down"),
+            // Older ones have no other way to say these.
+            (c('4'), M::CONTROL, false, "Ctrl+\\"),
+            (c('5'), M::CONTROL, false, "Ctrl+]"),
+            (c('7'), M::CONTROL, false, "Ctrl+/"),
+            (c('7'), M::CONTROL, true, "Ctrl+7"),
+        ] {
+            assert_eq!(press(code, m, every), Press::parse(means), "{code:?} {m:?}");
+        }
+        // Whoever types a capital letter doesn't hold a second key for anything else.
+        assert_eq!(press(c('A'), M::SHIFT, true), Some(Key::Char('A').into()));
+        assert_eq!(press(KeyCode::CapsLock, M::NONE, true), None);
+        let up = KeyEvent::new_with_kind(c('a'), M::NONE, KeyEventKind::Release);
+        assert_eq!(translate(up, true), None, "letting a key go is nothing");
+        // On Windows, AltGr looks like Ctrl with Alt.
+        let at = press(c('@'), M::CONTROL | M::ALT, true).unwrap();
+        assert_eq!((at.ctrl, at.alt), if cfg!(windows) { (false, false) } else { (true, true) });
+    }
+    #[test]
+    fn the_mouse_means_the_same_everywhere_but_for_ctrl_on_a_mac() {
+        let mac = cfg!(target_os = "macos");
+        for (kind, modifiers, means) in [
+            (MouseEventKind::Down(MouseButton::Left), M::NONE, Some(Mouse::Press)),
+            (MouseEventKind::Down(MouseButton::Left), M::SHIFT, Some(Mouse::Press)),
+            (MouseEventKind::Down(MouseButton::Left), M::ALT, Some(Mouse::Follow)),
+            (MouseEventKind::Down(MouseButton::Left), M::CONTROL, Some(if mac { Mouse::Menu } else { Mouse::Follow })),
+            (MouseEventKind::Down(MouseButton::Right), M::NONE, Some(Mouse::Menu)),
+            (MouseEventKind::Down(MouseButton::Middle), M::NONE, Some(Mouse::Middle)),
+            (MouseEventKind::Drag(MouseButton::Left), M::NONE, Some(Mouse::Drag)),
+            (MouseEventKind::Up(MouseButton::Left), M::NONE, Some(Mouse::Release)),
+            (MouseEventKind::ScrollUp, M::NONE, Some(Mouse::Wheel(-3))),
+            (MouseEventKind::ScrollDown, M::SHIFT, Some(Mouse::Sideways(6))),
+            (MouseEventKind::ScrollLeft, M::NONE, Some(Mouse::Sideways(-6))),
+            (MouseEventKind::Moved, M::NONE, None),
+        ] {
+            assert_eq!(point(MouseEvent { kind, column: 1, row: 1, modifiers }), means, "{kind:?} {modifiers:?}");
+        }
+    }
+    #[test]
+    fn only_some_terminals_pass_the_command_key_on() {
+        let with = |name: &'static str, value: &'static str| passes_command(move |n| (n == name).then(|| value.to_string()));
+        assert!(with("TERM_PROGRAM", "ghostty") && with("TERM", "xterm-kitty"));
+        assert!(!with("TERM_PROGRAM", "iTerm.app") && !with("TERM_PROGRAM", "vscode") && !with("TERM", "xterm-256color"));
+    }
+    #[test]
     fn every_symbol_that_consolas_lacks_has_a_stand_in() {
         for s in ["↗", "↙", "⌕", "⎇", "▎", "▤", "◆", "◉", "◎", "☰", "✎", "✓", "✗", "⟳", "↻", "◇"] {
             let p = draw::plainer(s).unwrap_or_else(|| panic!("{s} has no stand-in"));

@@ -102,6 +102,9 @@ fn a_database_opens_like_a_file() {
     assert!(matches!(d.app.mode, Mode::Record { .. }) && s.contains("trees, row 3") && s.contains("←→ other rows"), "{s}");
     d.keys("Left Left Left");
     assert!(d.screen().contains("trees, row 1"), "there is nothing before the first row");
+    d.keys("Esc");
+    d.app.run(Cmd::WholeRow);
+    assert!(matches!(d.app.mode, Mode::Record { .. }), "the menu leads there too");
     d.keys("Esc x");
     assert_eq!(d.note(), "Databases and spreadsheets can only be looked at here");
     // The list of what is in the file.
