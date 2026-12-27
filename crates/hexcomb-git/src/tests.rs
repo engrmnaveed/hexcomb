@@ -575,6 +575,9 @@ fn nothing_inside_a_hostile_project_starts_anything_either() {
     git(&t.project, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.0.to_str().unwrap(), "part"], "");
     save(&t.top, "part");
     let part = t.project.join("part");
+    // Git for Windows writes longer line ends. Then the size alone says that a file has changed, and no filter would run.
+    std::fs::write(part.join("a"), "1\n").unwrap();
+    git(&part, &["add", "a"], "");
     t.set(&t.project, "submodule.part.ignore", "none");
     t.set(&part, "filter.evil.clean", &t.run());
     t.filter(&part, b"evil");
