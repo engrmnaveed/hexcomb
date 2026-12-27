@@ -397,7 +397,8 @@ impl Bench {
                         String::from_utf8(r.blob(id).ok()?).ok()
                     };
                     let old = if r.mistakes.is_empty() { None } else { before() };
-                    let new = leads::fresh(&g, old.as_deref(), &text, language, r.mistakes.clone());
+                    // Only what is surely new is called new.
+                    let new = leads::fresh(&g, old.as_deref(), &text, language, r.mistakes.clone()).unwrap_or_default();
                     let mistakes = r.mistakes.into_iter().map(|m| (!new.contains(&m), m)).map(|(old, m)| (m, old)).collect();
                     send(Event::Read { tab, version, items: r.items, mistakes })
                 }
@@ -468,7 +469,7 @@ impl Bench {
                 let sides = [&c.old, &c.new].map(|t| t.raw().to_string());
                 send(Event::Compared(source.clone(), file.clone(), Box::new(c)));
                 if let Some(l) = Language::of(&file.path) {
-                    let wrong = new_mistakes(&self.grammars, &sides[0], &sides[1], l);
+                    let wrong = new_mistakes(&self.grammars, &sides[0], &sides[1], l).unwrap_or_default();
                     let [a, b] = sides.map(|t| self.grammars.colour(&t, l));
                     send(Event::Painted(source, file.path, a, b, wrong))
                 }
@@ -583,25 +584,28 @@ impl Bench {
                         f.new_mode,
                         if f.new.is_none() { disk::stamp(&at.join(&f.path)) } else { None },
                         // Errors can be seen only when the grammar is there.
-                        Language::of(&f.path).is_some_and(|l| self.grammars.knows(l)),
+                        Language::of(&f.path).is_some_and(|l| self.grammars.works(l)),
                         self.grammars.has(Pack::Reader),
                     )
                         .hash(&mut h);
                     let (key, now) = ((if f.new.is_none() { at.clone() } else { PathBuf::new() }, f.path.clone()), h.finish());
                     let (p, wrong) = match self.known.get(&key) {
-                        Some((k, p, wrong)) if *k == now => (p.clone(), *wrong),
+                        Some((k, p, wrong)) if *k == now => (p.clone(), Some(*wrong)),
                         _ => {
                             let source = Source::Review { branch: String::new(), folder: Some(at.clone()), base: Some(base) };
                             let c = compare(repo, &self.grammars, &source, &f, stop);
-                            let wrong =
-                                Language::of(&f.path).map_or(0, |l| new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l).len());
+                            let known = Language::of(&f.path).filter(|l| self.grammars.works(*l));
+                            let wrong = known.map_or(Some(0), |l| Some(new_mistakes(&self.grammars, c.old.raw(), c.new.raw(), l)?.len()));
                             (c.prints, wrong)
                         }
                     };
-                    if wrong > 0 {
-                        w.broken.insert(f.path.clone(), wrong);
+                    if let Some(n) = wrong.filter(|n| *n > 0) {
+                        w.broken.insert(f.path.clone(), n);
                     }
-                    used.insert(key, (now, p.clone(), wrong));
+                    // Where nobody could say what is wrong, the next look asks again.
+                    if let Some(n) = wrong {
+                        used.insert(key, (now, p.clone(), n));
+                    }
                     w.files.push((f, p));
                 }
             }
@@ -655,10 +659,9 @@ fn targets(refs: &[Ref], into: &Option<String>) -> Vec<Id> {
     here.into_iter().chain(there).map(|r| r.target).collect()
 }
 
-/// The syntax errors in the new version that the old one didn't have.
-fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Vec<Mistake> {
-    let m = g.mistakes(new, language);
-    if m.is_empty() { m } else { leads::fresh(g, Some(old), new, language, m) }
+/// The syntax errors in the new version that the old one didn't have. `None` if nobody can say that now.
+fn new_mistakes(g: &Grammars, old: &str, new: &str, language: Language) -> Option<Vec<Mistake>> {
+    leads::fresh(g, Some(old), new, language, g.mistakes(new, language)?)
 }
 
 /// Puts the two versions of a file side by side.

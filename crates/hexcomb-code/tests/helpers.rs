@@ -68,7 +68,7 @@ fn nonsense_does_no_harm() {
         let (_s, g) = shed(name, script);
         let t = Instant::now();
         assert!(g.read("val a = 1", Language::Kotlin).is_none(), "{name}");
-        assert!(g.mistakes("val a = 1", Language::Kotlin).is_empty(), "{name}");
+        assert!(g.mistakes("val a = 1", Language::Kotlin).is_none(), "{name}: nobody knows, and that is not the same as none");
         assert!(t.elapsed().as_secs() < 20, "{name} must not make anyone wait");
     }
 }

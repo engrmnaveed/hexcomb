@@ -241,6 +241,54 @@ fn what_goes_wrong_is_said_once_and_can_be_tried_again() {
     assert_eq!((d.app.grammars.has(Pack::Kotlin), d.app.tasks.len()), (true, 0));
 }
 
+/// A helper can crash, for example because the computer has no memory left. What it didn't say must not count as “no errors”.
+#[test]
+#[cfg(unix)]
+fn a_review_asks_again_after_a_helper_crashed() {
+    use hexcomb_app::{
+        git::Repo,
+        jobs::{Bench, Job},
+    };
+    use std::{
+        process::Command,
+        sync::{Mutex, atomic::AtomicBool},
+    };
+    let s = Server::start();
+    let shop = s.shop(&[s.offer(Pack::Kotlin, b"x", None)]);
+    let d = Desk::open(shop, &[("a.kt", "fun a() {}\n")]);
+    let (home, g) = (d.app.root.clone(), d.app.grammars.clone());
+    let git = |args: &[&str]| {
+        let set = ["-c", "user.name=Sam", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false"];
+        assert!(Command::new("git").current_dir(&home).args(set).args(args).output().unwrap().status.success())
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "Start"]);
+    fs::write(home.join("a.kt"), "fun a() {\n").unwrap();
+    // It crashes once. After that, it finds one mistake in the new text and none in the old one.
+    let answer = |t: &str| format!("printf '\\{:03o}\\000\\000\\000%s' '{t}'", t.len());
+    let mistake = answer("[{\"line\":0,\"at\":{\"start\":8,\"end\":9},\"what\":\"Never closed\"}]");
+    let script = format!(
+        "#!/bin/sh\nd=$(dirname \"$0\")\n[ -e \"$d/crashed\" ] || {{ : >\"$d/crashed\"; exit 1; }}\nq=$(dd bs=1 count=4 2>/dev/null | od -An -tu1 | awk '{{print $1 + 256 * $2}}')\ncase $(dd bs=1 count=$q 2>/dev/null) in *'{{}}'*) {} ;; *) {mistake} ;; esac\n",
+        answer("[]")
+    );
+    let program = g.program(Pack::Kotlin).unwrap();
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let repo = Repo::open(&home).unwrap();
+    let mut b = Bench::new(home.clone(), Some(repo), g, d.app.toolbox.clone());
+    let mut look = || {
+        let out = Mutex::new(vec![]);
+        b.run(Job::Pulse { seen: 1, status: false, review: true }, &AtomicBool::new(false), &|e| out.lock().unwrap().push(e));
+        let all = out.into_inner().unwrap();
+        all.into_iter().find_map(|e| if let Event::Review(Ok(r)) = e { Some(r.1[0].broken.get("a.kt").copied()) } else { None }).unwrap()
+    };
+    assert_eq!(look(), None, "it has just crashed");
+    assert_eq!((look(), look()), (Some(1), Some(1)), "the next look finds it");
+}
+
 #[test]
 fn without_a_connection_files_stay_plain() {
     let s = Server::start();

@@ -44,17 +44,17 @@ pub struct Ask {
 const MOST: usize = 2000;
 
 /// The mistakes that an older version of the same text didn't have. Code that was committed works, so what looks wrong in it is
-/// most likely something the grammar doesn't know.
-pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Vec<Mistake> {
-    let Some(old) = old.filter(|_| !mistakes.is_empty()) else { return mistakes };
+/// most likely something the grammar doesn't know. `None` if nobody can say what was wrong before.
+pub(crate) fn fresh(g: &Grammars, old: Option<&str>, new: &str, language: Language, mistakes: Vec<Mistake>) -> Option<Vec<Mistake>> {
+    let Some(old) = old.filter(|_| !mistakes.is_empty()) else { return Some(mistakes) };
     let line = |t: &str, n: usize| t.lines().nth(n).unwrap_or("").trim().to_string();
-    let mut known: Vec<(String, String)> = g.mistakes(old, language).into_iter().map(|m| (line(old, m.line), m.what)).collect();
+    let mut known: Vec<(String, String)> = g.mistakes(old, language)?.into_iter().map(|m| (line(old, m.line), m.what)).collect();
     let is_known = |m: &Mistake| {
         let this = (line(new, m.line), m.what.clone());
         known.iter().position(|k| *k == this).map(|i| known.swap_remove(i)).is_some()
     };
     let mut is_known = is_known;
-    mistakes.into_iter().filter(|m| !is_known(m)).collect()
+    Some(mistakes.into_iter().filter(|m| !is_known(m)).collect())
 }
 
 /// Works out where a name leads. This reads files, so it runs in the background.

@@ -170,14 +170,25 @@ impl Grammars {
         l.grammar().is_some() || l.pack().is_some_and(|p| self.has(p))
     }
 
+    /// Whether it is worth asking about a language now. A helper that crashed too often is left alone.
+    pub fn works(&self, l: Language) -> bool {
+        let patient = |p| self.crews.lock().unwrap().get(&p).is_none_or(|c| c.crashes < PATIENCE);
+        self.knows(l) && (l.grammar().is_some() || l.pack().is_some_and(patient))
+    }
+
     pub fn colour(&self, text: &str, l: Language) -> Option<Colours> {
         if l.grammar().is_some() { colour(text, l, None) } else { self.ask(l, text, What::Colours)? }
     }
     pub fn read(&self, text: &str, l: Language) -> Option<Read> {
         if l.grammar().is_some() { read(text, l) } else { self.ask(l, text, What::Read)? }
     }
-    pub fn mistakes(&self, text: &str, l: Language) -> Vec<Mistake> {
-        if l.grammar().is_some() { mistakes(text, l) } else { self.ask(l, text, What::Mistakes).unwrap_or_default() }
+    /// The syntax errors in a text. `None` if nobody knows, because the grammar isn't here or its helper crashed.
+    pub fn mistakes(&self, text: &str, l: Language) -> Option<Vec<Mistake>> {
+        // No grammar reads a text that is too large, and asking again would change nothing.
+        if l.grammar().is_some() || text.len() > crate::LARGEST {
+            return Some(mistakes(text, l));
+        }
+        self.ask(l, text, What::Mistakes)
     }
     pub fn under(&self, text: &str, l: Language, line: usize, at: usize) -> Option<Use> {
         if l.grammar().is_some() { under(text, l, line, at) } else { self.ask(l, text, What::Under { line, at })? }
