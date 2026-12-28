@@ -119,8 +119,9 @@ impl Note {
         let name = |n: u32| all.join(format!("{}-{n}.new", std::process::id()));
         let new = (0..).map(name).find(|p| !there(p) && !there(&p.with_extension("json"))).ok_or(io::ErrorKind::AlreadyExists)?;
         let mut f = File::create_new(&new)?;
-        // Where a disk knows no locks, nobody else gets one either, and leaves it alone.
-        let _ = f.try_lock();
+        // Another start may just be looking at it, so this waits. Where a disk knows no locks, nobody else gets one either, and leaves
+        // it alone.
+        let _ = f.lock();
         let file = new.with_extension("json");
         let done = f.write_all(serde_json::to_string(self)?.as_bytes()).and_then(|()| f.sync_all()).and_then(|()| fs::rename(&new, &file));
         done.inspect_err(|_| drop(fs::remove_file(&new)))?;
@@ -216,14 +217,10 @@ pub fn finish(state: &Path) -> Vec<String> {
         let age = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
         let kind = file.extension().and_then(|e| e.to_str()).unwrap_or("");
         let mut text = String::new();
-        let trip = f
-            .read_to_string(&mut text)
-            .ok()
-            .and_then(|_| serde_json::from_str::<Note>(&text).ok())
-            .and_then(|n| Some((n.back, n.trip(state)?)));
+        let trip = f.read_to_string(&mut text).ok().and_then(|_| serde_json::from_str::<Note>(&text).ok()).and_then(|n| n.trip(state));
         // One without its final name was never acted on.
         let old = age > if kind == "new" { Duration::from_secs(60) } else { YEAR };
-        let (true, false, Some((back, t))) = (matches!(kind, "json" | "told"), old, trip) else {
+        let (true, false, Some(t)) = (matches!(kind, "json" | "told"), old, trip) else {
             if old {
                 let _ = fs::remove_file(&file);
             }
@@ -252,14 +249,9 @@ pub fn finish(state: &Path) -> Vec<String> {
                 }
             }
         } else if there(&t.from) {
-            // It had not begun, or it went back already. Among the copies, nobody else makes something, so what is in the box is only
-            // a part of it. In a project, the box could have what is missing elsewhere, and it goes with the other old copies.
+            // It had not begun, or it went back already. What the copy has and this doesn't may be all that is left of it, and stays.
             drop_box(&t.away);
-            if back {
-                t.drop_copy()
-            } else {
-                drop_box(&t.part)
-            }
+            t.drop_copy();
             (true, None)
         } else if there(&t.to) && !there(&t.part) {
             // Most likely all is done. But if the disk is gone, there can be a rest on it.
@@ -307,13 +299,16 @@ fn is_box(inner: &Path) -> bool {
     let Some(b) = inner.parent().filter(|b| fs::symlink_metadata(b).is_ok_and(|m| m.is_dir())) else { return false };
     b.file_name().and_then(|n| n.to_str()).is_some_and(is_name) && fs::read(b.join(".gitignore")).is_ok_and(|t| t == b"*\n")
 }
-/// Removes a box if nothing is in it any more.
+/// Removes a box if nothing is in it any more, also one that was only half made.
 fn drop_box(inner: &Path) {
-    if let Some(b) = inner.parent().filter(|_| is_box(inner) && !there(inner)) {
+    let Some(b) = inner.parent().filter(|b| b.file_name().and_then(|n| n.to_str()).is_some_and(is_name) && !there(inner)) else { return };
+    let made = is_box(inner);
+    if made {
         let _ = fs::remove_file(b.join(".gitignore"));
-        if fs::remove_dir(b).is_err() {
-            let _ = fs::write(b.join(".gitignore"), "*\n");
-        }
+    }
+    // This removes only an empty folder.
+    if fs::remove_dir(b).is_err() && made {
+        let _ = fs::write(b.join(".gitignore"), "*\n");
     }
 }
 
@@ -650,10 +645,17 @@ mod tests {
         assert!(complete(&f.big) && f.farm() == ["big"] && f.notes().is_empty() && !under_way(&f.state).contains(DATE));
         // A copy may be all that is left, so it stays if there is any doubt. An empty box doesn't.
         drop(f.note(false).write_down(&f.state).unwrap());
-        make_box(&t.away).unwrap();
+        fs::create_dir(t.away.parent().unwrap()).unwrap();
         make_box(&t.part).unwrap();
         fs::write(&t.part, "a part").unwrap();
         assert!(finish(&f.state).is_empty() && f.notes().is_empty() && text(&t.part) == "a part" && f.farm() == ["big"]);
+        // Where there is no doubt, nothing stays.
+        fs::remove_dir_all(t.part.parent().unwrap()).unwrap();
+        drop(f.note(false).write_down(&f.state).unwrap());
+        make_box(&t.part).unwrap();
+        fs::create_dir(&t.part).unwrap();
+        fs::write(t.part.join("a"), "a").unwrap();
+        assert!(finish(&f.state).is_empty() && names(&f.keep).is_empty() && complete(&f.big));
     }
 
     #[test]
