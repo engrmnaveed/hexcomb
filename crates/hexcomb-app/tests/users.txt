@@ -1538,3 +1538,151 @@ def sow(row, deep):
     y = 2
     z = 3
     return row + x + y + z
+
+=== calm Python: an override is gone, and the base class from a library still has it
+--- a.py
+from django.contrib.auth.models import AbstractUser
+class Gardener(AbstractUser):
+    def get_full_name(self):
+        return self.first_name
+    def water(self):
+        return 1
+--- b.py
+from a import Gardener
+def c(id):
+    g = Gardener.objects.get(id=id)
+    return g.get_full_name()
++++ a.py
+from django.contrib.auth.models import AbstractUser
+class Gardener(AbstractUser):
+    def water(self):
+        return 1
+
+=== calm TypeScript: the same with extends
+--- a.ts
+import { EventEmitter } from 'events'
+export class Field extends EventEmitter {
+  removeAllListeners() {
+    return super.removeAllListeners()
+  }
+}
+--- b.ts
+import { Field } from './a'
+const f = new Field()
+f.removeAllListeners()
++++ a.ts
+import { EventEmitter } from 'events'
+export class Field extends EventEmitter {
+}
+
+=== calm Java: the same with hashCode, which every type has
+--- A.java
+class A {
+  int a;
+  public int hashCode() {
+    return a;
+  }
+}
+--- B.java
+class B {
+  int b(A a) { return a.hashCode(); }
+}
++++ A.java
+class A {
+  int a;
+}
+
+=== calm Rust: another type in a file that names ours too
+--- src/a.rs
+pub struct Season(u8);
+impl Season {
+    pub fn elapsed(&self) -> u8 {
+        self.0
+    }
+}
+--- src/b.rs
+use crate::a::Season;
+struct Log { start: std::time::Instant, season: Season }
+fn c(l: &Log) -> u64 {
+    l.start.elapsed().as_secs()
+}
++++ src/a.rs
+pub struct Season(u8);
+impl Season {
+    pub fn elapsed(&self, now: u8) -> u8 {
+        now - self.0
+    }
+}
+
+=== calm Rust: everything from another library is brought in
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+use garden::*;
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(row: u8, deep: u8) -> u8 {
+    row + deep
+}
+
+=== yellow control: a method that really is gone
+--- a.py
+class Gardener:
+    def full_name(self):
+        return 1
+    def water(self):
+        return 1
+--- b.py
+from a import Gardener
+def c():
+    g = Gardener()
+    return g.full_name()
++++ a.py
+class Gardener:
+    def water(self):
+        return 1
+
+=== calm Go: a type that stands in this one has a method of this name
+--- a.go
+package a
+
+type Field struct {
+	sync.Mutex
+	row int
+}
+
+func (f *Field) TryLockRow() bool {
+	return true
+}
+--- b.go
+package a
+
+func c(f *Field) bool {
+	return f.TryLockRow()
+}
++++ a.go
+package a
+
+type Field struct {
+	sync.Mutex
+	row int
+}
+
+=== yellow TypeScript: a method that really is gone
+--- a.ts
+export class Field {
+  sowRow(row: number) {
+    return row
+  }
+}
+--- b.ts
+import { Field } from './a'
+const f = new Field()
+f.sowRow(1)
++++ a.ts
+export class Field {
+}

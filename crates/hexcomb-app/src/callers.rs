@@ -5,7 +5,7 @@ use crate::{
     jobs::{Event, Job, Source},
     leads::{self, Ask},
 };
-use hexcomb_code::{Grammars, Item, Kind, Place, Shape, is_code, leads_to, says, shapes};
+use hexcomb_code::{Grammars, Import, Item, Kind, Place, Shape, is_code, leads_to, says, shapes};
 use hexcomb_diff::{Change, changes};
 use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_review::Comment;
@@ -213,7 +213,10 @@ fn mark_unfit(q: &WhoUses, t: &Touched, old: &[Item], places: &mut [(Place, Sinc
     // What a trait or an interface wants is also written elsewhere, and called by code that nobody sees here.
     let around = |x: &Item| x.lines.start <= i.line && i.line <= x.lines.end;
     let promised = |x: &Item| x.kind == Kind::Interface || x.kind == Kind::Part && x.name.contains(" for ");
-    if i.promise || old.iter().any(|x| around(x) && promised(x)) || t.gone && has_another_meaning(q, i, places) {
+    if i.promise || old.iter().any(|x| around(x) && promised(x)) {
+        return;
+    }
+    if t.gone && (has_another_meaning(q, i, places) || may_come_from_a_base(q, i, old)) {
         return;
     }
     let Some(before) = &t.before else { return };
@@ -249,6 +252,48 @@ fn has_another_meaning(q: &WhoUses, i: &Item, places: &[(Place, Since)]) -> bool
     let made = q.language == Language::Java && ["get", "set", "is"].iter().any(|s| i.name.starts_with(s));
     places.iter().any(|p| p.1 == Since::Changed) || lines.any(|l| says(l, &i.name) || made && l.trim_start().starts_with('@'))
 }
+/// If a method is gone, its type may still have it from the one it is based on, and that can be in a library.
+fn may_come_from_a_base(q: &WhoUses, i: &Item, old: &[Item]) -> bool {
+    use Language::*;
+    let Some(owner) = &i.owner else { return false };
+    if q.language == Rust {
+        return false;
+    }
+    // Every type has these.
+    if ["equals", "hashCode", "toString", "valueOf"].contains(&i.name.as_str()) {
+        return true;
+    }
+    // Where the type isn't written down in this file, nobody can tell.
+    let Some(o) = old.iter().find(|x| x.name == *owner && x.kind != Kind::Part && x.kind != Kind::Method) else { return true };
+    let lines = (o.line..(o.lines.end + 1).min(q.old.lines())).map(|n| q.old.line(n));
+    if q.language == Go {
+        // A type in Go has what those have that stand in it without a name of their own.
+        let plain = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || "_.*".contains(c));
+        return lines.skip(1).any(|l| plain(l.split("//").next().unwrap_or("").trim()));
+    }
+    let first = q.old.line(o.line).get(o.at.end..).unwrap_or("").to_string();
+    let rest = std::iter::once(first).chain(lines.skip(1).map(String::from));
+    // What stands between the name and the body.
+    let mut head = String::new();
+    for l in rest.take(10) {
+        head.push(' ');
+        match l.find('{') {
+            Some(k) => {
+                head += &l[..k];
+                break;
+            }
+            None => head += &l,
+        }
+        if q.language == Python && l.trim_end().ends_with(':') {
+            break;
+        }
+    }
+    match q.language {
+        Python => head.contains('(') && !head.replace(' ', "").starts_with("(object)") && !head.replace(' ', "").starts_with("()"),
+        Cpp | Swift => head.contains(':'),
+        _ => says(&head, "extends") || says(&head, "implements"),
+    }
+}
 fn means(q: &WhoUses, i: &Item, p: &Place, text: &str, g: &Grammars) -> bool {
     use Language::*;
     let l = Language::of(&p.path).unwrap_or(q.language);
@@ -264,6 +309,13 @@ fn means(q: &WhoUses, i: &Item, p: &Place, text: &str, g: &Grammars) -> bool {
             // Without bringing it in, others can't see it in these.
             None if matches!(l, Python | JavaScript | TypeScript | Tsx) => here,
             None if l == Go => folder(&p.path) == folder(&q.path),
+            // It may come with everything else of another file. If the text brings in some of that, one of them has to be this file.
+            None if l == Rust && !here => {
+                let all = text.lines().filter_map(|x| x.trim().strip_prefix("use ")?.strip_suffix("::*;"));
+                let all = all.map(|x| Import { path: x.split("::").map(String::from).collect(), ..Import::default() });
+                let mut all = all.peekable();
+                all.peek().is_none() || all.any(|x| leads_to(&x, &p.path, &q.path, l))
+            }
             None => true,
         };
     };
