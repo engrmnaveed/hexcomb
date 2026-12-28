@@ -404,6 +404,14 @@ impl App {
                 self.dialog = Some(Dialog::new("Not saved", format!("{path}\n\n{e}"), vec![("OK", Then::Close)]));
                 false
             }
+            Err(Unsaved::InUse) => {
+                let body = format!(
+                    "{path}\n\nAnother program is writing into this file right now. Usually that takes only a moment, so try again. If you save anyway, whatever it still writes is lost."
+                );
+                let buttons = vec![("Cancel", Then::Close), ("Save Anyway", Then::SaveAnyway(id))];
+                self.dialog = Some(Dialog::new("Not saved yet", body, buttons));
+                false
+            }
             Err(Unsaved::ChangedOnDisk) => {
                 self.dialog = Some(
                     Dialog::new(

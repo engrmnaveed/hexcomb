@@ -60,6 +60,8 @@ pub fn is_binary(b: &[u8]) -> bool {
 
 pub enum Unsaved {
     ChangedOnDisk,
+    /// Another program is writing into it right now. Only Windows can tell.
+    InUse,
     Failed(io::Error),
 }
 
@@ -104,7 +106,7 @@ pub(crate) fn write_over(p: &Path, text: &[u8], known: Option<Stamp>, copy: Opti
     match atomic::exchange(temp, p) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-            return fs::rename(temp, p).map(|()| ours).map_err(Unsaved::Failed).or_else(drop_ours);
+            return take_place(temp, p, known).map(|()| ours).or_else(drop_ours);
         }
         Err(e) => return drop_ours(Unsaved::Failed(e)),
     }
@@ -122,6 +124,49 @@ pub(crate) fn write_over(p: &Path, text: &[u8], known: Option<Stamp>, copy: Opti
         return Err(Unsaved::Failed(kept_at(temp, io::Error::other("somebody else wrote into it at the same moment"))));
     }
     drop_ours(Unsaved::ChangedOnDisk)
+}
+/// Puts the new version in the place of the old one, where the two can't change places. Between the last look and the renaming, somebody
+/// could still write into the old one.
+#[cfg(not(windows))]
+fn take_place(temp: &Path, p: &Path, known: Option<Stamp>) -> Result<(), Unsaved> {
+    if stamp(p) != known {
+        return Err(Unsaved::ChangedOnDisk);
+    }
+    fs::rename(temp, p).map_err(Unsaved::Failed)
+}
+/// Windows can keep everybody else from writing into the old one until the new one is there.
+#[cfg(windows)]
+fn take_place(temp: &Path, p: &Path, known: Option<Stamp>) -> Result<(), Unsaved> {
+    let held = hold(p, std::time::Duration::from_millis(200))?;
+    if stamp(p) != known {
+        return Err(Unsaved::ChangedOnDisk);
+    }
+    if fs::rename(temp, p).is_ok() {
+        return Ok(());
+    }
+    // Some disks, most of them in a network, can't rename over a file that is open, not even over one that only we hold.
+    drop(held);
+    if stamp(p) != known {
+        return Err(Unsaved::ChangedOnDisk);
+    }
+    fs::rename(temp, p).map_err(Unsaved::Failed)
+}
+/// While the answer lives, others can read a file, rename and delete it, but nobody can write into it. If somebody is writing right
+/// now, it waits for a moment. `None` if this file can't be held at all.
+#[cfg(windows)]
+fn hold(p: &Path, patience: std::time::Duration) -> Result<Option<fs::File>, Unsaved> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const READING_AND_DELETING: u32 = 1 | 4;
+    const IN_USE: i32 = 32;
+    let start = std::time::Instant::now();
+    loop {
+        match fs::OpenOptions::new().read(true).share_mode(READING_AND_DELETING).open(p) {
+            Ok(f) => return Ok(Some(f)),
+            Err(e) if e.raw_os_error() != Some(IN_USE) => return Ok(None),
+            Err(_) if start.elapsed() > patience => return Err(Unsaved::InUse),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
 }
 fn kept_at(p: &Path, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("{e}. One version of it is in {}", p.display()))
@@ -239,6 +284,42 @@ mod tests {
         keep_copies(&d, &d.join("kept"), &["a.sh".into(), "missing".into()], true).unwrap();
         assert!(!p.exists() && d.join("kept/a.sh").exists());
         assert!(matches!(decode(vec![0xff, 0xfe, b'a']), Content::Plain { .. }));
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    #[cfg(windows)]
+    fn nobody_can_write_in_between_on_windows() {
+        let d = std::env::temp_dir().join(format!("hexcomb-hold-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("a.txt");
+        fs::write(&p, "one").unwrap();
+        let write = || fs::OpenOptions::new().append(true).open(&p);
+        // While it is held, others can't write, but the new version can take its place.
+        let held = hold(&p, std::time::Duration::ZERO).ok().flatten().unwrap();
+        assert!(write().is_err() && fs::read_to_string(&p).unwrap() == "one");
+        fs::write(d.join("new"), "two").unwrap();
+        fs::rename(d.join("new"), &p).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "two");
+        drop(held);
+        // Somebody who has it open for writing keeps it, until they are done.
+        let mut theirs = write().unwrap();
+        assert!(matches!(save(&p, "three", stamp(&p), false), Err(Unsaved::InUse)));
+        theirs.write_all(b" and theirs").unwrap();
+        drop(theirs);
+        assert!(matches!(save(&p, "three", None, false), Err(Unsaved::ChangedOnDisk)));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "two and theirs");
+        assert!(save(&p, "three", stamp(&p), false).is_ok());
+        // Whoever writes only for a moment is waited for, and what they wrote is noticed.
+        let (known, theirs) = (stamp(&p), write().unwrap());
+        let t = std::thread::spawn(move || {
+            let mut theirs = theirs;
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            theirs.write_all(b" more").unwrap()
+        });
+        assert!(matches!(save(&p, "four", known, false), Err(Unsaved::ChangedOnDisk)));
+        t.join().unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "three more");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "nothing of ours is left beside it");
         fs::remove_dir_all(&d).unwrap();
     }
     #[test]

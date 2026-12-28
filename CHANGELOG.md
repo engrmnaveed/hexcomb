@@ -1,5 +1,9 @@
 # Changes
 
+## Not released yet
+
+- **On Windows, saving and replacing no longer cover what an agent writes at the same moment.** While Hexcomb puts the new version in place, nobody else can write into the old one. If another program is writing already, Hexcomb waits a moment, and then asks
+
 ## 0.9.0
 
 Hexcomb is a lean IDE in the terminal, and now it has the basics that were still missing.
