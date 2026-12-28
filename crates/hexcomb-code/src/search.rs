@@ -9,7 +9,9 @@ use crate::{
     is_code,
     items::items,
     names::{declared_scope, form, is_name},
-    parse, walk,
+    parse,
+    shape::{Call, call},
+    walk,
 };
 use hexcomb_search::Names;
 use hexcomb_text::Language;
@@ -37,6 +39,9 @@ pub struct Place {
     pub import: bool,
     /// How many of the members that were used together its type has.
     pub kin: usize,
+    /// How it is used here. The helpers for other languages don't tell that.
+    #[serde(skip)]
+    pub call: Call,
 }
 
 /// Languages that use each other's names.
@@ -77,8 +82,10 @@ pub fn look_in(path: &str, text: &str, language: Language, name: &str, beside: &
         let whole = text[from..].split(['\n', '\r']).next().unwrap_or("");
         let at = n.start_position().column..n.start_position().column + name.len();
         let kin = item.and_then(|i| i.owner.as_deref()).map_or(0, kin);
+        let call = if item.is_none() { call(n, text, language) } else { Call::default() };
         let (text, mark) = excerpt(whole, &at);
         out.push(Place {
+            call,
             path: path.to_string(),
             line: n.start_position().row,
             mark,
@@ -214,6 +221,13 @@ pub enum Answer {
     Choose(Vec<Place>),
 }
 
+/// Whether what is brought in can come from this file.
+pub fn leads_to(i: &Import, from: &str, to: &str, language: Language) -> bool {
+    // `crate::sow` and `super::sow` don't say which file they mean.
+    let near = i.up == 0 && !i.path.is_empty() && i.path.iter().all(|p| matches!(p.as_str(), "crate" | "self" | "super"));
+    near || fits(i, from, to, language) > 0
+}
+
 /// How well a file fits what an import says: 0 for not at all.
 fn fits(i: &Import, from: &str, to: &str, language: Language) -> usize {
     let parts = |p: &str| p.split('/').map(plain).collect::<Vec<_>>();
@@ -268,7 +282,8 @@ fn plain(p: &str) -> String {
     p.replace('-', "_").to_lowercase()
 }
 
-fn says(words: &str, word: &str) -> bool {
+/// Whether a text has this word, and not only as a part of another one.
+pub fn says(words: &str, word: &str) -> bool {
     words.match_indices(word).any(|(i, _)| {
         let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
         !part(words[..i].chars().next_back()) && !part(words[i + word.len()..].chars().next())
@@ -311,6 +326,7 @@ fn file(i: &Import, from: &str, language: Language, files: &Names) -> Option<Pla
         member: false,
         import: false,
         kin: 0,
+        call: Call::default(),
     })
 }
 

@@ -118,15 +118,17 @@ An agent changes how a function is called, and forgets a place that uses it. You
 
 | What you see | What it means |
 |---|---|
-| **3 usages, 2 of them not changed,** in yellow | The function is called differently now: its name, its inputs or its result changed. Two places may not fit any more |
-| **Gone, but still used in 1 place,** in yellow | The function was removed or renamed, and somebody still needs it |
+| **3 usages, 2 of them not changed,** in yellow | At least one of these two certainly doesn't fit any more: it gives fewer or more inputs than the function takes now. The list marks it with **!** |
+| **Gone, but still used in 1 place,** in yellow | The function was removed or renamed, and somebody still calls it |
+| The same in grey | The inputs or the result changed, for example a type, but Hexcomb can't tell whether that matters to the others |
 | **3 usages,** in grey | Only the inside of the function changed |
-| **About 3 usages,** in grey | Hexcomb found them by name and can't be sure, for example because two types have a method with this name |
-| Nothing | Nobody uses it, or it is new |
+| **About 3 usages,** in grey | Hexcomb found them by name, and some may mean something else, for example because two types have a method with this name |
+| Nothing | Nobody uses it, it is new, or Hexcomb doesn't know this way of making a function, such as constructors |
 
 - **Ctrl+U** or a click on the line lists the places, with those that weren't changed on top. **Enter** opens one, and **Ctrl+O** leads back to the change.
 - **C** in the list writes a comment on a place, also in a file that your agent hasn't touched. The agent gets it like any other.
-- **It is a hint and no proof.** A place that wasn't changed can still be right. Where a [language's own tool](#exact-answers-from-the-languages-own-tools) runs, every usage is exact.
+- **Yellow is only for what is certain,** so it is worth a look every time. Grey can still be a forgotten place, because Hexcomb compares numbers and names, and no types. A [language's own tool](#exact-answers-from-the-languages-own-tools) knows the types too.
+- **Yellow works in** Rust, TypeScript, JavaScript, Python, Go, Java, C, C++, Swift and PHP. In other languages, the line is always grey.
 - **It keeps up.** If your agent sees to a forgotten place, the line follows a moment later.
 - **The Commit window has it too,** for your own changes.
 

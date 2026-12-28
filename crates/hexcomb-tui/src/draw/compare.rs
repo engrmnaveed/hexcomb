@@ -132,7 +132,7 @@ pub(super) fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<
                     let bar = Span::styled(if here { "▌" } else { "│" }, s(if here { HONEY } else { EDGE }));
                     put(b, i.x + (w as u16 - between) / 2, yy, 1, bar)
                 }
-                put(b, i.x + x, yy, i.width.saturating_sub(x), Span::styled(u.1.says(), s(colour)));
+                put(b, i.x + x, yy, i.width.saturating_sub(x), Span::styled(d.users_say(k).unwrap_or_default(), s(colour)));
                 continue;
             }
             DiffLine::Code(r) => *r,

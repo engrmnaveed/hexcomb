@@ -408,7 +408,7 @@ impl App {
             (Pane::Editor, Some(Body::Diff(d))) => d.lines.get(d.sel).and_then(|l| match l {
                 crate::DiffLine::Code(r) => r.new.map(|n| d.data.new.line(n)).or(r.old.map(|o| d.data.old.line(o))).map(String::from),
                 crate::DiffLine::Note { text, .. } => Some(text.clone()),
-                crate::DiffLine::Users(k) => d.users.get(*k).map(crate::Users::says),
+                crate::DiffLine::Users(_) => d.users_say(d.sel),
             }),
             (Pane::Editor, Some(Body::Merge(m))) => m.words(m.sel).first().map(|t| t.to_string()),
             (Pane::Log, _) => self.log.selected_commit().map(|c| c.id.to_string()),

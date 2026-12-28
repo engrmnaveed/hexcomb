@@ -36,7 +36,7 @@ mod tasks;
 mod tools;
 
 pub use app::*;
-pub use callers::{Beside, Users, WhoUses, files_of};
+pub use callers::{Beside, Since, Users, WhoUses, files_of};
 pub use commit::*;
 pub use conflicts::*;
 pub use files::{FileAct, FileStep, Outcome, Swapped};

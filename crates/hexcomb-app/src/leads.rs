@@ -214,6 +214,10 @@ impl Leads {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
+    /// Whether the work of this list is in a folder, and not only in Git.
+    pub(crate) fn has_folder(&self) -> bool {
+        self.stored.is_none()
+    }
 }
 
 /// A name on a line of a comparison, for asking which one is meant.

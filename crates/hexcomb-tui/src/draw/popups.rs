@@ -1,5 +1,6 @@
 //! Whatever opens over the windows: menus, lists to choose from, questions, help and whole rows.
 use super::*;
+use hexcomb_app::Since;
 
 fn popup(b: &mut Buffer, a: &App, r: R, t: &str) -> R {
     let r = r.intersection(b.area);
@@ -291,9 +292,9 @@ enum Used<'a> {
 /// Who uses a function that some work changed. Those that the work left as they are come first.
 fn beside(b: &mut Buffer, a: &App, full: R, about: &hexcomb_app::Beside) {
     let l = &a.leads;
-    let left = about.changed.iter().filter(|c| !**c).count();
+    let left = about.since.iter().filter(|c| **c != Since::Changed).count();
     let mut rows: Vec<Used> = vec![];
-    let parts = !about.changed.is_empty();
+    let parts = !about.since.is_empty();
     for (k, i) in l.shown.iter().enumerate() {
         if !parts {
         } else if k == 0 && left > 0 {
@@ -327,10 +328,9 @@ fn beside(b: &mut Buffer, a: &App, full: R, about: &hexcomb_app::Beside) {
                 let p = &l.places[l.shown[*k]];
                 a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(*k));
                 row(b, list, y, n == on, true, "");
-                let changed = about.changed.get(l.shown[*k]) == Some(&true);
-                let sign = match (changed, about.alarming) {
-                    (true, _) => Span::styled("✓", s(GREEN)),
-                    (_, true) => Span::styled("!", s(HONEY)),
+                let sign = match about.since.get(l.shown[*k]) {
+                    Some(Since::Changed) => Span::styled("✓", s(GREEN)),
+                    Some(Since::Unfit) => Span::styled("!", s(HONEY)),
                     _ => Span::raw(" "),
                 };
                 put(b, list.x + 1, yy, 2, sign);

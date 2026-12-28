@@ -34,7 +34,7 @@ Hexcomb finds definitions and usages by reading the files that contain a name, a
 
 **Syntax errors** come from the same grammars. No grammar knows its language completely, so each one was tried on files that are known to work, and only the reliable ones may mark something. What the last commit already contained is never reported as new. [The plan](../code-intelligence.md) has the numbers.
 
-**Who uses a changed function is only said, never judged.** An alarm that is often wrong is soon ignored. So the line above a function is yellow only if the function is called differently now, or gone, and only if it is certain whose usages these are (`Users::alarming`). By name that isn't certain if something else has the same name, or if it is a method with a name that many types have. What counts as another way to call it is its text up to the body, without blanks (`head` in `callers`). The number comes from the same search as Find Usages, so the two never differ.
+**Who uses a changed function is only said, never judged.** An alarm that is often wrong is soon ignored. So the line above a function is yellow only if a call gave as many inputs as the function took before, and doesn't give as many as it takes now (`shape` in `hexcomb-code`, `mark_unfit` in `callers`). It must also be certain that the call means this function: from what was brought in, from what the value was declared as, or from the type around it. A type that changed stays grey, because nobody can tell by its name whether it still fits. That finds fewer forgotten places in yellow, and we chose it on purpose: the first version was wrong in most of the auditor's cases, although nothing was forgotten. All of these cases are in `crates/hexcomb-app/tests/users.txt`, with the gaps that we know. The number comes from the same search as Find Usages, so the two never differ.
 
 ### Grammars: the common ones inside, the rest on demand
 
@@ -163,6 +163,23 @@ AI agents will write most of the code. The danger we most want to avoid is an ag
 - **Changed expectations stand out.** A change that edits an existing test's expected result must say why, and gets its own review.
 - **Every part explains itself.** Each crate starts with a few lines on what it does and what it must never do. Code may favour speed over line-by-line readability, but the design documents may not.
 - **Every change passes the same gate:** formatting, lint, tests on macOS, Linux and Windows, the dependency rule, license checks and memory limits.
+
+### How much testing a change needs
+
+Hexcomb must stay small and run well with 4 GB of memory, and making it must stay quick. So the effort follows the risk:
+
+1. **Estimate first.** Before something is built, we say what it will cost in memory and on the disk. For most changes that is enough.
+2. **Every change** passes the gate above, which includes the memory limits. Nothing is measured or tried by hand on top of that.
+3. **Benchmarks are for what could really cost something,** such as a new grammar, an index or anything that keeps files in memory, and only for that part.
+4. **Trials by hand and an audit are for what could do harm:** deleting, overwriting, trust and installing. One round, only for what is new.
+
+The size of the program is noted with each release:
+
+| Version | On the disk (Mac) |
+|---|---|
+| 0.8.3 | 24.8 MB |
+| 0.9.0 | 25.1 MB |
+| 0.10.0 | 25.3 MB |
 
 ### Licensing
 

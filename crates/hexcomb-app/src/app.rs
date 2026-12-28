@@ -130,6 +130,8 @@ pub struct App {
     /// When to look again who uses what an open comparison changes, and what stops the look that is going on.
     pub(crate) next_users: Instant,
     pub(crate) users_stop: Arc<AtomicBool>,
+    /// The tab and the state of the work that this question is about, until the answer is complete.
+    pub(crate) users_wait: Option<(u64, u64)>,
     /// What to open when the first look at everybody's work comes back.
     pub(crate) opens: Opens,
     asked_trust: bool,
@@ -233,6 +235,7 @@ impl App {
             own_work: 0,
             next_users: Instant::now(),
             users_stop: Arc::default(),
+            users_wait: None,
             opens: Opens::Waiting,
             asked_trust: false,
             places: None,

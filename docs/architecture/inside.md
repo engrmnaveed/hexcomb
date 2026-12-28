@@ -77,7 +77,7 @@ The groups are for reading. In the code, there are two kinds of modules:
 | `conflicts` | The merge window, finishing or cancelling a merge, and what Hexcomb remembers while one is waiting (`Merging`) |
 | `tables`, `paper` | Talking to the reader, and laying databases and spreadsheets out as lines of text |
 | `leads` | Where a name leads, the way back, and what is wrong on a line |
-| `callers` | Who uses a function that a comparison changes (`WhoUses`, `Users`), and which of these places the same work left as they were |
+| `callers` | Who uses a function that a comparison changes (`WhoUses`, `Users`), and which of these places certainly don't fit any more (`Since`) |
 | `tools` | The languages' own tools: offering, starting, asking, resting |
 | `beside`, `connect` | The answers for other programs (`--status`, `--hook`), what agents are doing, and adding the plugins |
 | `tasks`, `fetch`, `packs` | What goes on in the background, downloads, and what Hexcomb gets by itself: grammars and the reader (`Part`) |

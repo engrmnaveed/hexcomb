@@ -118,6 +118,9 @@ fn names_that_lead_elsewhere_are_refused_and_can_be_corrected() {
     {
         std::os::unix::fs::symlink(&outside, d.home.join("way out")).unwrap();
         std::os::unix::fs::symlink(".git", d.home.join("git link")).unwrap();
+        // Another project inside this one.
+        fs::create_dir_all(d.home.join("sub/.git")).unwrap();
+        std::os::unix::fs::symlink(".git", d.home.join("sub/git link")).unwrap();
     }
     let before = all(&d.top);
     let mut wrong = vec![
@@ -134,7 +137,7 @@ fn names_that_lead_elsewhere_are_refused_and_can_be_corrected() {
         ("README.md/x", ""),
     ];
     if cfg!(unix) {
-        wrong.extend([("way out/x", "outside the project"), ("git link/x", "Git's own folder")])
+        wrong.extend([("way out/x", "outside the project"), ("git link/x", "Git's own folder"), ("sub/git link/x", "Git's own folder")])
     } else {
         wrong.extend([("a:b", "doesn't allow"), ("nul.txt", "doesn't allow"), ("x.", "doesn't allow"), ("C:\\x", "inside the project")])
     }

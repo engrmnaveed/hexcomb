@@ -5,9 +5,9 @@ use crate::{
     jobs::{Event, Job, Source},
     leads::{self, Ask},
 };
-use hexcomb_code::{Grammars, Item, Kind, Place, is_code};
+use hexcomb_code::{Grammars, Item, Kind, Place, Shape, is_code, leads_to, says, shapes};
 use hexcomb_diff::{Change, changes};
-use hexcomb_git::{FileChange, Kind as Changed, Repo};
+use hexcomb_git::{FileChange, Id, Kind as Changed, Repo};
 use hexcomb_review::Comment;
 use hexcomb_search::Names;
 use hexcomb_text::{Language, Text};
@@ -53,31 +53,44 @@ pub struct WhoUses {
     pub stop: Arc<AtomicBool>,
 }
 
+/// What became of a place that uses a changed function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Since {
+    /// Nobody changed it, and it certainly doesn't fit any more.
+    Unfit,
+    /// Nobody changed it.
+    Left,
+    /// The same work changed it too.
+    Changed,
+}
+
 /// A function that a change touches, and who uses it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Users {
     pub name: String,
     /// The line with its name: in the old version if the function is gone, and in the new one otherwise.
     pub line: usize,
-    /// All of its lines in the same version.
+    /// Its line in the old version.
+    pub was: usize,
+    /// All of its lines in the same version as `line`.
     pub lines: Range<usize>,
     pub gone: bool,
-    /// It is called in another way now: with other inputs, another result, or the like.
+    /// Its inputs or its result are different now.
     pub head: bool,
-    /// Each place, and whether this work changed it. Those that it didn't change come first.
-    pub places: Vec<(Place, bool)>,
-    /// Whether every place really means this function.
+    /// Those that don't fit come first, and those that were changed too come last.
+    pub places: Vec<(Place, Since)>,
+    /// Whether every place really means this function, as far as names can tell.
     pub sure: bool,
     pub exact: bool,
     pub more: bool,
 }
 impl Users {
     pub fn left(&self) -> usize {
-        self.places.iter().filter(|p| !p.1).count()
+        self.places.iter().filter(|p| p.1 != Since::Changed).count()
     }
-    /// Whether somebody should look, because a place may not fit any more. It never says so by a guess.
+    /// Whether somebody should look, because a place certainly doesn't fit any more. It never says so by a guess.
     pub fn alarming(&self) -> bool {
-        self.sure && (self.gone || self.head && self.left() > 0)
+        self.places.iter().any(|p| p.1 == Since::Unfit)
     }
     /// What stands above the function.
     pub fn says(&self) -> String {
@@ -88,7 +101,7 @@ impl Users {
             _ => "",
         };
         if self.gone {
-            return format!("Gone, but still used in {about}{}", count(n, "place"));
+            return format!("Gone, but still used in {about}{}", count(left, "place"));
         }
         let all = format!("{about}{}", count(n, "usage"));
         match (self.head, n, left) {
@@ -103,76 +116,49 @@ impl Users {
 }
 
 // ---- What changed about a function ----------------------------------------------------------------------------------------
-/// Everything about a function that matters to those who call it: its name, its inputs, its result, and what stands before it on its
-/// line. Without any blanks, because a function that was only laid out anew is still called in the same way.
-fn head(t: &Text, i: &Item, l: Language) -> String {
-    use Language::*;
-    // In these, the end of a line can end it.
-    let by_line = matches!(l, Python | Ruby | Shell | Kotlin | Scala | Swift | Go | JavaScript | TypeScript | Tsx);
-    let hash = matches!(l, Python | Ruby | Shell | Php);
-    let first = t.line(i.line);
-    let mut out: String = first.get(..i.at.start).unwrap_or("").into();
-    let (mut depth, mut called) = (0u32, false);
-    'all: for n in i.line..(i.lines.end + 1).min(i.line + 80).min(t.lines()) {
-        let line = if n == i.line { first.get(i.at.start..).unwrap_or("") } else { t.line(n) };
-        let (mut before, mut quoted) = (' ', false);
-        for (k, c) in line.char_indices() {
-            let rest = &line[k..];
-            match c {
-                '"' => quoted = !quoted,
-                _ if quoted => {}
-                '/' if rest.starts_with("//") => break,
-                '#' if hash => break,
-                '{' | ';' if depth == 0 => break 'all,
-                ':' if depth == 0 && l == Python => break 'all,
-                // What follows is what it does, as in `fun f(a) = a + 1` and `f = (a) => a + 1`.
-                '=' if depth == 0 && called => break 'all,
-                '(' | '[' | '{' => depth += 1,
-                '<' => depth += 1,
-                '>' if matches!(before, '-' | '=') => {}
-                ')' | ']' | '}' | '>' => {
-                    depth = depth.saturating_sub(1);
-                    called |= c == ')' && depth == 0
-                }
-                _ => {}
-            }
-            before = c;
-            out.push(c)
-        }
-        let next = if n + 1 < t.lines() { t.line(n + 1).trim_start() } else { "" };
-        let goes_on = ["->", "where", "{", "throws", ":", "."].iter().any(|s| next.starts_with(s));
-        if by_line && depth == 0 && !goes_on {
-            break;
-        }
-    }
-    let plain: String = out.chars().filter(|c| !c.is_whitespace()).collect();
-    plain.replace(",)", ")").replace(",]", "]").replace(",>", ">")
-}
-
 /// A function that the changes touch.
 struct Touched<'a> {
     item: &'a Item,
+    was: &'a Item,
     gone: bool,
     head: bool,
+    before: Option<Shape>,
+    now: Option<Shape>,
 }
-fn touched<'a>(q: &WhoUses, old: &'a [Item], new: &'a [Item]) -> Vec<Touched<'a>> {
+/// A function in one of the two versions, with everything that matters to those who call it.
+#[derive(Clone)]
+struct Seen<'a> {
+    item: &'a Item,
+    shape: Option<Shape>,
+    says: String,
+}
+fn functions<'a>(t: &Text, l: Language, items: &'a [Item]) -> Vec<Seen<'a>> {
     // Whoever makes a new tree of a type names the type, so its name says nothing about this function.
     let fits =
-        |i: &&Item| matches!(i.kind, Kind::Function | Kind::Method) && !i.inner && i.owner.as_ref() != Some(&i.name) && i.line < usize::MAX;
-    let key = |i: &Item| (i.owner.clone(), i.name.clone(), i.promise);
-    let mut all: HashMap<_, (Vec<&Item>, Vec<&Item>)> = HashMap::new();
-    old.iter().filter(fits).for_each(|i| all.entry(key(i)).or_default().0.push(i));
-    new.iter().filter(fits).for_each(|i| all.entry(key(i)).or_default().1.push(i));
-    let hits = |r: &Range<usize>, i: &Item| {
-        if r.is_empty() { r.start > i.lines.start && r.start <= i.lines.end } else { r.start <= i.lines.end && r.end > i.lines.start }
+        |i: &&Item| matches!(i.kind, Kind::Function | Kind::Method) && !i.inner && i.owner.as_ref() != Some(&i.name) && i.line < t.lines();
+    let all: Vec<&Item> = items.iter().filter(fits).collect();
+    let names: Vec<_> = all.iter().map(|i| (i.line, i.at.start)).collect();
+    let seen = |(item, shape): (&'a Item, Option<Shape>)| {
+        // The helpers for other languages don't tell the shape. The line with the name says most of it.
+        let line = || t.line(item.line).get(item.at.start..).unwrap_or("").split_whitespace().collect();
+        let says = shape.as_ref().map_or_else(line, |s| s.says.clone());
+        Seen { item, shape, says }
     };
+    all.into_iter().zip(shapes(t.raw(), l, &names)).map(seen).collect()
+}
+fn touched<'a>(q: &WhoUses, old: &'a [Item], new: &'a [Item]) -> Vec<Touched<'a>> {
+    let mut all: HashMap<_, (Vec<Seen>, Vec<Seen>)> = HashMap::new();
+    let key = |s: &Seen| (s.item.owner.clone(), s.item.name.clone(), s.item.promise);
+    functions(&q.old, q.language, old).into_iter().for_each(|s| all.entry(key(&s)).or_default().0.push(s));
+    functions(&q.new, q.language, new).into_iter().for_each(|s| all.entry(key(&s)).or_default().1.push(s));
+    let hits = |r: &Range<usize>, i: &Item| overlap(r, &(i.lines.start..i.lines.end + 1));
     let mut out = vec![];
     for (mut a, mut b) in all.into_values() {
         // Several can have the same name. Those that look the same belong together, and the rest by their order.
         let mut pairs = vec![];
-        a.retain(|x| match b.iter().position(|y| head(&q.old, x, q.language) == head(&q.new, y, q.language)) {
+        a.retain(|x| match b.iter().position(|y| x.says == y.says) {
             Some(k) => {
-                pairs.push((*x, b.remove(k), false));
+                pairs.push((x.clone(), b.remove(k), false));
                 false
             }
             None => true,
@@ -183,28 +169,126 @@ fn touched<'a>(q: &WhoUses, old: &'a [Item], new: &'a [Item]) -> Vec<Touched<'a>
         out.extend(
             pairs
                 .into_iter()
-                .filter(|(x, y, head)| *head || q.changes.iter().any(|c| hits(&c.old, x) || hits(&c.new, y)))
-                .map(|(_, item, head)| Touched { item, gone: false, head }),
+                .filter(|(x, y, head)| *head || q.changes.iter().any(|c| hits(&c.old, x.item) || hits(&c.new, y.item)))
+                .map(|(x, y, head)| Touched { item: y.item, was: x.item, gone: false, head, before: x.shape, now: y.shape }),
         );
         // If one of several is gone, nobody can tell by the name who used it.
         if !any {
-            out.extend(a.into_iter().map(|item| Touched { item, gone: true, head: false }))
+            out.extend(a.into_iter().map(|x| Touched { item: x.item, was: x.item, gone: true, head: false, before: x.shape, now: None }))
         }
     }
     out.sort_by_key(|t| (!t.gone, !t.head, t.item.line));
     out.truncate(MOST);
     out
 }
+/// Whether a change touches these lines. If it only took something away, it stands between two lines.
+fn overlap(change: &Range<usize>, lines: &Range<usize>) -> bool {
+    if change.is_empty() {
+        change.start > lines.start && change.start < lines.end
+    } else {
+        change.start < lines.end && change.end > lines.start
+    }
+}
 
 /// Names that so many types have that they say nothing. Only the language's own tool can tell whose they are.
 fn is_common(name: &str) -> bool {
     const COMMON: &str = " add append apply begin build call clear clone close compare contains copy count create default delete \
-        display each empty end equals exec execute exists extend fetch filter find finish first flush format from get handle has hash \
-        index info init insert into invoke is_empty isEmpty iter join keys last len length list load log main make map match max \
-        merge message min name new next open parse path pop print process push put read reduce register remove render replace reset \
-        resolve run save search select send set setup show size slice sort split start state status stop string sum swap test text \
-        then to_string toString trim type update use validate value values wait write ";
-    name.len() < 3 || COMMON.contains(&format!(" {name} "))
+        display each empty end equals exec execute exists extend fetch filter find finish first flush format from get getid getname \
+        handle has hash index info init insert into invoke isempty items iter join keys kind last len length list load log main make \
+        map match max merge message min name new next open parse path pop print process push put read reduce register remove render \
+        replace reset resolve run save search select send set setup show size slice sort split start state status stop string strip \
+        sum swap test text then title tostring trim type update use validate value values wait write ";
+    let plain = name.replace('_', "").to_lowercase();
+    plain.len() < 3 || COMMON.contains(&format!(" {plain} "))
+}
+
+// ---- Whether a place certainly means this function ------------------------------------------------------------------------
+/// The most places of one function that are looked at so closely.
+const CLOSELY: usize = 40;
+
+/// Goes through the places that nobody changed, and marks those that certainly don't fit any more: the call gave as many inputs as
+/// the function took before, and not as many as it takes now.
+fn mark_unfit(q: &WhoUses, t: &Touched, old: &[Item], places: &mut [(Place, Since)], exact: bool, repo: Option<&Repo>, g: &Grammars) {
+    let i = t.was;
+    // What a trait or an interface wants is also written elsewhere, and called by code that nobody sees here.
+    let around = |x: &Item| x.lines.start <= i.line && i.line <= x.lines.end;
+    let promised = |x: &Item| x.kind == Kind::Interface || x.kind == Kind::Part && x.name.contains(" for ");
+    if i.promise || old.iter().any(|x| around(x) && promised(x)) || t.gone && has_another_meaning(q, i, places) {
+        return;
+    }
+    let Some(before) = &t.before else { return };
+    let mut texts: HashMap<String, Option<String>> = HashMap::new();
+    let mut looks = 0;
+    for (p, since) in places.iter_mut().filter(|p| p.1 == Since::Left && !p.0.import) {
+        let Some(gives) = p.call.gives else { continue };
+        let start = p.text[..p.mark.start.min(p.text.len())].trim_end();
+        let typed = start.ends_with("::") || i.owner.as_deref().is_some_and(|o| start.strip_suffix('.').is_some_and(|s| last_word(s) == o));
+        let fits = |s: &Shape| s.fits(gives, typed);
+        let unfit = t.gone || t.now.as_ref().is_some_and(|n| n.own == before.own && fits(n) == Some(false));
+        if !unfit || fits(before) != Some(true) {
+            continue;
+        }
+        looks += 1;
+        if looks > CLOSELY || q.stop.load(Relaxed) {
+            return;
+        }
+        let text = texts.entry(p.path.clone()).or_insert_with(|| text_of(q, &p.path, repo));
+        if exact || text.as_ref().is_some_and(|x| means(q, i, p, x, g)) {
+            *since = Since::Unfit
+        }
+    }
+}
+fn last_word(t: &str) -> &str {
+    t.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")
+}
+/// If the same work writes the name of a function that is gone, it is something else now: brought in from elsewhere, another name
+/// for a new function, or made by a macro.
+fn has_another_meaning(q: &WhoUses, i: &Item, places: &[(Place, Since)]) -> bool {
+    let mut lines = q.changes.iter().flat_map(|c| c.new.clone()).map(|n| q.new.line(n));
+    // Lombok writes these for Java.
+    let made = q.language == Language::Java && ["get", "set", "is"].iter().any(|s| i.name.starts_with(s));
+    places.iter().any(|p| p.1 == Since::Changed) || lines.any(|l| says(l, &i.name) || made && l.trim_start().starts_with('@'))
+}
+fn means(q: &WhoUses, i: &Item, p: &Place, text: &str, g: &Grammars) -> bool {
+    use Language::*;
+    let l = Language::of(&p.path).unwrap_or(q.language);
+    let Some(u) = g.under(text, l, p.line, p.at.start) else { return false };
+    let here = p.path == q.path;
+    let brought = u.import.as_ref().map(|x| here && x.path.is_empty() || leads_to(x, &p.path, &q.path, l));
+    let Some(owner) = &i.owner else {
+        // A plain function is called by its name, or through the file or the namespace that it is in.
+        let folder = |p: &str| p.rsplit_once('/').map_or(String::new(), |x| x.0.into());
+        return match brought {
+            Some(b) => b && (!p.member || l != Rust || !p.text[..p.mark.start.min(p.text.len())].trim_end().ends_with('.')),
+            None if p.member => l == Cpp && p.text[..p.mark.start.min(p.text.len())].trim_end().ends_with("::"),
+            // Without bringing it in, others can't see it in these.
+            None if matches!(l, Python | JavaScript | TypeScript | Tsx) => here,
+            None if l == Go => folder(&p.path) == folder(&q.path),
+            None => true,
+        };
+    };
+    let inside = u.inside.as_ref() == Some(owner);
+    match u.through.last().map(String::as_str) {
+        _ if !p.member => inside,
+        Some("self" | "this" | "Self" | "static") if u.through.len() == 1 => inside,
+        Some(t) if t == owner => true,
+        // What the value was declared as says whose it is.
+        _ if !u.hint.is_empty() => says(&u.hint, owner),
+        _ => !is_common(&i.name) && says(text, owner),
+    }
+}
+/// What a file of this work contains now.
+fn text_of(q: &WhoUses, path: &str, repo: Option<&Repo>) -> Option<String> {
+    if path == q.path {
+        return Some(q.new.raw().into());
+    }
+    match q.work.iter().find(|f| f.path == path).and_then(|f| f.new) {
+        Some(id) => stored(repo?, id),
+        None => std::fs::read_to_string(q.root.join(path)).ok(),
+    }
+}
+fn stored(repo: &Repo, id: Id) -> Option<String> {
+    Some(String::from_utf8_lossy(&repo.reader().blob(id).ok()?).into_owned())
 }
 
 // ---- Looking for them -----------------------------------------------------------------------------------------------------
@@ -253,22 +337,35 @@ pub(crate) fn who_uses(q: &WhoUses, repo: Option<&Repo>, g: &Grammars, toolbox: 
         }
         let (places, exact, more) = found.into_inner().unwrap();
         let itself = |p: &Place| !t.gone && p.path == q.path && p.line == t.item.line;
-        let others = places.iter().any(|p| p.defines.is_some() && !itself(p));
-        // Something else has its name now, most likely because it only moved.
-        if t.gone && others {
+        let mut fresh = |p: &Place| {
+            let r = ranges.entry(p.path.clone()).or_insert_with(|| changed_lines(q, &p.path, repo));
+            let lines = if p.call.lines.is_empty() { p.line..p.line + 1 } else { p.call.lines.clone() };
+            r.iter().any(|r| overlap(r, &lines))
+        };
+        // In C, a header only announces the same function once more. C++ can add defaults there, so that says something else.
+        let same = |p: &Place| q.language == Language::C && p.promise;
+        let others: Vec<&Place> = places.iter().filter(|p| p.defines.is_some() && !itself(p) && !same(p)).collect();
+        // If the same work wrote it down in another place, it only moved.
+        let known = t.item.owner.is_some() || is_common(&t.item.name);
+        if t.gone && !others.is_empty() && (known || others.iter().any(|p| fresh(p))) {
             continue;
         }
-        let mut places: Vec<(Place, bool)> = places
+        let others = !others.is_empty();
+        // In Rust, `text.parse()` never means a function that belongs to no type.
+        let other = |p: &Place| t.item.owner.is_none() && q.language == Language::Rust && p.text[..p.mark.start].trim_end().ends_with('.');
+        let mut places: Vec<(Place, Since)> = places
             .into_iter()
-            .filter(|p| p.defines.is_none() && !itself(p) && (t.gone || !p.import))
+            .filter(|p| p.defines.is_none() && !itself(p) && (t.gone || !p.import) && !other(p))
             .map(|p| {
-                let r = ranges.entry(p.path.clone()).or_insert_with(|| changed_lines(q, &p.path, repo));
-                let changed = r.iter().any(|r| r.contains(&p.line));
-                (p, changed)
+                let since = if fresh(&p) { Since::Changed } else { Since::Left };
+                (p, since)
             })
             .collect();
-        if places.is_empty() {
+        if places.is_empty() || t.gone && places.iter().all(|p| p.1 == Since::Changed) {
             continue;
+        }
+        if exact || !others {
+            mark_unfit(q, &t, &old, &mut places, exact, repo, g)
         }
         places.sort_by(|(a, x), (b, y)| {
             (x, a.path != q.path, &a.path, a.line, a.at.start).cmp(&(y, b.path != q.path, &b.path, b.line, b.at.start))
@@ -277,6 +374,7 @@ pub(crate) fn who_uses(q: &WhoUses, repo: Option<&Repo>, g: &Grammars, toolbox: 
         out.push(Users {
             name: t.item.name.clone(),
             line: t.item.line,
+            was: t.was.line,
             lines: t.item.lines.start..t.item.lines.end + 1,
             gone: t.gone,
             head: t.head,
@@ -296,10 +394,7 @@ pub(crate) fn who_uses(q: &WhoUses, repo: Option<&Repo>, g: &Grammars, toolbox: 
 /// The lines of a file that this work changed or added.
 fn changed_lines(q: &WhoUses, path: &str, repo: Option<&Repo>) -> Vec<Range<usize>> {
     let Some(f) = q.work.iter().find(|f| f.path == path && f.kind != Changed::Deleted) else { return vec![] };
-    let stored = |id| {
-        let b = repo?.reader().blob(id).ok()?;
-        Some(String::from_utf8_lossy(&b).into_owned())
-    };
+    let stored = |id| stored(repo?, id);
     let new = match f.new {
         Some(id) => stored(id),
         None => std::fs::read(q.root.join(path)).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
@@ -314,10 +409,8 @@ fn changed_lines(q: &WhoUses, path: &str, repo: Option<&Repo>) -> Vec<Range<usiz
 /// What the list of usages needs to know if it is about a change.
 #[derive(Clone, Debug)]
 pub struct Beside {
-    /// For each place, whether this work changed it. Empty if the function is still called as before, so that doesn't matter.
-    pub changed: Vec<bool>,
-    /// Whether the places that weren't changed deserve a sign.
-    pub alarming: bool,
+    /// What became of each place. Empty if the function is still called as before, so that doesn't matter.
+    pub since: Vec<Since>,
     /// The work that comments belong to.
     pub branch: Option<String>,
 }
@@ -359,10 +452,11 @@ impl App {
             None => self.commit.status.iter().map(crate::commit::change).collect(),
         };
         self.users_stop.store(true, Relaxed);
+        let tab = t.id;
         let stop: Arc<AtomicBool> = Arc::default();
         let files = (root == self.root && self.names_ready).then(|| self.names.clone());
         let q = WhoUses {
-            tab: t.id,
+            tab,
             state,
             root,
             path: d.file.path.clone(),
@@ -380,12 +474,24 @@ impl App {
         if let Some(d) = self.diff_mut() {
             d.asked = Some(state)
         }
+        // If this stopped a question of another tab, that one has to ask again.
+        if let Some((other, was)) = self.users_wait.replace((tab, state)).filter(|o| o.0 != tab)
+            && let Some(Body::Diff(d)) = self.tabs.iter_mut().find(|t| t.id == other).map(|t| &mut t.body)
+            && d.asked == Some(was)
+        {
+            d.asked = None
+        }
         self.jobs.push(Job::Users(Box::new(q)))
     }
     /// For tests: nobody has to wait until it is time to ask again.
     #[doc(hidden)]
     pub fn next_users_now(&mut self) {
         self.next_users = Instant::now()
+    }
+    /// For tests: it isn't time to ask again for a while.
+    #[doc(hidden)]
+    pub fn users_can_wait(&mut self) {
+        self.next_users = Instant::now() + Duration::from_secs(600)
     }
     /// For tests: takes the answer out of a comparison, as before it came.
     #[doc(hidden)]
@@ -398,7 +504,8 @@ impl App {
     }
     pub(crate) fn users_came(&mut self, tab: u64, state: u64, users: Vec<Users>, took: Option<Duration>) {
         if let Some(t) = took {
-            self.next_users = Instant::now() + t * 20
+            self.next_users = Instant::now() + t * 20;
+            self.users_wait.take_if(|w| *w == (tab, state));
         }
         let Some(i) = self.tabs.iter().position(|t| t.id == tab) else { return };
         let Body::Diff(d) = &mut self.tabs[i].body else { return };
@@ -471,17 +578,11 @@ impl App {
         };
         let changed = stored.as_ref().and(branch.as_ref()).and_then(|b| self.review.works.iter().find(|w| w.branch == *b));
         let changed = changed.map_or(vec![], |w| w.files.iter().map(|f| f.0.clone()).collect());
-        let (sure, alarming) = (u.exact || u.sure, u.alarming());
-        let (places, marks): (Vec<Place>, Vec<bool>) = u.places.into_iter().unzip();
+        let sure = u.exact || u.sure;
+        let (places, since): (Vec<Place>, Vec<Since>) = u.places.into_iter().unzip();
         self.drop_question();
-        let marks = if u.head || u.gone { marks } else { vec![] };
-        self.leads = Leads::beside(
-            hexcomb_text::clean(&u.name),
-            places,
-            (sure, u.more),
-            (root, stored, changed),
-            Beside { changed: marks, alarming, branch },
-        );
+        let since = if u.head || u.gone { since } else { vec![] };
+        self.leads = Leads::beside(hexcomb_text::clean(&u.name), places, (sure, u.more), (root, stored, changed), Beside { since, branch });
         self.mode = Mode::Leads
     }
     /// Writes a comment on a place in the list. The agent gets it like any other.
@@ -490,15 +591,17 @@ impl App {
         let (Some(b), Some(p)) = (&l.beside, l.shown.get(l.sel).map(|i| l.places[*i].clone())) else { return };
         let Some(branch) = b.branch.clone() else { return self.say("Comments belong to work in the Review window") };
         let known = self.notes.comments().iter().find(|c| c.branch == branch && is_about(c, &p)).cloned();
-        // The whole line, so that the comment finds it again if the agent changes something around it.
-        let line = std::fs::read_to_string(l.root().join(&p.path)).ok().and_then(|t| t.lines().nth(p.line).map(String::from));
+        // The agent may have written something above it since the list came. If only Git has the work, nothing can have changed.
+        let text = l.has_folder().then(|| std::fs::read_to_string(l.root().join(&p.path)).ok()).flatten().unwrap_or_default();
+        let same = text.lines().enumerate().filter(|(_, l)| l.contains(p.text.trim_end_matches('…')));
+        let (line, code) = same.min_by_key(|(n, _)| n.abs_diff(p.line)).unwrap_or((p.line, &p.text));
         let c = known.unwrap_or_else(|| Comment {
             id: 0,
             branch,
             path: p.path.clone(),
             old: false,
-            line: p.line as u32 + 1,
-            code: line.filter(|l| l.contains(p.text.trim_end_matches('…'))).unwrap_or_else(|| p.text.clone()),
+            line: line as u32 + 1,
+            code: code.into(),
             row: String::new(),
             text: String::new(),
             time: self.now(),
@@ -516,7 +619,135 @@ fn is_about(c: &Comment, p: &Place) -> bool {
     !c.old && c.path == p.path && c.line as usize == p.line + 1
 }
 
+/// Where the lines of who uses what belong after the text changed, until the new answer comes. What was written anew has none.
+pub(crate) fn moved_along(users: &mut Vec<Users>, before: (&Text, &Text), now: (&Text, &Text)) {
+    // This happens while somebody looks on, so it must not take long.
+    const LONG: usize = 20_000;
+    if before.0 != now.0 || before.1.lines().max(now.1.lines()) > LONG {
+        return users.clear();
+    }
+    let all = changes(before.1, now.1);
+    let place = |n: usize| {
+        let done = all.iter().take_while(|c| c.old.end <= n).last();
+        let hit = all.iter().any(|c| c.old.contains(&n));
+        (!hit).then(|| done.map_or(n, |c| n - c.old.end + c.new.end))
+    };
+    users.retain_mut(|u| {
+        if u.gone {
+            return true;
+        }
+        let Some(line) = place(u.line) else { return false };
+        let (up, down) = (u.line - u.lines.start.min(u.line), u.lines.end.saturating_sub(u.line));
+        (u.line, u.lines) = (line, line.saturating_sub(up)..line + down);
+        true
+    })
+}
+
 /// The files that a list of usages is about, for its headings.
 pub fn files_of<'a>(places: impl Iterator<Item = &'a Place>) -> usize {
     places.map(|p| &p.path).collect::<HashSet<_>>().len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path, process::Command};
+
+    fn git(at: &Path, args: &[&str]) -> String {
+        let mut c = Command::new("git");
+        c.args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]).args(args).current_dir(at);
+        let out = c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+    fn put(p: &Path, t: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, t).unwrap()
+    }
+
+    /// Yellow that is often wrong is soon ignored. Each of these cases was wrong once, or must not be missed.
+    #[test]
+    fn yellow_is_only_for_what_certainly_does_not_fit() {
+        let top = std::env::temp_dir().join(format!("hexcomb-users-{}", std::process::id()));
+        fs::create_dir_all(&top).unwrap();
+        git(&top, &["init", "-q", "."]);
+        let all = include_str!("../tests/users.txt").replace("\r\n", "\n");
+        // Each has a folder of its own in one repository, so that all of them together take no longer than one.
+        type Part = (String, String, String);
+        let read = |(n, case): (usize, &str)| {
+            let (head, body) = case.split_once('\n').unwrap();
+            let mut parts: Vec<Part> = vec![];
+            for l in body.lines() {
+                match l.split_at_checked(4) {
+                    Some((mark @ ("--- " | "+++ " | "xxx " | ">>> "), path)) => {
+                        parts.push((mark.trim().into(), path.into(), String::new()))
+                    }
+                    _ => parts.last_mut().unwrap().2.push_str(&format!("{l}\n")),
+                }
+            }
+            (head.to_string(), top.join(format!("case{n}")), parts)
+        };
+        let cases: Vec<(String, PathBuf, Vec<Part>)> = all.split("\n=== ").skip(1).enumerate().map(read).collect();
+        cases.iter().for_each(|(_, at, parts)| parts.iter().filter(|p| p.0 == "---").for_each(|p| put(&at.join(&p.1), &p.2)));
+        git(&top, &["add", "-A"]);
+        git(&top, &["commit", "-qm", "Before"]);
+        let ids = git(&top, &["ls-tree", "-r", "HEAD"]);
+        let ids: HashMap<&str, Id> = ids
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(l, p)| (p, Id::from_hex(l.rsplit(' ').next().unwrap().as_bytes()).unwrap()))
+            .collect();
+        let repo = Repo::open(&top).unwrap();
+        let (g, toolbox) = (Grammars::new(None), Toolbox::new(None, Default::default(), PathBuf::new(), false));
+        let mut wrong = vec![];
+        for (n, (head, at, parts)) in cases.iter().enumerate() {
+            let (want, name) = head.split_once(' ').unwrap();
+            let work: Vec<FileChange> = parts
+                .iter()
+                .filter(|p| p.0 == "+++" && !p.1.starts_with("gen/") || p.0 == "xxx")
+                .map(|p| {
+                    let old = ids.get(format!("case{n}/{}", p.1).as_str()).copied();
+                    let kind = if p.0 == "xxx" { Changed::Deleted } else { old.map_or(Changed::Added, |_| Changed::Changed) };
+                    FileChange { path: p.1.clone(), was: None, kind, old, new: None, old_mode: 0, new_mode: 0 }
+                })
+                .collect();
+            parts.iter().filter(|p| p.0 == "+++").for_each(|p| put(&at.join(&p.1), &p.2));
+            parts.iter().filter(|p| p.0 == "xxx").for_each(|p| fs::remove_file(at.join(&p.1)).unwrap());
+            let find = |mark: &str| parts.iter().find(|p| p.0 == mark).map(|p| p.1.clone());
+            let path = find(">>>").or(find("+++")).unwrap();
+            let text = |mark: &str| Text::new(parts.iter().find(|p| p.0 == mark && p.1 == path).map_or(String::new(), |p| p.2.clone()));
+            let (old, new) = (text("---"), text("+++"));
+            let q = WhoUses {
+                tab: 0,
+                state: 0,
+                root: at.clone(),
+                language: Language::of(&path).unwrap(),
+                changes: changes(&old, &new),
+                path,
+                old,
+                new,
+                work,
+                on_disk: true,
+                tool: None,
+                files: None,
+                stop: Arc::default(),
+            };
+            let said: Mutex<Vec<Users>> = Mutex::default();
+            who_uses(&q, Some(&repo), &g, &toolbox, &|e| {
+                if let Event::Users(_, _, u, _) = e {
+                    *said.lock().unwrap() = u
+                }
+            });
+            let said = said.into_inner().unwrap();
+            let yellow = said.iter().any(Users::alarming);
+            assert!(["yellow", "calm", "missed"].contains(&want), "{head}");
+            if yellow != (want == "yellow") {
+                let all: Vec<_> =
+                    said.iter().map(|u| format!("{}{}: {}", if u.alarming() { "! " } else { "" }, u.name, u.says())).collect();
+                wrong.push(format!("{want:6} {name} | {}", all.join("; ")))
+            }
+        }
+        fs::remove_dir_all(&top).unwrap();
+        assert!(cases.len() > 90 && wrong.is_empty(), "{} of {}:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    }
 }

@@ -217,41 +217,100 @@ fn it_never_raises_an_alarm_by_a_guess() {
     let a = ("src/a.rs", "impl A {\n    pub fn water(&self) {}\n}\n");
     let b = ("src/b.rs", "impl B {\n    pub fn water(&self) {}\n}\nfn c(b: B) {\n    b.water()\n}\n");
     assert_eq!(says(&[a, b], "water(&self)", "water(&self, n: u8)"), one("water", "about 1 usage, not changed", false));
-    // Everything has a method `insert`, also what comes from outside.
-    let a = ("src/a.rs", "impl A {\n    pub fn insert(&mut self, n: u8) {}\n}\n");
-    let b = ("src/b.rs", "fn c(m: &mut HashMap<u8, u8>) {\n    m.insert(1, 2);\n}\n");
-    assert_eq!(says(&[a, b], "n: u8", "n: u16"), one("insert", "about 1 usage, not changed", false));
     // Laid out anew, it is still called in the same way.
     let a = ("src/a.rs", "pub fn sow(row: u8, tree: Tree) -> bool {\n    true\n}\n");
     let b = ("src/b.rs", "fn c() {\n    sow(1, t);\n}\n");
     let anew = "pub fn sow(\n    row: u8,\n    tree: Tree,\n) -> bool {";
     assert_eq!(says(&[a, b], "pub fn sow(row: u8, tree: Tree) -> bool {", anew), one("sow", "1 usage", false));
-    assert_eq!(says(&[a, b], "-> bool", "-> Option<bool>"), one("sow", "1 usage, not changed", true), "but another result matters");
+    // Whether another type still fits can't be told by a name, so that is only said in grey.
+    assert_eq!(says(&[a, b], "-> bool", "-> Option<bool>"), one("sow", "1 usage, not changed", false));
+    assert_eq!(says(&[a, b], "row: u8", "row: u16"), one("sow", "1 usage, not changed", false));
     // Bringing it in isn't calling it.
     let b = ("src/b.rs", "use crate::a::sow;\nfn c() {\n    sow(1, t);\n}\n");
-    assert_eq!(says(&[a, b], "row: u8", "row: u16"), one("sow", "1 usage, not changed", true));
+    assert_eq!(says(&[a, b], "row: u8", "row: u8, deep: u8"), one("sow", "1 usage, not changed", true));
     // Nobody uses it, or nobody could have before.
     assert_eq!(says(&[a], "row: u8", "row: u16"), []);
     assert_eq!(says(&[a, b], "pub fn sow", "fn new_one() { sow(1, t) }\npub fn sow"), []);
 }
 
 #[test]
+fn two_lines_above_the_same_row_say_which_function_they_mean() {
+    let a = "pub fn apple(row: u8) -> u8 {\n    row\n}\npub fn sow(row: u8) -> u8 {\n    row + 1\n}\n";
+    let (top, mut d) = farm(&[("src/a.rs", a), ("src/b.rs", "fn c() {\n    apple(1);\n    sow(1);\n}\n")]);
+    change(&top, &mut d, "src/a.rs", |_| "pub fn sow(row: u8, deep: u8) -> u8 {\n    row + 1\n}\n".into());
+    open(&mut d, "src/a.rs");
+    let screen = d.screen();
+    assert!(screen.contains("apple: gone, but still used in 1 place") && screen.contains("sow: 1 usage, not changed"), "{screen}");
+    // In one column, each stands above its own function, and needs no name.
+    d.keys("U");
+    let screen = d.screen();
+    let at = |what: &str| screen.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no {what} in\n{screen}"));
+    assert_eq!(at("Gone, but still used in 1 place") + 1, at("pub fn apple"), "{screen}");
+    assert_eq!(at(" 1 usage, not changed") + 1, at("pub fn sow(row: u8) "), "{screen}");
+}
+
+#[test]
+fn the_lines_stay_while_an_agent_writes_in_the_open_file() {
+    let (top, mut d) = farm(&all());
+    change(&top, &mut d, "src/store.rs", |t| t.replace("id: u64, tree: Tree)", "id: u64, row: u32, tree: Tree)"));
+    open(&mut d, "src/store.rs");
+    let above = |d: &mut Desk| {
+        let s = d.screen();
+        let at = |what: &str| s.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no {what} in\n{s}"));
+        assert_eq!(at("3 usages, none of them changed") + 1, at("pub fn plant(&mut self, id: u64, row"), "{s}");
+    };
+    above(&mut d);
+    // Nobody has asked again yet, because that waits for a moment.
+    d.app.users_can_wait();
+    change(&top, &mut d, "src/store.rs", |t| format!("// One more line\n// and another one\n{t}"));
+    above(&mut d);
+    // The function itself was written anew, so nobody knows until the next answer.
+    change(&top, &mut d, "src/store.rs", |t| t.replace("row: u32", "row: u32, deep: bool"));
+    assert_eq!(users(&d), []);
+    d.app.next_users_now();
+    d.keys("F5");
+    assert_eq!(users(&d), [("plant", "3 usages, none of them changed".into(), true)]);
+}
+
+#[test]
+fn a_comment_finds_its_line_even_if_the_agent_goes_on_writing() {
+    let (top, mut d) = farm(&all());
+    change(&top, &mut d, "src/store.rs", |t| t.replace("id: u64, tree: Tree)", "id: u64, row: u32, tree: Tree)"));
+    open(&mut d, "src/store.rs");
+    d.keys("Ctrl+U Down");
+    let p = top.join("agent/src/plan.rs");
+    fs::write(&p, format!("// one\n// two\n{}", fs::read_to_string(&p).unwrap())).unwrap();
+    d.keys("C");
+    d.write("Look here");
+    d.keys("Tab Enter");
+    let (_, text) = d.app.notes.for_agent("agent/rows", true).unwrap();
+    assert!(text.contains("src/plan.rs, line 5\n\n```\n        store.plant(tree.id, tree);\n```"), "{text}");
+}
+
+#[test]
 fn it_works_in_other_languages_too() {
     for (path, text, from, to, user, more) in [
-        ("a.py", "def sow(row, tree):\n    return 1\n", "row, tree", "row, tree, deep=1", "b.py", "from a import sow\nsow(1, 2)\n"),
-        ("a.ts", "export const sow = (row: number) => {\n  return 1\n}\n", "row: number", "row: number, tree: Tree", "b.tsx", "sow(1)\n"),
+        ("a.py", "def sow(row, tree):\n    return 1\n", "row, tree", "row, tree, deep", "b.py", "from a import sow\nsow(1, 2)\n"),
+        (
+            "a.ts",
+            "export const sow = (row: number) => {\n  return 1\n}\n",
+            "row: number",
+            "row: number, tree: Tree",
+            "b.tsx",
+            "import { sow } from './a'\nsow(1)\n",
+        ),
         ("a.go", "package a\nfunc Sow(row int) int {\n\treturn 1\n}\n", "row int", "row, tree int", "b.go", "package a\nvar x = Sow(1)\n"),
         (
             "A.java",
             "class A {\n  static int sow(int row) {\n    return 1;\n  }\n}\n",
             "int row",
-            "long row",
+            "int row, int deep",
             "B.java",
             "class B {\n  int b = A.sow(1);\n}\n",
         ),
-        ("a.c", "int sow(int row) {\n  return 1;\n}\n", "int sow", "long sow", "b.c", "int b(void) {\n  return sow(1);\n}\n"),
+        ("a.c", "int sow(int row) {\n  return 1;\n}\n", "int row", "int row, int deep", "b.c", "int b(void) {\n  return sow(1);\n}\n"),
         ("a.php", "<?php\nfunction sow($row) {\n  return 1;\n}\n", "$row", "$row, $tree", "b.php", "<?php\necho sow(1);\n"),
-        ("a.swift", "func sow(row: Int) -> Int {\n  return 1\n}\n", "row: Int", "in row: Int", "b.swift", "let b = sow(row: 1)\n"),
+        ("a.swift", "func sow(row: Int) -> Int {\n  return 1\n}\n", "row: Int", "row: Int, deep: Int", "b.swift", "let b = sow(row: 1)\n"),
     ] {
         for (from, to, alarming) in [(from, to, true), ("1", "2", false)] {
             let (top, mut d) = farm(&[(path, text), (user, more)]);
@@ -324,7 +383,7 @@ fn a_function_that_is_used_everywhere_takes_no_more_than_it_needs() {
     let mut all = vec![("src/a.rs", "pub fn sow(row: u8) {}\n")];
     all.extend(files.iter().map(|(p, t)| (p.as_str(), t.as_str())));
     let (top, mut d) = farm(&all);
-    change(&top, &mut d, "src/a.rs", |t| t.replace("u8", "u16"));
+    change(&top, &mut d, "src/a.rs", |t| t.replace("u8", "u8, deep: u8"));
     open(&mut d, "src/a.rs");
     let u = &d.app.tab().unwrap().diff().unwrap().users[0];
     assert!(u.more && u.alarming() && u.places.len() < 1500, "{}", u.places.len());

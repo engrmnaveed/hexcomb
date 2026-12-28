@@ -6,11 +6,11 @@ use crate::{
     jobs::{Compared, Job, Source},
 };
 use hexcomb_code::{Item, Mistake};
-use hexcomb_diff::{Row, side_by_side, unified};
+use hexcomb_diff::{Change, Row, side_by_side, unified};
 use hexcomb_git::FileChange;
 use hexcomb_text::{Buffer, Colours, Language, Text, clean};
 use hexcomb_tools::Problem;
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 pub struct Tab {
     pub id: u64,
@@ -119,6 +119,13 @@ impl FileView {
 }
 
 impl DiffView {
+    /// What a line about who uses a function says. If two of them stand above the same row, each names its function.
+    pub fn users_say(&self, at: usize) -> Option<String> {
+        let user = |k: usize| if let Some(DiffLine::Users(u)) = self.lines.get(k) { self.users.get(*u) } else { None };
+        let u = user(at)?;
+        let two = user(at + 1).is_some() || at.checked_sub(1).and_then(user).is_some();
+        Some(if two { format!("{}: {}", hexcomb_text::clean(&u.name), u.says().replacen("Gone", "gone", 1)) } else { u.says() })
+    }
     /// Different for every text that is compared here, as the version of a file is.
     pub(crate) fn version(&self) -> u64 {
         self.data.prints.iter().fold(0, |n, p| n.rotate_left(5) ^ p.short())
@@ -609,8 +616,8 @@ impl App {
             }
             // What a tool said was about the text before.
             (d.mistakes, d.problems, d.word) = (vec![], None, None);
-            // The same goes for who uses what, and that is asked again soon.
-            d.users.clear()
+            // Who uses what is asked again soon. Until then, the lines go along with their functions.
+            crate::callers::moved_along(&mut d.users, (&d.data.old, &d.data.new), (&data.old, &data.new))
         }
         let needs_reader = data.needs_reader;
         if let Some(p) = &data.papers {
@@ -674,16 +681,19 @@ impl App {
             let last = parts.len() - 1;
             d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
         }
+        // The line on one of the two sides that each of them stands above.
+        let mut above: HashMap<(bool, usize), Vec<usize>> = HashMap::new();
+        for (k, u) in d.users.iter().enumerate() {
+            // In one column, the old version of the function's first line comes before the new one.
+            let both = |c: &Change| c.old.contains(&u.was) && c.new.contains(&u.line);
+            let old = u.gone || d.unified && d.data.changes.iter().any(both);
+            above.entry((old, if old { u.was } else { u.line })).or_default().push(k)
+        }
         for r in rows {
-            let above = |u: &Users| {
-                if u.gone {
-                    return r.old == Some(u.line);
-                }
-                // In one column, the old version of the function's first line comes before the new one.
-                let c = d.data.changes.iter().find(|c| d.unified && c.new.start == u.line && !c.new.is_empty() && !c.old.is_empty());
-                c.map_or(r.new == Some(u.line), |c| r.old == Some(c.old.start) && r.new.is_none())
-            };
-            d.lines.extend(d.users.iter().enumerate().filter(|(_, u)| above(u)).map(|(k, _)| DiffLine::Users(k)));
+            let here = [r.old.map(|n| (true, n)), r.new.map(|n| (false, n))];
+            for k in here.into_iter().flatten().flat_map(|h| above.remove(&h).unwrap_or_default()) {
+                d.lines.push(DiffLine::Users(k))
+            }
             d.lines.push(DiffLine::Code(r));
             for (_, _, c) in notes.iter().filter(|(old, l, _)| if *old { r.old == Some(*l) } else { r.new == Some(*l) }) {
                 let parts = wrap(&format!("{}{}", c.text.trim_end(), if c.sent { "  ✓ sent" } else { "" }), 90);

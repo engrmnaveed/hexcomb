@@ -1,0 +1,1540 @@
+What may stand in yellow above a changed function, and what may not. `callers.rs` reads this file.
+
+A case begins with `===`. It says `yellow` if a place certainly doesn't fit any more, and `calm` if nobody can be certain or nothing is wrong.
+`missed` is a known gap: a place was forgotten, and it isn't yellow. If one of these becomes yellow, change the word here.
+`---` is a file before the change and `+++` one after it. `xxx` is gone, and `>>>` is the file that is looked at if it isn't the first `+++`.
+
+
+=== calm a call over several lines gets its new argument on another line
+--- src/a.rs
+pub fn sow(row: u8, tree: u8) -> bool {
+    row > tree
+}
+--- src/b.rs
+fn c() {
+    sow(
+        1,
+        2,
+    );
+}
++++ src/a.rs
+pub fn sow(row: u8, tree: u8, deep: bool) -> bool {
+    row > tree && deep
+}
++++ src/b.rs
+fn c() {
+    sow(
+        1,
+        2,
+        true,
+    );
+}
+
+=== calm the same in TypeScript
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+const x = sow(
+  someVeryLongName,
+)
++++ a.ts
+export function sow(row: number, deep: boolean) {
+  return row
+}
++++ b.ts
+import { sow } from './a'
+const x = sow(
+  someVeryLongName,
+  true,
+)
+
+=== calm the result is handled on the next line
+--- src/a.rs
+pub fn sow(row: u8) -> bool {
+    row > 1
+}
+--- src/b.rs
+fn c() {
+    let r = sow(1);
+    if r {
+        go();
+    }
+}
++++ src/a.rs
+pub fn sow(row: u8) -> Option<u8> {
+    Some(row)
+}
++++ src/b.rs
+fn c() {
+    let r = sow(1);
+    if r.is_some() {
+        go();
+    }
+}
+
+=== calm Rust: an input has another name
+--- src/a.rs
+pub fn sow(row: u8) -> bool {
+    row > 1
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(line: u8) -> bool {
+    line > 1
+}
+
+=== calm Rust: more can see it
+--- src/a.rs
+pub(crate) fn sow(row: u8) -> bool {
+    row > 1
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(row: u8) -> bool {
+    row > 1
+}
+
+=== calm Rust: mut in front of an input
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row + 1
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(mut row: u8) -> u8 {
+    row += 1;
+    row
+}
+
+=== calm Rust: a slice instead of a list
+--- src/a.rs
+pub fn sow(rows: &Vec<u8>) -> usize {
+    rows.len()
+}
+--- src/b.rs
+fn c() {
+    sow(&all);
+}
++++ src/a.rs
+pub fn sow(rows: &[u8]) -> usize {
+    rows.len()
+}
+
+=== calm Rust: written lifetimes
+--- src/a.rs
+pub fn sow(row: &str) -> &str {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow("a");
+}
++++ src/a.rs
+pub fn sow<'a>(row: &'a str) -> &'a str {
+    row
+}
+
+=== calm Rust: a type with a shorter path
+--- src/a.rs
+pub fn sow(row: std::path::PathBuf) -> bool {
+    row.exists()
+}
+--- src/b.rs
+fn c() {
+    sow(p);
+}
++++ src/a.rs
+use std::path::PathBuf;
+pub fn sow(row: PathBuf) -> bool {
+    row.exists()
+}
+
+=== calm Rust: const
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub const fn sow(row: u8) -> u8 {
+    row
+}
+
+=== calm Rust: a remark among the inputs
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(row: u8 /* from the top */) -> u8 {
+    row
+}
+
+=== calm Python: a new input with a default
+--- a.py
+def sow(row):
+    return row
+--- b.py
+from a import sow
+sow(1)
++++ a.py
+def sow(row, deep=False):
+    return row
+
+=== calm Python: types are written down
+--- a.py
+def sow(row):
+    return row
+--- b.py
+from a import sow
+sow(1)
++++ a.py
+def sow(row: int) -> int:
+    return row
+
+=== calm Python: only the inside, with a bracket as a default
+--- a.py
+def sow(row, sep='('):
+    a = 1
+    return row
+--- b.py
+from a import sow
+sow(1)
++++ a.py
+def sow(row, sep='('):
+    a = 2
+    return row
+
+=== calm Python: only the inside, with an address as a default
+--- a.py
+def sow(row, at='http://localhost'):
+    a = 1
+    return row
+--- b.py
+from a import sow
+sow(1)
++++ a.py
+def sow(row, at='http://localhost'):
+    a = 2
+    return row
+
+=== calm JavaScript: only the inside, with an address as a default
+--- a.js
+export function sow(row, at = 'http://localhost') {
+  const a = 1
+  return a
+}
+--- b.js
+import { sow } from './a'
+sow(1)
++++ a.js
+export function sow(row, at = 'http://localhost') {
+  const a = 2
+  return a
+}
+
+=== calm JavaScript: only the inside, with a quote as a default
+--- a.js
+export function sow(row, q = '"') {
+  const a = 1
+  return a
+}
+--- b.js
+import { sow } from './a'
+sow(1)
++++ a.js
+export function sow(row, q = '"') {
+  const a = 2
+  return a
+}
+
+=== calm JavaScript: only the inside of an arrow without brackets
+--- a.js
+export const sow = row => row + 1
+--- b.js
+import { sow } from './a'
+sow(1)
++++ a.js
+export const sow = row => row + 2
+
+=== calm TypeScript: a new input that can be left out
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+sow(1)
++++ a.ts
+export function sow(row: number, deep?: boolean) {
+  return row
+}
+
+=== calm TypeScript: a new input with a default
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+sow(1)
++++ a.ts
+export function sow(row: number, deep = 1) {
+  return row
+}
+
+=== calm TypeScript: a function becomes an arrow
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+sow(1)
++++ a.ts
+export const sow = (row: number) => {
+  return row
+}
+
+=== calm TypeScript: exported now
+--- a.ts
+function sow(row: number) {
+  return row
+}
+sow(2)
++++ a.ts
+export function sow(row: number) {
+  return row
+}
+sow(2)
+
+=== calm TypeScript: the result is written down
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+sow(1)
++++ a.ts
+export function sow(row: number): number {
+  return row
+}
+
+=== calm TypeScript: it takes more than before
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow } from './a'
+sow(1)
++++ a.ts
+export function sow(row: number | string) {
+  return row
+}
+
+=== calm React: a component uses one more of its inputs
+--- Card.tsx
+export function Card({ title }: Props) {
+  return <b>{title}</b>
+}
+--- App.tsx
+import { Card } from './Card'
+export const App = () => <Card title="a" />
++++ Card.tsx
+export function Card({ title, icon }: Props) {
+  return <b>{icon}{title}</b>
+}
+
+=== calm Go: inputs with a common type are written together
+--- a.go
+package a
+
+func Sow(row int, col int) int {
+	return row
+}
+--- b.go
+package a
+
+var x = Sow(1, 2)
++++ a.go
+package a
+
+func Sow(row, col int) int {
+	return row
+}
+
+=== calm Java: final in front of an input
+--- A.java
+class A {
+  static int sow(int row) {
+    return 1;
+  }
+}
+--- B.java
+class B {
+  int b = A.sow(1);
+}
++++ A.java
+class A {
+  static int sow(final int row) {
+    return 1;
+  }
+}
+
+=== calm Java: public now
+--- A.java
+class A {
+  static int sow(int row) {
+    return 1;
+  }
+}
+--- B.java
+class B {
+  int b = A.sow(1);
+}
++++ A.java
+class A {
+  public static int sow(int row) {
+    return 1;
+  }
+}
+
+=== calm PHP: a new input with a default
+--- a.php
+<?php
+function sow($row) {
+  return 1;
+}
+--- b.php
+<?php
+echo sow(1);
++++ a.php
+<?php
+function sow($row, $deep = false) {
+  return 1;
+}
+
+=== calm Swift: a new input with a default
+--- a.swift
+func sow(row: Int) -> Int {
+  return 1
+}
+--- b.swift
+let b = sow(row: 1)
++++ a.swift
+func sow(row: Int, deep: Bool = false) -> Int {
+  return 1
+}
+
+=== calm control: only the inside changed
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row + 1
+}
+
+=== yellow control: really forgotten
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn sow(row: u8, deep: u8) -> u8 {
+    row + deep
+}
+
+=== yellow control: really gone
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+pub fn other() {}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn other() {}
+
+=== calm Rust: a function parse, and text.parse() elsewhere
+--- src/a.rs
+pub fn parse(line: &str) -> Tree {
+    Tree(line)
+}
+fn d() {
+    parse("a");
+}
+--- src/b.rs
+fn c(s: &str) -> u8 {
+    s.parse().unwrap()
+}
++++ src/a.rs
+pub fn parse(line: &str, deep: bool) -> Tree {
+    Tree(line, deep)
+}
+fn d() {
+    parse("a", true);
+}
+
+=== calm Rust: a function kind is gone, and error.kind() elsewhere
+--- src/a.rs
+fn kind(row: u8) -> Kind {
+    Kind(row)
+}
+pub fn other() {}
+--- src/b.rs
+fn c(e: std::io::Error) -> bool {
+    e.kind() == NotFound
+}
++++ src/a.rs
+pub fn other() {}
+
+=== calm Rust: a method elapsed of its own, and Instant elsewhere
+--- src/a.rs
+pub struct Season(u8);
+impl Season {
+    pub fn elapsed(&self) -> u8 {
+        self.0
+    }
+}
+--- src/b.rs
+fn c(t: std::time::Instant) -> u64 {
+    t.elapsed().as_secs()
+}
++++ src/a.rs
+pub struct Season(u8);
+impl Season {
+    pub fn elapsed(&self, now: u8) -> u8 {
+        now - self.0
+    }
+}
+
+=== calm Rust: a derive instead of Debug by hand
+--- src/a.rs
+use std::fmt;
+pub struct Season(u8);
+impl fmt::Debug for Season {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+--- src/b.rs
+use std::fmt;
+pub struct Row(u8);
+fn show(f: &mut fmt::Formatter) -> fmt::Result {
+    Ok(())
+}
++++ src/a.rs
+#[derive(Debug)]
+pub struct Season(u8);
+
+=== calm Rust: a derive instead of Ord by hand
+--- src/a.rs
+use std::cmp::Ordering;
+pub struct Season(u8);
+impl Ord for Season {
+    fn cmp(&self, o: &Self) -> Ordering {
+        self.0.cmp(&o.0)
+    }
+}
+--- src/b.rs
+fn c(v: &mut Vec<u8>) {
+    v.sort_by(|a, b| b.cmp(a))
+}
++++ src/a.rs
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct Season(u8);
+
+=== calm Rust: no more Drop, and drop(x) elsewhere
+--- src/a.rs
+pub struct Season(u8);
+impl Drop for Season {
+    fn drop(&mut self) {
+        go();
+    }
+}
+--- src/b.rs
+fn c(a: Guard) {
+    drop(a);
+}
+fn d(a: Guard) {
+    std::mem::drop(a);
+}
++++ src/a.rs
+pub struct Season(u8);
+
+=== calm Rust: from_str of its own is gone, and serde_json::from_str elsewhere
+--- src/a.rs
+pub struct Season(u8);
+impl std::str::FromStr for Season {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Season, ()> {
+        Ok(Season(1))
+    }
+}
+--- src/b.rs
+fn c(s: &str) -> Value {
+    serde_json::from_str(s).unwrap()
+}
++++ src/a.rs
+#[derive(Parse)]
+pub struct Season(u8);
+
+=== calm Rust: one from a library instead of its own
+--- src/a.rs
+pub fn clamp(row: u8) -> u8 {
+    row.min(9)
+}
+pub fn other() -> u8 {
+    clamp(1)
+}
++++ src/a.rs
+use helpers::clamp;
+pub fn other() -> u8 {
+    clamp(1)
+}
+
+=== calm Rust: the old name stays as another name
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    crate::a::sow(1);
+}
++++ src/a.rs
+pub fn plant(row: u8) -> u8 {
+    row
+}
+pub use plant as sow;
+
+=== calm Rust: a macro makes it now
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+make! { sow, plant }
+
+=== calm Rust: a field of something from outside has this name
+--- src/a.rs
+pub fn title(row: u8) -> String {
+    row.to_string()
+}
+fn d() {
+    title(1);
+}
+--- src/b.rs
+fn c(e: &Event) {
+    print(&e.title);
+}
++++ src/a.rs
+pub fn title(row: u8, short: bool) -> String {
+    row.to_string()
+}
+fn d() {
+    title(1, true);
+}
+
+=== calm Python: items() of its own, and of every dict
+--- a.py
+class Cart:
+    def items(self):
+        return []
+--- b.py
+def c(d):
+    for k, v in d.items():
+        print(k)
++++ a.py
+class Cart:
+    def items(self, order):
+        return []
+
+=== calm Python: strip of its own, and of every text
+--- a.py
+def strip(line):
+    return line
+print(strip("a"))
+--- b.py
+def c(s):
+    return s.strip()
++++ a.py
+def strip(line, deep):
+    return line
+print(strip("a", 1))
+
+=== calm Python: one from a library instead of its own
+--- a.py
+def slugify(text):
+    return text.lower()
+def other():
+    return slugify("a")
++++ a.py
+from slugify import slugify
+def other():
+    return slugify("a")
+
+=== calm Python: the old name stays as another name
+--- a.py
+def sow(row):
+    return row
+--- b.py
+from a import sow
+sow(1)
++++ a.py
+from c import plant as sow
++++ c.py
+def plant(row):
+    return row
+
+=== calm Python: a file has the same name
+--- config.py
+def config(row):
+    return row
+def other():
+    return config(1)
+--- b.py
+import config
+print(config.other())
++++ config.py
+def config(row, deep):
+    return row
+def other():
+    return config(1, 2)
+
+=== calm Python: an input of something else has this name
+--- a.py
+def title(row):
+    return row
+print(title(1))
+--- b.py
+from lib import Window
+w = Window(title="a")
++++ a.py
+def title(row, short):
+    return row
+print(title(1, 2))
+
+=== calm Python: other variables have this name
+--- a.py
+def title(row):
+    return row
+print(title(1))
+--- b.py
+def c(rows):
+    for title in rows:
+        print(title)
+    with open("a") as title:
+        title.read()
+    return [title for title in rows]
+def d(title):
+    return title
+e = lambda title: title + 1
+def f():
+    title = 1
+    return title
++++ a.py
+def title(row, short):
+    return row
+print(title(1, 2))
+
+=== calm Rust: other variables have this name
+--- src/a.rs
+pub fn title(row: u8) -> u8 {
+    row
+}
+fn z() {
+    title(1);
+}
+--- src/b.rs
+fn c(rows: Vec<u8>) {
+    for title in rows.iter() {
+        show(title);
+    }
+    if let Some(title) = rows.first() {
+        show(title);
+    }
+    match rows.last() {
+        Some(title) => show(title),
+        None => {}
+    }
+    rows.iter().map(|title| title + 1);
+    let title = 1;
+    show(title);
+    let Some(title) = rows.first() else { return };
+    show(title);
+}
+fn d(title: u8) -> u8 {
+    title
+}
++++ src/a.rs
+pub fn title(row: u8, short: bool) -> u8 {
+    row
+}
+fn z() {
+    title(1, true);
+}
+
+=== calm JavaScript: other variables have this name
+--- a.js
+export function title(row) {
+  return row
+}
+title(1)
+--- b.js
+import React from 'react'
+export function c(rows) {
+  for (const title of rows) show(title)
+  rows.map(title => title + 1)
+  try { go() } catch (title) { show(title) }
+  const { title } = rows
+  show(title)
+}
+export function d({ title }) {
+  return title
+}
+export function e(rows) {
+  const [title, setTitle] = React.useState('')
+  return title
+}
++++ a.js
+export function title(row, short) {
+  return row
+}
+title(1, 2)
+
+=== calm JavaScript: a key and a member have this name
+--- a.js
+export function title(row) {
+  return row
+}
+title(1)
+--- b.js
+export function c(e) {
+  show({ title: 'a' })
+  document.title = e.target.title
+}
++++ a.js
+export function title(row, short) {
+  return row
+}
+title(1, 2)
+
+=== calm JavaScript: format of its own, and of something from outside
+--- a.js
+export function format(date) {
+  return date
+}
+format(1)
+--- b.js
+export function c(d) {
+  return new Intl.DateTimeFormat('de').format(d)
+}
++++ a.js
+export function format(date, zone) {
+  return date
+}
+format(1, 2)
+
+=== calm JavaScript: one from a library instead of its own
+--- a.js
+function debounce(f) {
+  return f
+}
+export const go = debounce(() => 1)
++++ a.js
+import { debounce } from 'lodash'
+export const go = debounce(() => 1)
+
+=== calm JavaScript: it is part of an object now
+--- a.js
+export function sow(row) {
+  return row
+}
+--- b.js
+import * as api from './a'
+api.sow(1)
++++ a.js
+export const api = {
+  sow: row => row,
+}
++++ b.js
+import { api } from './a'
+
+api.sow(1)
+
+=== calm TypeScript: a property in JSX has this name
+--- a.ts
+export function title(row: number) {
+  return row
+}
+title(1)
+--- b.tsx
+export const C = () => <img title="a" />
++++ a.ts
+export function title(row: number, short: boolean) {
+  return row
+}
+title(1, true)
+
+=== calm Go: Close of its own, and of an answer from the net
+--- a.go
+package a
+
+type Tree struct{}
+
+func (t *Tree) Close() error {
+	return nil
+}
+--- b.go
+package a
+
+func c(r *http.Response) {
+	defer r.Body.Close()
+}
++++ a.go
+package a
+
+type Tree struct{}
+
+func (t *Tree) Close(force bool) error {
+	return nil
+}
+
+=== calm Go: String of its own is gone, and strings.Builder elsewhere
+--- a.go
+package a
+
+type Tree struct{}
+
+func (t Tree) String() string {
+	return "tree"
+}
+--- b.go
+package a
+
+func c() string {
+	var b strings.Builder
+	return b.String()
+}
++++ a.go
+package a
+
+type Tree struct{}
+
+=== calm Java: Lombok writes the getter now
+--- A.java
+class A {
+  private String title;
+  public String getTitle() {
+    return title;
+  }
+}
+--- B.java
+class B {
+  String b(A a) { return a.getTitle(); }
+}
++++ A.java
+@Getter
+class A {
+  private String title;
+}
+
+=== calm Java: getName of its own, and of a file
+--- A.java
+class A {
+  String getName() {
+    return "a";
+  }
+}
+--- B.java
+class B {
+  String b(java.io.File f) { return f.getName(); }
+}
++++ A.java
+class A {
+  String getName(boolean all) {
+    return "a";
+  }
+}
+
+=== calm C: a member of something from outside has this name
+--- a.c
+static int width(int row) {
+  return row;
+}
+int d(void) { return width(1); }
+--- b.c
+int c(SDL_Rect *r) {
+  return r->width;
+}
++++ a.c
+static int width(int row, int deep) {
+  return row;
+}
+int d(void) { return width(1, 2); }
+
+=== calm Shell: a word has this name
+--- a.sh
+deploy() {
+  echo 1
+}
+deploy
+--- b.sh
+npm run deploy
+git push origin deploy
++++ a.sh
+echo 1
+
+=== calm Rust: it moved into a function
+--- src/a.rs
+fn help(row: u8) -> u8 {
+    row
+}
+pub fn other() -> u8 {
+    help(1)
+}
++++ src/a.rs
+pub fn other() -> u8 {
+    fn help(row: u8) -> u8 {
+        row
+    }
+    help(1)
+}
+
+=== calm Rust: it became a closure
+--- src/a.rs
+fn help(row: u8) -> u8 {
+    row
+}
+pub fn other() -> u8 {
+    help(1)
+}
++++ src/a.rs
+pub fn other() -> u8 {
+    let help = |row: u8| row;
+    help(1)
+}
+
+=== calm Rust: it moved to another file, and is brought in again
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+pub fn other() {
+    sow(1);
+}
++++ src/a.rs
+use crate::c::sow;
+pub fn other() {
+    sow(1);
+}
++++ src/c.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+
+=== calm Python: the same name in another language
+--- a.py
+def sow(row):
+    return row
+sow(1)
+--- b.js
+sow(1)
+--- c.rb
+sow(1)
++++ a.py
+def sow(row, deep):
+    return row
+sow(1, 2)
+
+=== calm Rust: generated code outside Git has it now
+--- .gitignore
+gen/
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+include!("../gen/sow.rs");
++++ gen/sow.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+
+=== calm Rust: gone, and the only place that used it says another one now
+--- src/a.rs
+pub fn sow(row: u8) -> u8 {
+    row
+}
+pub fn other() {}
+--- src/b.rs
+fn c() {
+    sow(1);
+}
++++ src/a.rs
+pub fn other() {}
++++ src/b.rs
+fn c() {
+    garden::sow(1);
+}
+
+=== calm Python: localtime of its own, and time.localtime elsewhere
+--- a.py
+def localtime(dt=None, isdst=-1):
+    return dt
+--- b.py
+import time
+print(time.localtime(1)[0])
++++ a.py
+def localtime(dt=None):
+    return dt
+
+=== missed JavaScript: brought in with require
+--- a.js
+function sow(row) {
+  return row
+}
+module.exports = { sow }
+--- b.js
+const { sow } = require('./a')
+sow(1)
++++ a.js
+function sow(row, deep) {
+  return row
+}
+module.exports = { sow }
+
+=== missed JavaScript: exports.sow = function
+--- a.js
+exports.sow = function (row) {
+  return row
+}
+--- b.js
+const a = require('./a')
+a.sow(1)
++++ a.js
+exports.sow = function (row, deep) {
+  return row
+}
+
+=== missed TypeScript: an arrow as a member of a class
+--- a.ts
+export class Field {
+  sow = (row: number) => {
+    return row
+  }
+}
+--- b.ts
+import { Field } from './a'
+new Field().sow(1)
++++ a.ts
+export class Field {
+  sow = (row: number, deep: number) => {
+    return row
+  }
+}
+
+=== missed TypeScript: brought in under another name
+--- a.ts
+export function sow(row: number) {
+  return row
+}
+--- b.ts
+import { sow as plant } from './a'
+plant(1)
++++ a.ts
+export function sow(row: number, deep: number) {
+  return row
+}
+
+=== missed TypeScript: a constructor
+--- a.ts
+export class Tree {
+  constructor(row: number) {}
+}
+--- b.ts
+import { Tree } from './a'
+new Tree(1)
++++ a.ts
+export class Tree {
+  constructor(row: number, deep: number) {}
+}
+
+=== missed React: a component in memo
+--- Card.tsx
+export const Card = memo(({ title }: { title: string }) => {
+  return <b>{title}</b>
+})
+--- App.tsx
+import { Card } from './Card'
+export const App = () => <Card title="a" />
++++ Card.tsx
+export const Card = memo(({ title, icon }: { title: string; icon: string }) => {
+  return <b>{icon}{title}</b>
+})
+
+=== missed Python: __init__
+--- a.py
+class Tree:
+    def __init__(self, row):
+        self.row = row
+--- b.py
+from a import Tree
+Tree(1)
++++ a.py
+class Tree:
+    def __init__(self, row, deep):
+        self.row = row
+
+=== missed Python: a method becomes a property
+--- a.py
+class Tree:
+    def height(self):
+        return 1
+--- b.py
+def c(t):
+    return t.height()
++++ a.py
+class Tree:
+    @property
+    def height(self):
+        return 1
+
+=== missed Python: a property becomes a method
+--- a.py
+class Tree:
+    @property
+    def height(self):
+        return 1
+--- b.py
+def c(t):
+    return t.height
++++ a.py
+class Tree:
+    def height(self):
+        return 1
+
+=== missed Python: gone, and another file has its own of this name
+--- a.py
+def helper(row):
+    return row
+def other():
+    pass
+--- b.py
+from a import helper
+helper(1)
+--- c.py
+def helper():
+    return 2
+helper()
++++ a.py
+def other():
+    pass
+
+=== missed Python: gone, and somebody has a variable of this name
+--- a.py
+def total(row):
+    return row
+def other():
+    pass
+--- b.py
+from a import total
+total(1)
+--- c.py
+total = 1
++++ a.py
+def other():
+    pass
+
+=== yellow Python: the whole file is gone
+--- a.py
+def sow(row):
+    return row
+--- b.py
+from a import sow
+sow(1)
+xxx a.py
+>>> a.py
+
+=== missed Rust: a method of a trait
+--- src/a.rs
+pub trait Field {
+    fn sow_row(&self, row: u8) -> u8;
+}
+--- src/b.rs
+pub struct A;
+impl Field for A {
+    fn sow_row(&self, row: u8) -> u8 {
+        row
+    }
+}
+fn c(a: A) {
+    a.sow_row(1);
+}
++++ src/a.rs
+pub trait Field {
+    fn sow_row(&self, row: u8, deep: u8) -> u8;
+}
+
+=== yellow Rust: new of a type
+--- src/a.rs
+pub struct Tree(u8);
+impl Tree {
+    pub fn new(row: u8) -> Tree {
+        Tree(row)
+    }
+}
+--- src/b.rs
+fn c() {
+    Tree::new(1);
+}
++++ src/a.rs
+pub struct Tree(u8);
+impl Tree {
+    pub fn new(row: u8, deep: u8) -> Tree {
+        Tree(row + deep)
+    }
+}
+
+=== yellow Rust: used in a macro
+--- src/a.rs
+pub fn sow_row(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    println!("{}", sow_row(1));
+    assert_eq!(sow_row(1), 2);
+}
++++ src/a.rs
+pub fn sow_row(row: u8, deep: u8) -> u8 {
+    row
+}
+
+=== missed Rust: named in a text for serde
+--- src/a.rs
+fn default_row() -> u8 {
+    1
+}
+#[derive(Deserialize)]
+struct Tree {
+    #[serde(default = "default_row")]
+    row: u8,
+}
++++ src/a.rs
+#[derive(Deserialize)]
+struct Tree {
+    #[serde(default = "default_row")]
+    row: u8,
+}
+
+=== yellow C: announced in a header
+--- a.h
+int sow(int row);
+--- a.c
+#include "a.h"
+int sow(int row) {
+  return 1;
+}
+--- b.c
+#include "a.h"
+int b(void) {
+  return sow(1);
+}
++++ a.h
+int sow(int row, int deep);
++++ a.c
+#include "a.h"
+int sow(int row, int deep) {
+  return 1;
+}
+>>> a.c
+
+=== missed Go: a method of an interface
+--- a.go
+package a
+
+type Field interface {
+	SowRow(row int) int
+}
+
+type A struct{}
+
+func (a A) SowRow(row int) int {
+	return row
+}
+--- b.go
+package a
+
+func c(a A) {
+	a.SowRow(1)
+}
++++ a.go
+package a
+
+type Field interface {
+	SowRow(row, deep int) int
+}
+
+type A struct{}
+
+func (a A) SowRow(row, deep int) int {
+	return row
+}
+
+=== missed Java: a method that a class overrides
+--- A.java
+class A {
+  int sowRow(int row) {
+    return 1;
+  }
+}
+--- B.java
+class B extends A {
+  @Override
+  int sowRow(int row) {
+    return 2;
+  }
+}
++++ A.java
+class A {
+  int sowRow(int row, int deep) {
+    return 1;
+  }
+}
+
+=== missed Rust: the line of the usage changed for another reason
+--- src/a.rs
+pub fn sow_row(row: u8) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    let a = sow_row(1);
+}
++++ src/a.rs
+pub fn sow_row(row: u8, deep: u8) -> u8 {
+    row
+}
++++ src/b.rs
+fn c() {
+    let b = sow_row(1);
+}
+
+=== missed JavaScript: used in a Vue file
+--- a.js
+export function sowRow(row) {
+  return row
+}
+--- App.vue
+<script setup>
+import { sowRow } from './a'
+sowRow(1)
+</script>
++++ a.js
+export function sowRow(row, deep) {
+  return row
+}
+
+=== yellow PHP: a method through $this
+--- a.php
+<?php
+class A {
+  function sowRow($row) {
+    return 1;
+  }
+  function c() {
+    return $this->sowRow(1);
+  }
+}
++++ a.php
+<?php
+class A {
+  function sowRow($row, $deep) {
+    return 1;
+  }
+  function c() {
+    return $this->sowRow(1);
+  }
+}
+
+=== yellow Rust: the inputs stand on lines of their own
+--- src/a.rs
+pub fn sow_row(
+    row: u8,
+    tree: u8,
+) -> u8 {
+    row
+}
+--- src/b.rs
+fn c() {
+    sow_row(1, 2);
+}
++++ src/a.rs
+pub fn sow_row(
+    row: u8,
+    tree: u8,
+    deep: u8,
+) -> u8 {
+    row
+}
+
+=== missed Python: the file has a new name, and the function another input
+--- a.py
+def sow(row):
+    x = 1
+    y = 2
+    z = 3
+    return row + x + y + z
+--- b.py
+from a import sow
+sow(1)
+xxx a.py
++++ c.py
+def sow(row, deep):
+    x = 1
+    y = 2
+    z = 3
+    return row + x + y + z
