@@ -7,7 +7,7 @@ Hexcomb is a lean IDE in the terminal, and now it has the basics that were still
 - **Create, rename, move and delete files** in the Project window: **+** for a new one, **Shift+F6** to rename or move, **Delete** to delete. Open files go along with everything you haven't saved
 - **Find and replace,** in the open file and in the whole project, with **Ctrl+Shift+R**, from the Edit menu, or with **Ctrl+R** from Find in Files. You see every line before anything changes, and can leave some out
 - **Ctrl+Z in the Project window** takes all of that back. Hexcomb keeps what you delete, and a copy of what you replace, for 30 days
-- **Saving never covers what an agent writes at the same moment.** Until now, a line could get lost if an agent wrote into the same file within a few thousandths of a second
+- **Saving no longer covers what an agent writes at the same moment** on macOS and Linux. Until now, a line could get lost if an agent wrote into the same file within a few thousandths of a second. On Windows, this moment is much shorter than before, and the next version is to close it
 - **Patterns with `$` and `^`** work in files with Windows line ends too
 - **Hexcomb starts with your project's files,** also if your agents have work waiting. The bottom line says so then, and the dot on the Review window appears without opening it
 - **Files that your agents make or remove** show up in the Project window and in Go to File by themselves. Before, you had to reload
