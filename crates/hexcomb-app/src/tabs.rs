@@ -1,7 +1,7 @@
 //! The editor's tabs: files being edited, and comparisons.
 use crate::tables::{self, TableView};
 use crate::{
-    App, Dialog, Pane, Part, Then,
+    App, Dialog, Pane, Part, Then, Users,
     disk::{self, Content, Stamp, Unsaved},
     jobs::{Compared, Job, Source},
 };
@@ -65,6 +65,10 @@ pub struct DiffView {
     pub mistakes: Vec<Mistake>,
     /// What the language's own tool says about the new version.
     pub problems: Option<Vec<Problem>>,
+    /// Who uses the functions that these changes touch.
+    pub users: Vec<Users>,
+    /// The state of the work for which that was asked last.
+    pub(crate) asked: Option<u64>,
     /// The word that was clicked last: its line on screen, whether it is in the old version, and its byte.
     pub word: Option<(usize, bool, usize)>,
     /// The line to go to as soon as there is something to show: on screen, or in the new version.
@@ -81,7 +85,13 @@ pub struct DiffView {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DiffLine {
     Code(Row),
-    Note { id: u64, text: String, last: bool },
+    Note {
+        id: u64,
+        text: String,
+        last: bool,
+    },
+    /// Who uses the function below, by its place in `DiffView::users`.
+    Users(usize),
 }
 
 impl FileView {
@@ -115,6 +125,10 @@ impl DiffView {
     }
     /// The change under the cursor.
     pub fn change(&self) -> Option<usize> {
+        if let Some(DiffLine::Users(_)) = self.lines.get(self.sel) {
+            // It belongs to what is below it.
+            return self.lines[self.sel..].iter().find_map(|l| if let DiffLine::Code(r) = l { r.change } else { None });
+        }
         self.lines[..(self.sel + 1).min(self.lines.len())]
             .iter()
             .rev()
@@ -547,6 +561,8 @@ impl App {
                 new_colours: Colours::default(),
                 mistakes: vec![],
                 problems: None,
+                users: vec![],
+                asked: None,
                 word: None,
                 wants: None,
                 wants_new: None,
@@ -592,7 +608,9 @@ impl App {
                 d.new_colours = Colours::default()
             }
             // What a tool said was about the text before.
-            (d.mistakes, d.problems, d.word) = (vec![], None, None)
+            (d.mistakes, d.problems, d.word) = (vec![], None, None);
+            // The same goes for who uses what, and that is asked again soon.
+            d.users.clear()
         }
         let needs_reader = data.needs_reader;
         if let Some(p) = &data.papers {
@@ -657,6 +675,15 @@ impl App {
             d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
         }
         for r in rows {
+            let above = |u: &Users| {
+                if u.gone {
+                    return r.old == Some(u.line);
+                }
+                // In one column, the old version of the function's first line comes before the new one.
+                let c = d.data.changes.iter().find(|c| d.unified && c.new.start == u.line && !c.new.is_empty() && !c.old.is_empty());
+                c.map_or(r.new == Some(u.line), |c| r.old == Some(c.old.start) && r.new.is_none())
+            };
+            d.lines.extend(d.users.iter().enumerate().filter(|(_, u)| above(u)).map(|(k, _)| DiffLine::Users(k)));
             d.lines.push(DiffLine::Code(r));
             for (_, _, c) in notes.iter().filter(|(old, l, _)| if *old { r.old == Some(*l) } else { r.new == Some(*l) }) {
                 let parts = wrap(&format!("{}{}", c.text.trim_end(), if c.sent { "  ✓ sent" } else { "" }), 90);

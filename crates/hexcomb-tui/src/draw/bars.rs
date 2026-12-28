@@ -242,7 +242,8 @@ pub(super) fn bottom(b: &mut Buffer, a: &App, r: R) {
                     let own = if own { format!("{} edit   {} roll back   ", k(Cmd::EditHere), k(Cmd::TakeBack)) } else { String::new() };
                     {
                         let more = if r.width < 150 { String::new() } else { format!("U columns   {nav} navigate ") };
-                        format!("{unsaved}{what}{own}F7 next   {more}")
+                        let users = a.users_here().map_or(String::new(), |_| format!("{} usages   ", k(Cmd::Usages)));
+                        format!("{unsaved}{what}{users}{own}F7 next   {more}")
                     }
                 }
             }

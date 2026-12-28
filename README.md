@@ -132,6 +132,20 @@ If an agent edits something you already approved, only that change comes back.
 </tr>
 <tr>
 <td width="50%" valign="top">
+<img src="docs/images/readme/usages.png" alt="A changed function with a line above it: 3 usages, 2 of them not changed" width="100%">
+<br><br><b>Notice what your agent forgot</b><br>
+If a function is called differently now, the line above it says how many places still use the old way.
+<br><br>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/readme/forgotten.png" alt="The list of these places: two that weren't changed, and one that was" width="100%">
+<br><br><b>Go there with one key</b><br>
+<kbd>Ctrl</kbd> <kbd>U</kbd> lists them, with the forgotten ones on top. Open one, or comment on it for your agent.
+<br><br>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 <img src="docs/images/readme/comments.png" alt="A comment under a line of code: Good. Can the message name the row too?" width="100%">
 <br><br><b>Send comments back</b><br>
 Write them on a line, then hand them all to your agent. <a href="#use-it-beside-claude-or-codex">With Claude and Codex</a>, they get there without copying.

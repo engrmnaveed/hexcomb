@@ -29,7 +29,7 @@ use hexcomb_text::{Buffer, Language, Move, clean};
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -125,6 +125,11 @@ pub struct App {
     /// Files came or went since their names were read. In a large project reading them takes a moment, so it isn't done all the time.
     pub(crate) names_old: bool,
     next_names: Instant,
+    /// The state of the user's own changes, for noticing that they are different.
+    pub(crate) own_work: u64,
+    /// When to look again who uses what an open comparison changes, and what stops the look that is going on.
+    pub(crate) next_users: Instant,
+    pub(crate) users_stop: Arc<AtomicBool>,
     /// What to open when the first look at everybody's work comes back.
     pub(crate) opens: Opens,
     asked_trust: bool,
@@ -225,6 +230,9 @@ impl App {
             next_review: Instant::now() + REVIEW,
             names_old: false,
             next_names: Instant::now(),
+            own_work: 0,
+            next_users: Instant::now(),
+            users_stop: Arc::default(),
             opens: Opens::Waiting,
             asked_trust: false,
             places: None,
@@ -330,6 +338,7 @@ impl App {
     }
     /// Looks for changes made by agents or other programs. The interface calls this when `next_tick` comes round.
     pub fn tick(&mut self) {
+        self.mind_users();
         self.offer_hosts();
         if Instant::now() >= self.next_listen {
             self.look_at_agents();

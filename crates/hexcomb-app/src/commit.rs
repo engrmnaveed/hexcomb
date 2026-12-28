@@ -53,7 +53,7 @@ impl App {
         };
         self.commit.loaded = true;
         if s == self.commit.status {
-            return;
+            return self.own_work_changed();
         }
         // Files that came or went belong into the lists of all files, or out of them.
         let some = |all: &[Status]| -> Vec<(String, Kind)> {
@@ -77,6 +77,7 @@ impl App {
         for file in again {
             self.jobs.push(crate::jobs::Job::Compare { source: Source::Work, file })
         }
+        self.own_work_changed()
     }
 
     pub fn tick_of(&self, files: &[usize]) -> Tick {
@@ -249,6 +250,6 @@ impl App {
     }
 }
 
-fn change(s: &Status) -> FileChange {
+pub(crate) fn change(s: &Status) -> FileChange {
     FileChange { path: s.path.clone(), was: s.was.clone(), kind: s.kind, old: s.head, new: None, old_mode: s.mode, new_mode: s.mode }
 }

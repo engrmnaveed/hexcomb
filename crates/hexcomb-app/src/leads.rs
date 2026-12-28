@@ -1,6 +1,6 @@
 //! Finding your way in code: where a name is defined and used, what a file contains, where it is broken, and the way back.
 use crate::{
-    App, Body, DiffLine, Doing, Field, Mode, Pane, Picking, Tab, Toolbox,
+    App, Beside, Body, DiffLine, Doing, Field, Mode, Pane, Picking, Tab, Toolbox,
     jobs::{Event, Job, MOST_HITS, Source},
     keys::{Cmd, Key, Press},
     tools,
@@ -26,11 +26,15 @@ pub struct Ask {
     pub root: PathBuf,
     pub path: String,
     pub text: String,
+    /// What the file contains now, if the name is asked about in an older version of it.
+    pub now: Option<String>,
     pub language: Language,
     pub line: usize,
     pub at: usize,
     /// Where it is used, and not where it is defined.
     pub usages: bool,
+    /// So many places are enough.
+    pub most: usize,
     /// The files that this work changed, if it isn't checked out anywhere. What Git has stored counts then.
     pub stored: Vec<FileChange>,
     /// The language's own tool, if it runs for this folder.
@@ -73,7 +77,7 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
     let defined_here = !file && (u.defines.is_some() || u.local.as_ref().is_some_and(|l| l.spot == u.spot));
     let of = |p: &str| Language::of(p).filter(|l| hexcomb_code::related(*l, a.language));
     // Files that were changed in memory or only in Git are read from there. What the folder has is out of date.
-    let instead: Vec<(String, String)> = std::iter::once((a.path.clone(), a.text.clone()))
+    let instead: Vec<(String, String)> = std::iter::once((a.path.clone(), a.now.as_ref().unwrap_or(&a.text).clone()))
         .chain(a.stored.iter().filter(|f| f.path != a.path && f.kind != Changed::Deleted && of(&f.path).is_some()).filter_map(|f| {
             let text = repo?.reader().blob(f.new?).ok().and_then(|b| String::from_utf8(b).ok())?;
             Some((f.path.clone(), text))
@@ -114,8 +118,8 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
                 return send(Event::Answered(a.run, name, r));
             }
         } else if let Some(all) = tools::exact_usages(&c, a, g, &name) {
-            let more = all.len() > MOST_HITS;
-            send(Event::Uses(a.run, name, all.into_iter().take(MOST_HITS).collect(), true));
+            let more = all.len() > a.most;
+            send(Event::Uses(a.run, name, all.into_iter().take(a.most).collect(), true));
             return send(Event::Used(a.run, more));
         }
         if a.stop.load(Relaxed) {
@@ -160,7 +164,7 @@ pub(crate) fn answer(a: &Ask, repo: Option<&Repo>, g: &Grammars, toolbox: &Toolb
     let member = u.defines.as_ref().map_or(u.form.member() && u.import.is_none(), |d| d.kind.member()) && !bare;
     let fits = |p: &Place| p.defines.is_some() || p.import || p.member || !member;
     let macros = u.form == Form::Macro || u.defines.as_ref().is_some_and(|d| d.kind == Kind::Macro);
-    let more = search(&name, false, MOST_HITS, &|mut v| {
+    let more = search(&name, false, a.most, &|mut v| {
         v.retain(|p| fits(p) || macros);
         if !v.is_empty() {
             send(Event::Uses(a.run, name.clone(), v, false))
@@ -185,6 +189,8 @@ pub struct Leads {
     pub more: bool,
     /// Whether a tool found them, so that each one really means this name.
     pub exact: bool,
+    /// They are about a function that some work changed.
+    pub beside: Option<Beside>,
     pub(crate) run: u64,
     root: PathBuf,
     /// Where files come from that aren't in the folder.
@@ -193,10 +199,29 @@ pub struct Leads {
     stop: Arc<AtomicBool>,
 }
 
+impl Leads {
+    /// A list that is complete already.
+    pub(crate) fn beside(
+        name: String,
+        places: Vec<Place>,
+        (exact, more): (bool, bool),
+        (root, stored, changed): (PathBuf, Option<Source>, Vec<FileChange>),
+        beside: Beside,
+    ) -> Leads {
+        let shown = (0..places.len()).collect();
+        Leads { name, usages: true, places, shown, exact, more, root, stored, changed, beside: Some(beside), ..Leads::default() }
+    }
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
 /// A name on a line of a comparison, for asking which one is meant.
 #[derive(Clone, Debug)]
 pub struct Named {
     pub name: String,
+    /// It is the function around this line, and it is known already who uses it.
+    pub users: Option<usize>,
     at: usize,
     usages: bool,
 }
@@ -242,10 +267,23 @@ impl App {
                 if let Some((k, _, at)) = d.word.filter(|w| w.0 == d.sel) {
                     return self.ask(k, at, usages);
                 }
-                let names = self.names_here(usages);
+                // Whoever stands where a function changes asks about that function first.
+                let users = self.users_here().filter(|_| usages);
+                if let Some(k) = users.filter(|k| self.at_its_head(*k)) {
+                    return self.open_users(k);
+                }
+                let mut names = self.names_here(usages);
+                if let Some(k) = users {
+                    let name = d.users[k].name.clone();
+                    names.retain(|n| n.name != name);
+                    names.insert(0, Named { name, users: Some(k), at: 0, usages })
+                }
                 match names.len() {
                     0 => self.say("There is no name on this line"),
-                    1 => self.ask(d.sel, names[0].at, usages),
+                    1 => match names[0].users {
+                        Some(k) => self.open_users(k),
+                        None => self.ask(d.sel, names[0].at, usages),
+                    },
                     _ => {
                         self.named = names;
                         self.pick(Picking::Name)
@@ -301,7 +339,22 @@ impl App {
         let tool = self.tool_for(language, &root);
         let files = (root == self.root && self.names_ready).then(|| self.names.clone());
         self.begin(Doing::Ask, if usages { "Looking for usages" } else { "Looking for the definition" }, Some(stop.clone()));
-        self.jobs.push(Job::Ask(Box::new(Ask { run, root, path, text, language, line, at, usages, stored: changed, tool, files, stop })))
+        self.jobs.push(Job::Ask(Box::new(Ask {
+            run,
+            root,
+            path,
+            text,
+            now: None,
+            language,
+            line,
+            at,
+            usages,
+            most: MOST_HITS,
+            stored: changed,
+            tool,
+            files,
+            stop,
+        })))
     }
 
     /// The names on the selected line of a comparison. Colours tell them from keywords, texts and remarks.
@@ -328,7 +381,7 @@ impl App {
             let plain =
                 !class(at).is_some_and(|c| matches!(c.1, Class::Comment | Class::Text | Class::Number | Class::Keyword | Class::Tag));
             if name.len() > 1 && plain && !name.starts_with(|c: char| c.is_ascii_digit()) && !out.iter().any(|o| o.name == name) {
-                out.push(Named { name: name.into(), at, usages })
+                out.push(Named { name: name.into(), users: None, at, usages })
             }
             at += w.len()
         }
@@ -338,7 +391,10 @@ impl App {
     }
     pub(crate) fn ask_named(&mut self, i: usize) {
         let (Some(n), Some(d)) = (self.named.get(i).cloned(), self.tab().and_then(Tab::diff)) else { return };
-        self.ask(d.sel, n.at, n.usages)
+        match n.users {
+            Some(k) => self.open_users(k),
+            None => self.ask(d.sel, n.at, n.usages),
+        }
     }
 
     // ---- Answers --------------------------------------------------------------------------------------------------
@@ -427,6 +483,9 @@ impl App {
                     self.jump_to(&p)
                 }
             }
+            // There is nothing to type in a list about a change, so a letter can mean something.
+            Key::Char('c' | 'C') if l.beside.is_some() && p.plain() => self.comment_on_place(),
+            _ if l.beside.is_some() => {}
             _ => {
                 let before = l.field.text.version;
                 l.field.press(p, self.term.mac);
@@ -438,8 +497,10 @@ impl App {
         }
     }
     pub(crate) fn leads_paste(&mut self, s: &str) {
-        self.leads.field.paste(s);
-        self.sift(0, 0)
+        if self.leads.beside.is_none() {
+            self.leads.field.paste(s);
+            self.sift(0, 0)
+        }
     }
     /// Stops looking for a name, because the user went on with something else.
     pub(crate) fn drop_question(&mut self) {

@@ -66,6 +66,7 @@ impl Bench {
                 return send(Event::Tables(tab, Box::new(r)));
             }
             Job::Ask(a) => return leads::answer(&a, self.repo.as_ref(), &self.grammars, &self.toolbox, send),
+            Job::Users(q) => return callers::who_uses(&q, self.repo.as_ref(), &self.grammars, &self.toolbox, send),
             Job::Tool(o) => return self.toolbox.run(o, send),
             Job::Change(c) => {
                 let r = c.run(&self.root);
@@ -150,7 +151,7 @@ impl Bench {
                 }
             }
             Job::Files | Job::Find { .. } | Job::Colour { .. } | Job::Tables { .. } | Job::Ask(_) | Job::Fetch { .. } | Job::Tool(_) => {}
-            Job::Hosts(..) | Job::Connect(..) | Job::Change(_) => {}
+            Job::Hosts(..) | Job::Connect(..) | Job::Change(_) | Job::Users(_) => {}
         }
     }
 }

@@ -143,6 +143,10 @@ impl App {
 
     /// Enter in a tab that isn't a file: a table shows a whole row, and a comparison lets the user write.
     pub(crate) fn enter_tab(&mut self) {
+        let users = self.diff_mut().and_then(|d| if let Some(DiffLine::Users(k)) = d.lines.get(d.sel) { Some(*k) } else { None });
+        if let Some(k) = users {
+            return self.open_users(k);
+        }
         if !self.table_enter() {
             self.write_here(None)
         }

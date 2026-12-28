@@ -29,6 +29,8 @@ pub enum Target {
     Code(usize, bool, usize),
     /// The mark beside a changed line in a comparison.
     Mark(usize),
+    /// The line above a function that says who uses it.
+    Users(usize),
     /// The arrow beside a change in a comparison, which takes that change back.
     Back(usize),
     /// An arrow in the graph: the place where its line starts, and the one it leads to.
@@ -379,6 +381,10 @@ impl App {
                     _ => {}
                 }
             }
+            Target::Users(k) => {
+                self.enter_pane(Pane::Editor);
+                self.open_users(k)
+            }
             Target::Back(c) => {
                 self.enter_pane(Pane::Editor);
                 if let Some(d) = self.diff_mut()
@@ -558,7 +564,7 @@ impl App {
                 Target::Text(q, line, side) if *q == p && *side != NONE => Some((*r, *line, *side)),
                 Target::Code(k, false, side) if p == Pane::Editor => match self.tab().and_then(Tab::diff)?.lines.get(*k)? {
                     crate::DiffLine::Code(r2) => Some((*r, r2.new?, *side)),
-                    crate::DiffLine::Note { .. } => None,
+                    crate::DiffLine::Note { .. } | crate::DiffLine::Users(_) => None,
                 },
                 _ => None,
             })

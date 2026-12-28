@@ -110,6 +110,26 @@ The sign before a name says whose turn it is: **▶** means that an agent is wor
 
 Merging first checks for conflicts, and warns about changes that are not reviewed or not committed.
 
+### Who uses a changed function
+
+An agent changes how a function is called, and forgets a place that uses it. You wouldn't see that place in a comparison, because nothing changed there. So Hexcomb says it above the function.
+
+![A changed function, and the list of the places that use it. Two of them were not changed](images/changed-usages.png)
+
+| What you see | What it means |
+|---|---|
+| **3 usages, 2 of them not changed,** in yellow | The function is called differently now: its name, its inputs or its result changed. Two places may not fit any more |
+| **Gone, but still used in 1 place,** in yellow | The function was removed or renamed, and somebody still needs it |
+| **3 usages,** in grey | Only the inside of the function changed |
+| **About 3 usages,** in grey | Hexcomb found them by name and can't be sure, for example because two types have a method with this name |
+| Nothing | Nobody uses it, or it is new |
+
+- **Ctrl+U** or a click on the line lists the places, with those that weren't changed on top. **Enter** opens one, and **Ctrl+O** leads back to the change.
+- **C** in the list writes a comment on a place, also in a file that your agent hasn't touched. The agent gets it like any other.
+- **It is a hint and no proof.** A place that wasn't changed can still be right. Where a [language's own tool](#exact-answers-from-the-languages-own-tools) runs, every usage is exact.
+- **It keeps up.** If your agent sees to a forgotten place, the line follows a moment later.
+- **The Commit window has it too,** for your own changes.
+
 ## Resolving conflicts
 
 If both sides changed the same lines, choose **Merge and Resolve**. Hexcomb starts the merge and opens the first file that needs you.

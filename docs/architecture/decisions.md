@@ -34,6 +34,8 @@ Hexcomb finds definitions and usages by reading the files that contain a name, a
 
 **Syntax errors** come from the same grammars. No grammar knows its language completely, so each one was tried on files that are known to work, and only the reliable ones may mark something. What the last commit already contained is never reported as new. [The plan](../code-intelligence.md) has the numbers.
 
+**Who uses a changed function is only said, never judged.** An alarm that is often wrong is soon ignored. So the line above a function is yellow only if the function is called differently now, or gone, and only if it is certain whose usages these are (`Users::alarming`). By name that isn't certain if something else has the same name, or if it is a method with a name that many types have. What counts as another way to call it is its text up to the body, without blanks (`head` in `callers`). The number comes from the same search as Find Usages, so the two never differ.
+
 ### Grammars: the common ones inside, the rest on demand
 
 Grammars are most of Hexcomb's size, so only the common ones are part of it. When a project has files in another language Hexcomb knows, it downloads that grammar once and keeps it for all projects.

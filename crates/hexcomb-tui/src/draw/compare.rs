@@ -117,6 +117,24 @@ pub(super) fn compare(b: &mut Buffer, a: &mut App, i: R, focus: bool) -> Option<
                 );
                 continue;
             }
+            DiffLine::Users(u) => {
+                let Some(u) = d.users.get(*u).map(|x| (*u, x)) else { continue };
+                a.pointer.hot(area(R::new(i.x, yy, i.width, 1)), Target::Users(u.0));
+                if here {
+                    b.set_style(R::new(i.x, yy, i.width, 1), Style::new().bg(SELECT))
+                }
+                // It starts where the function below it does.
+                let line = if u.1.gone { d.data.old.line(u.1.line) } else { d.data.new.line(u.1.line) };
+                let deep = width(&line[..line.len() - line.trim_start().len()]).saturating_sub(t_side);
+                let x = digits as u16 + 2 + if two { 0 } else { before } + deep.min(w / 3) as u16;
+                let colour = if u.1.alarming() { HONEY } else { DIM };
+                if two {
+                    let bar = Span::styled(if here { "▌" } else { "│" }, s(if here { HONEY } else { EDGE }));
+                    put(b, i.x + (w as u16 - between) / 2, yy, 1, bar)
+                }
+                put(b, i.x + x, yy, i.width.saturating_sub(x), Span::styled(u.1.says(), s(colour)));
+                continue;
+            }
             DiffLine::Code(r) => *r,
         };
         let first = r.change.filter(|c| {

@@ -6,7 +6,8 @@ impl App {
         self.last_key = Instant::now();
         self.press_key(p);
         self.mind_reader();
-        self.mind_tools()
+        self.mind_tools();
+        self.mind_users()
     }
     fn press_key(&mut self, p: Press) {
         self.note = None;

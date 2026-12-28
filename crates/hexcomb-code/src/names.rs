@@ -127,6 +127,10 @@ pub fn under(text: &str, language: Language, line: usize, at: usize) -> Option<U
     let around = items.iter().rfind(|i| i.start <= n.start_byte() && i.lines.start <= line && line <= i.lines.end);
     let inside = around.and_then(|i| i.owner.clone().filter(|_| !holds(i)).or_else(|| name_of(i)));
     let local = if form.member() { None } else { local(root, n, text, language) };
+    // What others can use isn't local in the place where it is defined, such as a method of a type.
+    // Variables in shell scripts and in PHP begin where they are first used, and stay in their file or function.
+    let outside = !habits(language).first_use && defines.as_ref().is_some_and(|d| !d.inner);
+    let local = local.filter(|l| l.member || l.spot != spot || !outside);
     let imports = imports(root, text, language);
     let find = |name: &str| imports.iter().find(|i| i.0 == name).map(|i| i.1.clone());
     let import = if local.as_ref().is_some_and(|l| !l.member) || me {
@@ -569,6 +573,10 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
     // In Dart, what `catch` finds is used in the block after it.
     let after = k == "guard_statement" || k == "catch_clause" && language == Language::Dart;
     let mut s = if own || after { by.parent()? } else { by };
+    // In Rust, nobody sees a method without `self.` or the name of its type, not even the methods beside it.
+    if language == Language::Rust && own && s.parent().is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item")) {
+        return None;
+    }
     let script = matches!(language, Language::JavaScript | Language::TypeScript | Language::Tsx);
     let whole = script && by.parent().is_some_and(|p| p.kind() == "variable_declaration");
     while !encloses(s.kind(), language, whole) || k == "guard_statement" && s.id() == by.id() {

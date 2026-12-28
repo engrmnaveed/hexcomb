@@ -2,7 +2,7 @@
 
 *One of the pages about the [architecture](README.md). It answers two questions: which work runs where, and how does a newer question replace an older one?*
 
-The main thread never waits for a file, for Git or for another program. All of that is a `Job`, and one of ten threads runs it. Each thread, called a lane, takes one kind of work, so a slow search can't hold up a commit.
+The main thread never waits for a file, for Git or for another program. All of that is a `Job`, and one of eleven threads runs it. Each thread, called a lane, takes one kind of work, so a slow search can't hold up a commit.
 
 If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs/threads.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
 
@@ -51,6 +51,7 @@ flowchart LR
 | 7 | `Fetch`, `Tool(Get)`, `Hosts`, `Connect` | Downloads, and adding the plugin | Both run |
 | 8 | `Tool(…)` | Looks for, starts, asks and stops the languages' own tools | Both run |
 | 9 | `Tables` | Asks the reader about a database or a spreadsheet | Both run, but each tab asks only once at a time |
+| 10 | `Users` | Finds who uses the functions that an open comparison changes | Replaces it |
 
 Two functions in [`jobs/threads.rs`](../../crates/hexcomb-app/src/jobs/threads.rs) hold this: `lane` and `replaces`. What each job does is in [`jobs/run.rs`](../../crates/hexcomb-app/src/jobs/run.rs).
 
@@ -100,6 +101,7 @@ Without a key or an answer, the main thread sleeps until `App::next_tick`. Then 
 |---|---|---|
 | Changes made by others: open files, notes, `Pulse` | Every 3 seconds, and at once after an action. What everybody works on is part of that only if someone sees it, and otherwise every 30 seconds, for the dot on the icon | If a look takes `t`, the next one comes after 20 times `t` at the earliest, so it never takes more than about 5% of the time |
 | Folders that are open in the Project window | With each look for changes | One question to the system for each folder. The names of all files are read again at most every 10 seconds, and at once when someone looks for a file |
+| Who uses what an open comparison changes | At once for a new comparison, and again when the work has changed | If it takes `t`, the next one comes after 20 times `t` at the earliest. At most 25 functions for each file, and about 500 places for each function |
 | What agents say they are doing | Every 2 seconds | A few small files |
 | The open file, again with the language's tool | With each look for changes | The tool's thread looks at the folder at most once a second, and less often if that takes long |
 | Tools without anyone there | After 15 minutes without a key | They stop, and give their memory back |

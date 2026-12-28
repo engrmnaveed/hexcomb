@@ -5,7 +5,8 @@ impl App {
     pub fn take(&mut self, e: Event) {
         self.take_in(e);
         self.mind_reader();
-        self.mind_tools()
+        self.mind_tools();
+        self.mind_users()
     }
     fn take_in(&mut self, e: Event) {
         match e {
@@ -82,6 +83,7 @@ impl App {
             Event::Answered(run, name, a) => self.answered(run, name, a),
             Event::Uses(run, name, p, exact) => self.uses(run, name, p, exact),
             Event::Used(run, more) => self.used(run, more),
+            Event::Users(tab, state, users, took) => self.users_came(tab, state, users, took),
             Event::Hits(run, h) => {
                 if run == self.finder.run {
                     self.finder.hits.extend(h)
