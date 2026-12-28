@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.10.0
 
 - **See who uses a changed function.** If your agent changes how a function is called, a line above it says how many places use it, and how many of them your agent didn't change. **Ctrl+U** lists them, and **C** comments on one. It also says if a function is gone and somebody still uses it
 - **Find Usages on a method in Rust,** right where it is defined, finds it in all files now. It stopped at the end of its type
