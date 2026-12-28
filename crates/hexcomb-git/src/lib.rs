@@ -112,6 +112,12 @@ fn ordinary(p: &str) -> Option<String> {
     }
 }
 
+/// Where the file `.git` in a folder leads, as worktrees and submodules have one.
+fn leads_to(folder: &Path) -> Option<PathBuf> {
+    let said = std::fs::read_to_string(folder.join(".git")).ok()?;
+    real(&folder.join(said.strip_prefix("gitdir:")?.trim())).ok()
+}
+
 impl Repo {
     /// Finds the repository that contains a folder. Opening it runs nothing from it.
     pub fn open(folder: &Path) -> Result<Self> {
@@ -124,13 +130,12 @@ impl Repo {
         let repo = gix::ThreadSafeRepository::discover_opts(folder, Default::default(), own).map_err(oops)?.to_thread_local();
         let root = repo.workdir().ok_or_else(|| Error("This repository has no working files to show".into()))?;
         let full = |p: &Path| real(p).unwrap_or_else(|_| p.to_path_buf());
-        Ok(Repo {
-            root: full(root),
-            git_dir: full(repo.git_dir()),
-            common: full(repo.common_dir()),
-            shared: repo.into_sync(),
-            trusted: Arc::default(),
-        })
+        let root = full(root);
+        // A repository can name another working folder than the one that was asked for. The user would see one and get the other.
+        if !full(folder).starts_with(&root) {
+            return Err(Error(format!("its repository belongs to another folder, {}", root.display())));
+        }
+        Ok(Repo { root, git_dir: full(repo.git_dir()), common: full(repo.common_dir()), shared: repo.into_sync(), trusted: Arc::default() })
     }
 
     /// The top folder of the working files.
@@ -145,6 +150,30 @@ impl Repo {
 
     pub fn git_dir(&self) -> &Path {
         &self.git_dir
+    }
+
+    /// Whether this repository and its working folder name each other. What only one of them says proves nothing: a folder from
+    /// anywhere can name any repository of the user, and a repository any folder.
+    pub fn knows_folder(&self) -> bool {
+        // Links are resolved in all of these paths, so a `.git` that is only a link to another one doesn't count.
+        let own = self.root.join(".git");
+        if self.git_dir == self.common && self.git_dir == own {
+            return true;
+        }
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default().trim_end_matches(['\n', '\r']).to_string();
+        let leads = |from: &Path, p: &str, to: &Path| real(&from.join(p)).is_ok_and(|p| p == *to);
+        if leads_to(&self.root).as_ref() != Some(&self.git_dir) {
+            return false;
+        }
+        // Git notes in each worktree's own folder which `.git` belongs to it, sometimes seen from there.
+        if self.git_dir.parent() == Some(&self.common.join("worktrees")) {
+            let git = PathBuf::from(read(&self.git_dir.join("gitdir")));
+            let folder = git.parent().and_then(Path::to_str).filter(|_| git.file_name().is_some_and(|n| n == ".git"));
+            return folder.is_some_and(|p| leads(&self.git_dir, p, &self.root));
+        }
+        // The repository of a submodule lies in the one around it, and names its folder.
+        let folder = self.shared.to_thread_local().config_snapshot().string("core.worktree").map(|p| p.to_string());
+        self.git_dir == self.common && folder.is_some_and(|p| leads(&self.git_dir, &p, &self.root))
     }
 
     /// Until a project is trusted, nothing it configures may run and nothing in it may be changed.

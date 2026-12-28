@@ -1,6 +1,6 @@
 # Hexcomb architecture
 
-*December 27, 2026. These pages describe what is built, as of version 0.8.6. Names in them are the names in the code.*
+*December 27, 2026. These pages describe what is built, as of version 0.8.7. Names in them are the names in the code.*
 
 ## The design in short
 

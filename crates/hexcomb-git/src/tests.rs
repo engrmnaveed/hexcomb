@@ -724,6 +724,83 @@ fn a_hostile_project_cannot_bring_hooks_in_its_settings() {
 }
 
 #[test]
+fn only_the_repository_says_which_folders_belong_to_it() {
+    let d = Temp(std::env::temp_dir().join(format!("hexcomb-belongs-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&d.0);
+    let at = |p: &str| d.0.join(p);
+    let put = |p: &str, text: &str| {
+        std::fs::create_dir_all(at(p).parent().unwrap()).unwrap();
+        std::fs::write(at(p), text).unwrap()
+    };
+    let known = |p: &str| {
+        let r = Repo::open(&at(p)).unwrap();
+        (r.knows_folder(), r.common() == real(&at("farm/.git")).unwrap())
+    };
+    std::fs::create_dir_all(at("farm")).unwrap();
+    git(&at("farm"), &["init", "-q", "-b", "main"], "");
+    put("farm/a", "1\n");
+    git(&at("farm"), &["add", "-A"], "");
+    git(&at("farm"), &["commit", "-qm", "one"], "");
+    git(&at("farm"), &["worktree", "add", "-q", "-b", "work", "../agent"], "");
+    assert_eq!((known("farm"), known("agent")), ((true, true), (true, true)));
+    // Newer versions of Git can note the way to a worktree as seen from there.
+    std::fs::write(at("farm/.git/worktrees/agent/gitdir"), "../../../../agent/.git\n").unwrap();
+    assert_eq!(known("agent"), (true, true));
+
+    // A folder from anywhere can say what it wants.
+    put("evil1/.git", "gitdir: ../farm/.git\n");
+    put("evil2/.git", "gitdir: ../farm/.git/worktrees/agent\n");
+    put("evil3/.git/HEAD", "ref: refs/heads/main\n");
+    put("evil3/.git/commondir", "../../farm/.git\n");
+    put("evil3/.git/gitdir", &format!("{}\n", at("evil3/.git").display()));
+    put("evil4/worktrees/x/HEAD", "ref: refs/heads/main\n");
+    put("evil4/worktrees/x/commondir", "../../../farm/.git\n");
+    put("evil4/worktrees/x/gitdir", &format!("{}\n", at("evil4/.git").display()));
+    put("evil4/.git", "gitdir: worktrees/x\n");
+    for e in ["evil1", "evil2", "evil3", "evil4"] {
+        assert_eq!(known(e), (false, true), "{e}");
+    }
+    #[cfg(unix)]
+    for (e, to) in [("evil5", "../farm/.git"), ("evil6", "../agent/.git")] {
+        std::fs::create_dir_all(at(e)).unwrap();
+        std::os::unix::fs::symlink(to, at(e).join(".git")).unwrap();
+        assert_eq!(known(e), (false, true), "{e}");
+    }
+    // A worktree that was moved without Git is asked about again. One with settings of its own still belongs.
+    std::fs::rename(at("agent"), at("moved")).unwrap();
+    assert_eq!(known("moved"), (false, true));
+    git(&at("farm"), &["worktree", "repair", "../moved"], "");
+    assert_eq!(known("moved"), (true, true));
+
+    // If a worktree is gone, whatever lies in its place now isn't one, and Git isn't asked about it with the trust of this project.
+    let trees = || Repo::open(&at("farm")).unwrap().worktrees().unwrap().len();
+    assert_eq!(trees(), 2);
+    std::fs::remove_dir_all(at("moved")).unwrap();
+    git(&d.0, &["init", "-q", "moved"], "");
+    assert_eq!(trees(), 1);
+    std::fs::remove_dir_all(at("moved/.git")).unwrap();
+    put("moved/.git", "gitdir: ../evil3/.git\n");
+    assert_eq!(trees(), 1);
+
+    // Submodules lie in the repository around them. Nobody else can say that about a folder.
+    git(&at("farm"), &["-c", "protocol.file.allow=always", "submodule", "add", "-q", at("farm").to_str().unwrap(), "part"], "");
+    assert_eq!(known("farm/part"), (true, false));
+    put("evil7/.git", "gitdir: ../farm/.git/modules/part\n");
+    // The other way round, a repository from anywhere can name a folder of the user, whose name looks familiar in a question.
+    git(&d.0, &["init", "-q", "evil8"], "");
+    git(&at("evil8"), &["config", "core.worktree", at("farm").to_str().unwrap()], "");
+    // Then the user would see another folder than the one that was asked for, so these two are no projects at all.
+    for e in ["evil7", "evil8"] {
+        let why = Repo::open(&at(e)).err().unwrap().to_string();
+        assert!(why.contains("belongs to another folder"), "{e}: {why}")
+    }
+
+    // Here the repository knows nothing about its folder, so the user is asked about the folder itself.
+    git(&d.0, &["init", "-q", "--separate-git-dir", "elsewhere.git", "apart"], "");
+    assert_eq!(known("apart"), (false, false));
+}
+
+#[test]
 fn projects_can_be_looked_at_before_they_are_trusted() {
     // A repository without files of its own, and a folder beside it where a branch is checked out. Many people work like that.
     let d = folder();

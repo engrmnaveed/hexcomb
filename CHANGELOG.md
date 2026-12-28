@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.7
+
+This version only fixes a security problem. Please update, above all if you open projects that others have sent you or that you have unpacked from an archive.
+
+- **Trust stays with the project that you gave it to.** A folder could claim to belong to a project that you trust, and Hexcomb believed it without asking. Now the project itself has to know the folder. Your agents' folders go on without a question, as before
+- **A folder that names another project's files** opens without Git. And if a worktree is gone, a repository of somebody else in its place no longer counts as part of your project
+- **You may be asked once more** whether you trust a folder if its Git folder lies somewhere else, or if you have moved a worktree without Git
+
 ## 0.8.6
 
 This version comes from an audit of all of Hexcomb. It fixes what was found.
