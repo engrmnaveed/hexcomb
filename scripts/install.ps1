@@ -150,11 +150,14 @@ function Install-Hexcomb {
         $aside = [IO.Path]::GetTempPath()
         Get-Old $aside | Remove-Item -Force -ErrorAction SilentlyContinue
         function Remove-Program([string]$File) {
-            try { Remove-Item $File -Force }
-            catch {
-                # Moving works only within a drive.
-                if ([IO.Path]::GetPathRoot($File) -eq [IO.Path]::GetPathRoot($aside)) { Move-Item $File (New-OldName $aside) }
-                else { Move-Item $File (New-OldName $To) }
+            # Moving works only within a drive.
+            $where = if ([IO.Path]::GetPathRoot($File) -eq [IO.Path]::GetPathRoot($aside)) { $aside } else { $To }
+            for ($try = 1; Test-Path $File; $try++) {
+                try { Remove-Item $File -Force }
+                catch {
+                    # A virus scanner may hold a program that has just run for a moment, and then even moving it fails.
+                    try { Move-Item $File (New-OldName $where) } catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 300 }
+                }
             }
         }
 

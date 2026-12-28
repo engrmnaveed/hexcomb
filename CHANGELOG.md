@@ -14,6 +14,7 @@ Hexcomb is a lean IDE in the terminal, and now it has the basics that were still
 - **Ctrl+A** selects everything in every field that you can type in, and a bracket that closes a block moves back to where the block began
 - **The bottom line** no longer runs into itself while an agent works
 - **`hexcomb --disconnect`** also takes Hexcomb's list of plugins out of Claude and Codex, unless another plugin comes from it
+- **Removing Hexcomb on Windows** waits a moment if a virus scanner still holds the program, as installing it already did
 - **Macros in Swift** are in the outline, and Go to Definition finds them
 - **Under the hood,** the large files of code are split up, and what was one tangle is now separate windows with clear borders. That changes nothing you can see, and makes the next steps quicker
 
