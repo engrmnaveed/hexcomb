@@ -112,6 +112,12 @@ fn ordinary(p: &str) -> Option<String> {
     }
 }
 
+/// Where the file `.git` in a folder leads, as worktrees and submodules have one.
+fn leads_to(folder: &Path) -> Option<PathBuf> {
+    let said = std::fs::read_to_string(folder.join(".git")).ok()?;
+    real(&folder.join(said.strip_prefix("gitdir:")?.trim())).ok()
+}
+
 impl Repo {
     /// Finds the repository that contains a folder. Opening it runs nothing from it.
     pub fn open(folder: &Path) -> Result<Self> {
@@ -124,13 +130,12 @@ impl Repo {
         let repo = gix::ThreadSafeRepository::discover_opts(folder, Default::default(), own).map_err(oops)?.to_thread_local();
         let root = repo.workdir().ok_or_else(|| Error("This repository has no working files to show".into()))?;
         let full = |p: &Path| real(p).unwrap_or_else(|_| p.to_path_buf());
-        Ok(Repo {
-            root: full(root),
-            git_dir: full(repo.git_dir()),
-            common: full(repo.common_dir()),
-            shared: repo.into_sync(),
-            trusted: Arc::default(),
-        })
+        let root = full(root);
+        // A repository can name another working folder than the one that was asked for. The user would see one and get the other.
+        if !full(folder).starts_with(&root) {
+            return Err(Error(format!("its repository belongs to another folder, {}", root.display())));
+        }
+        Ok(Repo { root, git_dir: full(repo.git_dir()), common: full(repo.common_dir()), shared: repo.into_sync(), trusted: Arc::default() })
     }
 
     /// The top folder of the working files.
@@ -157,7 +162,7 @@ impl Repo {
         }
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default().trim_end_matches(['\n', '\r']).to_string();
         let leads = |from: &Path, p: &str, to: &Path| real(&from.join(p)).is_ok_and(|p| p == *to);
-        if !read(&own).strip_prefix("gitdir:").is_some_and(|p| leads(&self.root, p.trim_start(), &self.git_dir)) {
+        if leads_to(&self.root).as_ref() != Some(&self.git_dir) {
             return false;
         }
         // Git notes in each worktree's own folder which `.git` belongs to it, sometimes seen from there.

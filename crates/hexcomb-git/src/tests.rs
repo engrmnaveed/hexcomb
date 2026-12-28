@@ -772,18 +772,28 @@ fn only_the_repository_says_which_folders_belong_to_it() {
     git(&at("farm"), &["worktree", "repair", "../moved"], "");
     assert_eq!(known("moved"), (true, true));
 
+    // If a worktree is gone, whatever lies in its place now isn't one, and Git isn't asked about it with the trust of this project.
+    let trees = || Repo::open(&at("farm")).unwrap().worktrees().unwrap().len();
+    assert_eq!(trees(), 2);
+    std::fs::remove_dir_all(at("moved")).unwrap();
+    git(&d.0, &["init", "-q", "moved"], "");
+    assert_eq!(trees(), 1);
+    std::fs::remove_dir_all(at("moved/.git")).unwrap();
+    put("moved/.git", "gitdir: ../evil3/.git\n");
+    assert_eq!(trees(), 1);
+
     // Submodules lie in the repository around them. Nobody else can say that about a folder.
     git(&at("farm"), &["-c", "protocol.file.allow=always", "submodule", "add", "-q", at("farm").to_str().unwrap(), "part"], "");
     assert_eq!(known("farm/part"), (true, false));
     put("evil7/.git", "gitdir: ../farm/.git/modules/part\n");
-    let r = Repo::open(&at("evil7")).unwrap();
-    assert!(!r.knows_folder() || r.root() == real(&at("farm/part")).unwrap());
-
     // The other way round, a repository from anywhere can name a folder of the user, whose name looks familiar in a question.
     git(&d.0, &["init", "-q", "evil8"], "");
     git(&at("evil8"), &["config", "core.worktree", at("farm").to_str().unwrap()], "");
-    let r = Repo::open(&at("evil8")).unwrap();
-    assert!(!r.knows_folder() && r.common() == real(&at("evil8/.git")).unwrap());
+    // Then the user would see another folder than the one that was asked for, so these two are no projects at all.
+    for e in ["evil7", "evil8"] {
+        let why = Repo::open(&at(e)).err().unwrap().to_string();
+        assert!(why.contains("belongs to another folder"), "{e}: {why}")
+    }
 
     // Here the repository knows nothing about its folder, so the user is asked about the folder itself.
     git(&d.0, &["init", "-q", "--separate-git-dir", "elsewhere.git", "apart"], "");
