@@ -136,7 +136,7 @@ fn the_list_starts_with_the_forgotten_places_and_leads_there_and_back() {
     d.keys("Ctrl+U Enter");
     let t = d.app.tab().unwrap();
     assert!(
-        t.path.ends_with("agent/src/import.rs") && t.file().unwrap().buffer.caret.line == 2,
+        Path::new(&t.path).ends_with("agent/src/import.rs") && t.file().unwrap().buffer.caret.line == 2,
         "the file of the agent, not the user's own"
     );
     d.keys("Ctrl+O");
@@ -168,7 +168,7 @@ fn a_mouse_can_open_the_list_and_a_place() {
     click(&mut d, Target::Users(0));
     assert!(matches!(d.app.mode, Mode::Leads));
     click(&mut d, Target::Choice(1));
-    assert!(d.app.tab().unwrap().path.ends_with("src/plan.rs"));
+    assert!(Path::new(&d.app.tab().unwrap().path).ends_with("agent/src/plan.rs"));
 }
 
 #[test]
