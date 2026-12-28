@@ -11,6 +11,7 @@ use crate::{
     atomic,
     disk::{Stamp, aside, stamp},
 };
+use hexcomb_git::real;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -80,7 +81,7 @@ fn carry(place: &Path, keep: &Path, path: &str, back: bool) -> io::Result<Rest> 
     let odd = || io::Error::from(io::ErrorKind::InvalidInput);
     let (state, date) = (keep.ancestors().nth(2).ok_or_else(odd)?, keep.file_name().ok_or_else(odd)?);
     let name = |p: &Path| Some(aside(p).ok()?.file_name()?.to_str()?.to_string());
-    let place = place.parent().ok_or_else(odd)?.canonicalize()?.join(place.file_name().ok_or_else(odd)?);
+    let place = real(place.parent().ok_or_else(odd)?)?.join(place.file_name().ok_or_else(odd)?);
     let boxes = [name(&place).ok_or_else(odd)?, name(&keep.join(path)).ok_or_else(odd)?];
     let note = Note { back, place, kept: Path::new(date).join(path), boxes };
     let trip = note.trip(state).ok_or_else(odd)?;
@@ -180,9 +181,11 @@ impl Trip {
         self.drop_copy();
         r
     }
+    /// Removes a copy that isn't complete, as far as it is one. In a project, somebody may have found it and changed something.
     fn drop_copy(&self) {
         if is_box(&self.part) {
-            let _ = remove_if(&self.part, &|_| true);
+            let first = if there(&self.from) { &self.from } else { &self.away };
+            let _ = remove_if(&self.part, &|p| begins_like(p, &beside(p, &self.part, first)).unwrap_or(false));
         }
         drop_box(&self.part)
     }
@@ -192,10 +195,10 @@ impl Trip {
         drop_box(&self.away);
         why.map(|e| (self.away.clone(), e))
     }
-    /// The place in the copy that belongs to one in the box.
-    fn copy_of(&self, p: &Path) -> PathBuf {
-        p.strip_prefix(&self.away).ok().filter(|r| !r.as_os_str().is_empty()).map_or(self.to.clone(), |r| self.to.join(r))
-    }
+}
+/// The place in one folder that belongs to one in another.
+fn beside(p: &Path, of: &Path, other: &Path) -> PathBuf {
+    p.strip_prefix(of).ok().filter(|r| !r.as_os_str().is_empty()).map_or(other.into(), |r| other.join(r))
 }
 
 fn notes(state: &Path) -> impl Iterator<Item = PathBuf> {
@@ -235,7 +238,7 @@ pub fn finish(state: &Path) -> Vec<String> {
         let (over, say) = if there(&t.away) {
             if there(&t.to) && !there(&t.part) {
                 drop_box(&t.part);
-                let rest = t.unpack(&|p| same(p, &t.copy_of(p)).unwrap_or(false));
+                let rest = t.unpack(&|p| same(p, &beside(p, &t.away, &t.to)).unwrap_or(false));
                 let to = t.to.display();
                 (true, rest.map(|(p, why)| format!("It is in {to} now, but something is still in {}: {why}", p.display())))
             } else {
@@ -281,8 +284,10 @@ pub fn finish(state: &Path) -> Vec<String> {
 /// The folders of copies that something is still on its way to or from.
 pub(crate) fn under_way(state: &Path) -> HashSet<String> {
     let note = |p: PathBuf| serde_json::from_slice::<Note>(&fs::read(p).ok()?).ok();
+    // With a complete copy and nothing else, it is most likely done, and the copy is as old as any other.
+    let done = |n: &Note| n.trip(state).is_none_or(|t| there(&t.to) && !there(&t.part) && !there(&t.away));
     let date = |n: Note| Some(n.kept.components().next()?.as_os_str().to_str()?.to_string());
-    notes(state).filter_map(note).filter_map(date).collect()
+    notes(state).filter_map(note).filter(|n| !done(n)).filter_map(date).collect()
 }
 
 // ---- Boxes ----------------------------------------------------------------------------------------------------------------
@@ -414,26 +419,27 @@ fn remove_if(p: &Path, known: &dyn Fn(&Path) -> bool) -> Option<io::Error> {
 
 /// Whether two files, or two links, are the same.
 fn same(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(begins_like(a, b)? && fs::symlink_metadata(a)?.len() == fs::symlink_metadata(b)?.len())
+}
+/// Whether a file is the same as another one, as far as it goes. A copy that broke off is like that.
+fn begins_like(a: &Path, b: &Path) -> io::Result<bool> {
     let (m, n) = (fs::symlink_metadata(a)?, fs::symlink_metadata(b)?);
     if m.is_symlink() || n.is_symlink() {
         return Ok(m.is_symlink() && n.is_symlink() && fs::read_link(a)? == fs::read_link(b)?);
     }
-    if !m.is_file() || !n.is_file() || m.len() != n.len() {
-        return Ok(false);
-    }
     // A link on the way could lead back to the very same file, and that isn't a copy.
-    if a.canonicalize()? == b.canonicalize()? {
+    if !m.is_file() || !n.is_file() || m.len() > n.len() || a.canonicalize()? == b.canonicalize()? {
         return Ok(false);
     }
     let (a, b) = (File::open(a)?, File::open(b)?);
-    let part = |f: &File| {
+    let part = |f: &File, most: usize| {
         let mut v = vec![];
-        f.take(1 << 16).read_to_end(&mut v).map(|_| v)
+        f.take(most as u64).read_to_end(&mut v).map(|_| v)
     };
     loop {
-        let (x, y) = (part(&a)?, part(&b)?);
-        if x != y || x.is_empty() {
-            return Ok(x == y);
+        let x = part(&a, 1 << 16)?;
+        if x.is_empty() || x != part(&b, x.len())? {
+            return Ok(x.is_empty());
         }
     }
 }
@@ -459,7 +465,7 @@ mod tests {
             let top = std::env::temp_dir().join(format!("hexcomb-moving-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&top);
             fs::create_dir_all(&top).unwrap();
-            let top = top.canonicalize().unwrap();
+            let top = real(&top).unwrap();
             let (big, state) = (top.join("farm/big"), top.join("state"));
             let keep = state.join("deleted").join(DATE);
             fs::create_dir_all(big.join("deep/empty")).unwrap();
@@ -575,6 +581,11 @@ mod tests {
         let said = finish(&f.state);
         assert!(said.len() == 1 && said[0].contains("but something is still in"), "{said:?}");
         assert!(complete(&t.to) && names(&t.away) == ["deep"] && names(&t.away.join("deep")) == ["b", "new"] && f.notes().is_empty());
+        // Now it is over. A note that stays because of a crash at the very end doesn't keep the copy for longer.
+        fs::remove_dir_all(t.away.parent().unwrap()).unwrap();
+        drop(f.note(false).write_down(&f.state).unwrap());
+        assert!(finish(&f.state).is_empty() && f.notes() == [format!("{}-0.told", std::process::id())]);
+        assert!(!under_way(&f.state).contains(DATE));
         // If what looks like the copy is only a link to the same files, nothing goes at all.
         #[cfg(unix)]
         {
@@ -589,13 +600,37 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_that_broke_off_goes_unless_somebody_worked_on_it() {
+        for changed in [false, true] {
+            let f = Farm::new(if changed { "worked-on" } else { "broke-off" });
+            fs::write(f.big.join("a"), "a long text").unwrap();
+            fs::rename(&f.big, f.keep.join("big")).unwrap();
+            let t = f.note(true).trip(&f.state).unwrap();
+            drop(f.note(true).write_down(&f.state).unwrap());
+            t.pack().unwrap();
+            make_box(&t.part).unwrap();
+            fs::create_dir_all(t.part.join("deep")).unwrap();
+            fs::write(t.part.join("a"), "a long").unwrap();
+            fs::write(t.part.join("deep/b"), if changed { "my own words" } else { "" }).unwrap();
+            assert!(finish(&f.state)[0].contains("It is back in"));
+            assert_eq!(text(&t.from.join("a")), "a long text");
+            assert_eq!(
+                (t.part.join("a").exists(), text(&t.part.join("deep/b"))),
+                (false, if changed { "my own words".into() } else { String::new() })
+            );
+            assert_eq!(f.farm().len(), usize::from(changed), "{:?}", f.farm());
+        }
+    }
+
+    #[test]
     fn what_is_missing_or_taken_is_said_once_and_can_come_back() {
         let f = Farm::new("gone");
         let t = f.note(false).trip(&f.state).unwrap();
         drop(f.note(false).write_down(&f.state).unwrap());
         t.pack().unwrap();
         make_box(&t.part).unwrap();
-        fs::write(&t.part, "a part").unwrap();
+        fs::create_dir(&t.part).unwrap();
+        fs::write(t.part.join("a"), "a").unwrap();
         // The folder where a disk belongs can be there without the disk.
         let (farm, disk) = (f.top.join("farm"), f.top.join("disk"));
         fs::rename(&farm, &disk).unwrap();
@@ -646,7 +681,9 @@ mod tests {
         for k in ["../../precious/a", "/precious/a", DATE, "", "x/../../../precious/a"] {
             assert!(!good(Note { kept: k.into(), ..f.note(true) }), "{k}")
         }
-        for p in [Path::new("precious"), &f.top.join("farm/../precious"), Path::new("/"), Path::new("")] {
+        // Joining would resolve this in some paths on Windows.
+        let climbs = ["farm", "..", "precious"].iter().fold(four(""), |p, n| format!("{p}{}{n}", std::path::MAIN_SEPARATOR));
+        for p in [Path::new("precious"), Path::new(&climbs), Path::new("/"), Path::new("")] {
             assert!(!good(Note { place: p.into(), ..f.note(true) }), "{p:?}")
         }
         fs::create_dir_all(f.state.join("moving")).unwrap();

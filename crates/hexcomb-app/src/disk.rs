@@ -1,7 +1,9 @@
 //! Reading and saving the files people edit.
 use crate::{atomic, moving};
 use std::{
+    collections::hash_map::RandomState,
     fs,
+    hash::{BuildHasher, Hasher},
     io::{self, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -138,11 +140,11 @@ fn prepare(p: &Path, text: &[u8]) -> io::Result<PathBuf> {
     })();
     done.map(|()| temp.clone()).inspect_err(|_| drop(fs::remove_file(&temp)))
 }
-/// A name in the same folder that nobody has.
+/// A name in the same folder that nobody has, and that nobody gets again. Numbers of processes come back, in containers very soon.
 pub(crate) fn aside(p: &Path) -> io::Result<PathBuf> {
     let folder = p.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let name = |n: u32| folder.join(format!(".hexcomb-{}-{n}", std::process::id()));
-    (0..).map(name).find(|t| fs::symlink_metadata(t).is_err()).ok_or(io::ErrorKind::AlreadyExists.into())
+    let name = |_| folder.join(format!(".hexcomb-{}-{}", std::process::id(), RandomState::new().build_hasher().finish()));
+    (0..100).map(name).find(|t| fs::symlink_metadata(t).is_err()).ok_or(io::ErrorKind::AlreadyExists.into())
 }
 
 /// Removes copies that were kept for longer than anyone wants them back. Each folder has the time of its step as its name, and
