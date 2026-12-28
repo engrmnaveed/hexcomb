@@ -1,5 +1,6 @@
 //! Whatever opens over the windows: menus, lists to choose from, questions, help and whole rows.
 use super::*;
+use hexcomb_app::Since;
 
 fn popup(b: &mut Buffer, a: &App, r: R, t: &str) -> R {
     let r = r.intersection(b.area);
@@ -281,8 +282,79 @@ fn becomes(
 }
 
 /// The places a name leads to: the code on the left, where it is on the right.
+/// One row in the list of those who use a changed function.
+enum Used<'a> {
+    Head(&'static str, usize),
+    Place(usize),
+    Note(&'a str),
+    Space,
+}
+/// Who uses a function that some work changed. Those that the work left as they are come first.
+fn beside(b: &mut Buffer, a: &App, full: R, about: &hexcomb_app::Beside) {
+    let l = &a.leads;
+    let left = about.since.iter().filter(|c| **c != Since::Changed).count();
+    let mut rows: Vec<Used> = vec![];
+    let parts = !about.since.is_empty();
+    for (k, i) in l.shown.iter().enumerate() {
+        if !parts {
+        } else if k == 0 && left > 0 {
+            rows.push(Used::Head("Not changed", left))
+        } else if k == left {
+            if k > 0 {
+                rows.push(Used::Space)
+            }
+            rows.push(Used::Head("Changed too", l.shown.len() - left))
+        }
+        rows.push(Used::Place(k));
+        rows.extend(a.comments_on_place(&l.places[*i]).flat_map(|c| c.text.trim().lines().map(Used::Note)))
+    }
+    let high = (rows.len() as u16 + 4).clamp(8, (full.height * 7 / 10).max(8));
+    let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 120), high), &format!(" Usages of {} ", cut(&l.name, 40)));
+    if i.height < 3 {
+        return;
+    }
+    let list = R::new(i.x, i.y, i.width, i.height - 1);
+    let mut sel = rows.iter().position(|r| matches!(r, Used::Place(k) if *k == l.sel)).unwrap_or(0);
+    let on = sel;
+    // Its heading comes into view with the first place.
+    let mut top = 0;
+    for (y, n) in window(&mut sel, &mut top, rows.len(), list.height as usize).enumerate() {
+        let yy = list.y + y as u16;
+        match &rows[n] {
+            Used::Space => {}
+            Used::Head(t, n) => put(b, list.x + 1, yy, list.width - 1, Span::styled(format!("{t}  {n}"), s(DIM))),
+            Used::Note(t) => put(b, list.x + 5, yy, list.width.saturating_sub(5), Span::styled(format!("╰ {}", clean(t)), s(c(0xe8dcc0)))),
+            Used::Place(k) => {
+                let p = &l.places[l.shown[*k]];
+                a.pointer.hot(area(R::new(list.x, yy, list.width, 1)), Target::Choice(*k));
+                row(b, list, y, n == on, true, "");
+                let sign = match about.since.get(l.shown[*k]) {
+                    Some(Since::Changed) => Span::styled("✓", s(GREEN)),
+                    Some(Since::Unfit) => Span::styled("!", s(HONEY)),
+                    _ => Span::raw(" "),
+                };
+                put(b, list.x + 1, yy, 2, sign);
+                let place = Line::from(Span::styled(format!("{}:{} ", cut(&clean(&p.path), list.width as usize / 2), p.line + 1), s(DIM)));
+                let pw = place.width() as u16;
+                found(b, R::new(list.x + 3, yy, list.width.saturating_sub(pw + 5), 1), &p.text, &[(p.mark.clone(), bold(HONEY))]);
+                right(b, list, yy, place)
+            }
+        }
+    }
+    let doubt = if l.exact { "" } else { "Found by name, so some may mean something else   " };
+    let more = if l.more { "There are more   " } else { "" };
+    let comment = if about.branch.is_some() { "C comment   " } else { "" };
+    let keys = format!(" {more}{doubt}Enter open   {comment}Esc back to the change ");
+    put(b, i.x, i.bottom() - 1, i.width, Span::styled("─".repeat(i.width as usize), s(c(0x3a3d45))));
+    put(b, i.x + 2, i.bottom() - 1, i.width.saturating_sub(2), Span::styled(keys, s(DIM)))
+}
+
 pub(super) fn leads(b: &mut Buffer, a: &App, full: R) -> Option<(u16, u16)> {
     let l = &a.leads;
+    if let Some(x) = &l.beside {
+        beside(b, a, full, x);
+        return None;
+    }
     let title = format!(" {} {} ", if l.usages { "Usages of" } else { "Which Definition of" }, cut(&l.name, 40));
     let i = popup(b, a, centred(full, (full.width * 8 / 10).clamp(60, 150), (full.height * 7 / 10).max(12)), &title);
     if i.height < 4 {

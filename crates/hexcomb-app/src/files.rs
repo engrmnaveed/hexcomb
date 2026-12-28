@@ -145,6 +145,7 @@ impl FileAct {
 fn said(e: Unsaved, changed: &str) -> String {
     match e {
         Unsaved::ChangedOnDisk => changed.into(),
+        Unsaved::InUse => "another program is writing into it".into(),
         Unsaved::Failed(e) => e.to_string(),
     }
 }
@@ -214,6 +215,10 @@ fn place_in(root: &Path, folder: &str, typed: &str) -> Result<String, String> {
     let there = root.join(&path);
     let near = there.ancestors().skip(1).find(|d| d.exists()).unwrap_or(root);
     match (real(near), real(root)) {
+        // It can have other names too, such as `git~1` on Windows, or a link. Projects inside the project have one of their own.
+        (Ok(a), Ok(b)) if a.strip_prefix(&b).is_ok_and(|p| p.iter().any(|x| x.eq_ignore_ascii_case(".git"))) => {
+            Err("Hexcomb leaves Git's own folder alone".into())
+        }
         (Ok(a), Ok(b)) if a.starts_with(&b) => Ok(path),
         _ => Err("That place is outside the project".into()),
     }

@@ -10,6 +10,7 @@ pub use threads::{Runner, broke_off};
 
 use crate::{
     FileAct, Outcome, Part,
+    callers::{self, Users, WhoUses},
     connect::{self, Host, Places},
     disk,
     fetch::Shop,
@@ -39,6 +40,7 @@ use std::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
+    time::Duration,
 };
 
 /// What a comparison is about, so an answer finds the tab that asked.
@@ -99,6 +101,8 @@ pub enum Job {
     },
     /// Follows a name to where it is defined or used.
     Ask(Box<Ask>),
+    /// Finds who uses the functions that a comparison changes.
+    Users(Box<WhoUses>),
     /// Downloads a grammar.
     Fetch {
         part: Part,
@@ -324,6 +328,8 @@ pub enum Event {
     Uses(u64, String, Vec<Place>, bool),
     /// That was all, or, if `true`, there are more than anyone wants to see.
     Used(u64, bool),
+    /// Who uses the functions that a comparison in a tab changes, for one state of the work. With the time it took, that was all.
+    Users(u64, u64, Vec<Users>, Option<Duration>),
     Done(Act, Result<String, String>),
     MergeChecked(Act, Vec<String>),
     Changed(Box<FileAct>, Result<Outcome, String>),

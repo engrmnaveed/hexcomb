@@ -94,7 +94,10 @@ impl Comment {
         let tidy = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
         let code = (!self.row.is_empty()).then(|| tidy(&self.code));
         let same = |l: &str| l == self.code || code.as_ref().is_some_and(|c| *c == tidy(l));
-        (0..now.lines()).filter(|i| same(now.line(*i))).min_by_key(|i| i.abs_diff(at))
+        let near = |same: &dyn Fn(&str) -> bool| (0..now.lines()).filter(|i| same(now.line(*i))).min_by_key(|i| i.abs_diff(at));
+        // The line may only be indented in another way now.
+        let plain = self.code.trim();
+        near(&same).or_else(|| near(&|l| !plain.is_empty() && l.trim() == plain))
     }
 }
 

@@ -360,3 +360,37 @@ fn mistakes_are_named_where_a_person_would_look() {
     }
     assert_eq!(find(C, "#ifdef A\nint f() {\n#else\nint f(int a) {\n#endif\n}\n"), [""; 0], "macros make C impossible to judge");
 }
+
+/// Everybody can use a method of a type, so asking for its usages where it is defined must not stop at the end of the type.
+#[test]
+fn what_belongs_to_a_type_is_not_local_where_it_is_defined() {
+    let local = |l: Language, text: &str, name: &str| {
+        let (line, t) = text.lines().enumerate().find(|(_, t)| t.contains(name)).unwrap();
+        let u = under(text, l, line, t.find(name).unwrap()).unwrap();
+        assert!(u.defines.is_some(), "{l:?}: {name}");
+        u.local.is_some_and(|l| !l.member)
+    };
+    for (l, text) in [
+        (Language::Rust, "impl Store {\n    pub fn plant(&self) {}\n}\n"),
+        (Language::Rust, "trait Grow {\n    fn plant(&self);\n}\n"),
+        (Language::Rust, "impl Store {\n    const plant: u8 = 1;\n}\n"),
+        (Language::Java, "class Store {\n  void plant() {}\n}\n"),
+        (Language::Java, "interface Store {\n  void plant();\n}\n"),
+        (Language::TypeScript, "class Store {\n  plant() {}\n}\n"),
+        (Language::TypeScript, "interface Store {\n  plant(): void\n}\n"),
+        (Language::Python, "class Store:\n    def plant(self):\n        pass\n"),
+        (Language::Go, "package a\nfunc (s *Store) plant() {}\n"),
+        (Language::Go, "package a\ntype Store interface {\n  plant()\n}\n"),
+        (Language::Cpp, "class Store {\npublic:\n  void plant() {}\n};\n"),
+        (Language::Swift, "struct Store {\n  func plant() {}\n}\n"),
+        (Language::Swift, "protocol Store {\n  func plant()\n}\n"),
+        (Language::Php, "<?php\nclass Store {\n  function plant() {}\n}\n"),
+    ] {
+        assert!(!local(l, text, "plant"), "{l:?}\n{text}")
+    }
+    // A function in a function still is.
+    assert!(local(Language::Rust, "fn a() {\n    fn plant() {}\n    plant()\n}\n", "plant"));
+    // And a method doesn't take the place of a function with the same name.
+    let text = "fn plant() {}\nimpl Store {\n    fn plant(&self) {\n        plant()\n    }\n}\n";
+    assert_eq!(under(text, Language::Rust, 3, 8).unwrap().local, None);
+}

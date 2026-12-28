@@ -34,6 +34,8 @@ Hexcomb finds definitions and usages by reading the files that contain a name, a
 
 **Syntax errors** come from the same grammars. No grammar knows its language completely, so each one was tried on files that are known to work, and only the reliable ones may mark something. What the last commit already contained is never reported as new. [The plan](../code-intelligence.md) has the numbers.
 
+**Who uses a changed function is only said, never judged.** An alarm that is often wrong is soon ignored. So the line above a function is yellow only if a call gave as many inputs as the function took before, and doesn't give as many as it takes now (`shape` in `hexcomb-code`, `mark_unfit` in `callers`). It must also be certain that the call means this function: from what was brought in, from what the value was declared as, or from the type around it. A type that changed stays grey, because nobody can tell by its name whether it still fits. That finds fewer forgotten places in yellow, and we chose it on purpose: the first version was wrong in most of the auditor's cases, although nothing was forgotten. All of these cases are in `crates/hexcomb-app/tests/users.txt`, with the gaps that we know. The number comes from the same search as Find Usages, so the two never differ.
+
 ### Grammars: the common ones inside, the rest on demand
 
 Grammars are most of Hexcomb's size, so only the common ones are part of it. When a project has files in another language Hexcomb knows, it downloads that grammar once and keeps it for all projects.
@@ -145,7 +147,7 @@ So they are off until the user says yes, start only when a file needs them, show
 - **Trust belongs to a repository and the folders it knows.** What a folder's `.git` says proves nothing, because it can name any repository of the user. So both have to name each other (`Repo::knows_folder`), as they do for a normal project, for worktrees that Git has made, and for submodules. Any other folder is asked about by itself, and the question says where its repository is.
 - **File contents can't control the terminal.** Special control codes in files, diffs and commit messages are shown as visible text (`clean` in `hexcomb-text`).
 - **Hard-to-undo actions ask first,** and a quick Enter cancels them (`Dialog::careful`). Files are copied to Hexcomb's own folder before they are rolled back or text in them is replaced all over the project, and deleted ones move there. `FileStep` remembers the last steps, and the Project window takes them back.
-- **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. Looking first and writing afterwards would leave a gap, so the system does the last step at once: two files change places, or a new name is taken only if it is free (`atomic`). What came in between is seen afterwards, and put back. Windows, and some disks, can't let two files change places. There, Hexcomb looks once more right before it writes, and a gap of less than a thousandth of a second is left. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to Hexcomb's own folder before a result replaces it.
+- **Nobody's work is overwritten.** If a file changed on disk since it was opened, saving asks which version to keep. Looking first and writing afterwards would leave a gap, so the system does the last step at once: two files change places, or a new name is taken only if it is free (`atomic`). What came in between is seen afterwards, and put back. Windows can't let two files change places, but there Hexcomb holds the old file, so that nobody can write into it until the new one is there. On disks that know neither, most of them in a network, it looks once more right before it writes, and a gap of less than a thousandth of a second is left. A merge that would conflict starts only if the user wants to resolve it, and can be cancelled until it is finished. A conflicted file that someone edited by hand is copied to Hexcomb's own folder before a result replaces it.
 - **A project can't tell Hexcomb what to do at the next start.** If something was on its way to another disk when Hexcomb ended, the next start goes on without a question. So the notes about it lie in a folder where nothing from a project ever gets. They also can't say what to remove. They name one place in the project, one among the copies, and two boxes. Only boxes are removed, and files that are the same in the copy (`moving`).
 - **Git can't take over the screen.** It runs without a terminal, so a password question fails with a message instead of breaking the display.
 - **No usage tracking,** and no network access unless the user starts it, with one exception: the grammar for a language that Hexcomb doesn't have, or the reader for databases and spreadsheets. It says so when that happens, and the user can turn it off.
@@ -161,6 +163,23 @@ AI agents will write most of the code. The danger we most want to avoid is an ag
 - **Changed expectations stand out.** A change that edits an existing test's expected result must say why, and gets its own review.
 - **Every part explains itself.** Each crate starts with a few lines on what it does and what it must never do. Code may favour speed over line-by-line readability, but the design documents may not.
 - **Every change passes the same gate:** formatting, lint, tests on macOS, Linux and Windows, the dependency rule, license checks and memory limits.
+
+### How much testing a change needs
+
+Hexcomb must stay small and run well with 4 GB of memory, and making it must stay quick. So the effort follows the risk:
+
+1. **Estimate first.** Before something is built, we say what it will cost in memory and on the disk. For most changes that is enough.
+2. **Every change** passes the gate above, which includes the memory limits. Nothing is measured or tried by hand on top of that.
+3. **Benchmarks are for what could really cost something,** such as a new grammar, an index or anything that keeps files in memory, and only for that part.
+4. **Trials by hand and an audit are for what could do harm:** deleting, overwriting, trust and installing. One round, only for what is new.
+
+The size of the program is noted with each release:
+
+| Version | On the disk (Mac) |
+|---|---|
+| 0.8.3 | 24.8 MB |
+| 0.9.0 | 25.1 MB |
+| 0.9.1 | 25.3 MB |
 
 ### Licensing
 

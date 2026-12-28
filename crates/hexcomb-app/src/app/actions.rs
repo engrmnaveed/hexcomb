@@ -408,6 +408,7 @@ impl App {
             (Pane::Editor, Some(Body::Diff(d))) => d.lines.get(d.sel).and_then(|l| match l {
                 crate::DiffLine::Code(r) => r.new.map(|n| d.data.new.line(n)).or(r.old.map(|o| d.data.old.line(o))).map(String::from),
                 crate::DiffLine::Note { text, .. } => Some(text.clone()),
+                crate::DiffLine::Users(_) => d.users_say(d.sel),
             }),
             (Pane::Editor, Some(Body::Merge(m))) => m.words(m.sel).first().map(|t| t.to_string()),
             (Pane::Log, _) => self.log.selected_commit().map(|c| c.id.to_string()),
@@ -440,6 +441,7 @@ impl App {
                             || r.new.is_some_and(|o| d.data.new.line(o).to_lowercase().contains(&from))
                     }
                     crate::DiffLine::Note { text, .. } => text.to_lowercase().contains(&from),
+                    crate::DiffLine::Users(_) => false,
                 };
                 let k = usize::from(again);
                 if let Some(i) = (k..n + k).map(|s| if down { (d.sel + s) % n } else { (d.sel + 2 * n - s) % n }).find(has) {

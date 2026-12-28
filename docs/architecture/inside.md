@@ -10,7 +10,7 @@
 flowchart LR
     run["<b>run</b><br/>hexcomb-tui, lib.rs<br/>the loop on the main thread"]
     state["<b>App</b><br/>hexcomb-app<br/>the state, and all actions on it"]
-    runner["<b>Runner</b><br/>hexcomb-app, jobs<br/>10 threads"]
+    runner["<b>Runner</b><br/>hexcomb-app, jobs<br/>11 threads"]
     draw["<b>draw</b><br/>hexcomb-tui, draw<br/>turns the state into cells"]
     clip["<b>clip</b><br/>hexcomb-tui<br/>the clipboard"]
 
@@ -77,6 +77,7 @@ The groups are for reading. In the code, there are two kinds of modules:
 | `conflicts` | The merge window, finishing or cancelling a merge, and what Hexcomb remembers while one is waiting (`Merging`) |
 | `tables`, `paper` | Talking to the reader, and laying databases and spreadsheets out as lines of text |
 | `leads` | Where a name leads, the way back, and what is wrong on a line |
+| `callers` | Who uses a function that a comparison changes (`WhoUses`, `Users`), and which of these places certainly don't fit any more (`Since`) |
 | `tools` | The languages' own tools: offering, starting, asking, resting |
 | `beside`, `connect` | The answers for other programs (`--status`, `--hook`), what agents are doing, and adding the plugins |
 | `tasks`, `fetch`, `packs` | What goes on in the background, downloads, and what Hexcomb gets by itself: grammars and the reader (`Part`) |
@@ -96,7 +97,7 @@ flowchart LR
         repo["<b>Repo</b><br/>trusted: AtomicBool"] ~~~ grammars["<b>Grammars</b><br/>crews: Mutex"] ~~~ toolbox["<b>Toolbox</b><br/>running, watches: Mutex"]
         toolbox ~~~ fixed["<b>History, Names, Shop</b><br/>Arc, they never change"] ~~~ stop["<b>stop flags</b><br/>AtomicBool"]
     end
-    bench["<b>Bench</b><br/>one on each of 10 threads<br/>known: fingerprints"]
+    bench["<b>Bench</b><br/>one on each of 11 threads<br/>known: fingerprints"]
 
     app -->|"trust, stop"| shared
     bench --> shared

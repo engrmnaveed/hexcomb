@@ -268,6 +268,9 @@ impl App {
             time: self.now(),
             sent: false,
         });
+        self.ask_comment(c)
+    }
+    pub(crate) fn ask_comment(&mut self, c: Comment) {
         let title = if c.id == 0 { "Add a comment" } else { "Change this comment" };
         let note = format!("{}, {}\n{}", c.path, c.at(), c.code.trim());
         self.dialog =

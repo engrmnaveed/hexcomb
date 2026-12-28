@@ -1,16 +1,16 @@
 //! The editor's tabs: files being edited, and comparisons.
 use crate::tables::{self, TableView};
 use crate::{
-    App, Dialog, Pane, Part, Then,
+    App, Dialog, Pane, Part, Then, Users,
     disk::{self, Content, Stamp, Unsaved},
     jobs::{Compared, Job, Source},
 };
 use hexcomb_code::{Item, Mistake};
-use hexcomb_diff::{Row, side_by_side, unified};
+use hexcomb_diff::{Change, Row, side_by_side, unified};
 use hexcomb_git::FileChange;
 use hexcomb_text::{Buffer, Colours, Language, Text, clean};
 use hexcomb_tools::Problem;
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 pub struct Tab {
     pub id: u64,
@@ -65,6 +65,10 @@ pub struct DiffView {
     pub mistakes: Vec<Mistake>,
     /// What the language's own tool says about the new version.
     pub problems: Option<Vec<Problem>>,
+    /// Who uses the functions that these changes touch.
+    pub users: Vec<Users>,
+    /// The state of the work for which that was asked last.
+    pub(crate) asked: Option<u64>,
     /// The word that was clicked last: its line on screen, whether it is in the old version, and its byte.
     pub word: Option<(usize, bool, usize)>,
     /// The line to go to as soon as there is something to show: on screen, or in the new version.
@@ -81,7 +85,13 @@ pub struct DiffView {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DiffLine {
     Code(Row),
-    Note { id: u64, text: String, last: bool },
+    Note {
+        id: u64,
+        text: String,
+        last: bool,
+    },
+    /// Who uses the function below, by its place in `DiffView::users`.
+    Users(usize),
 }
 
 impl FileView {
@@ -109,12 +119,23 @@ impl FileView {
 }
 
 impl DiffView {
+    /// What a line about who uses a function says. If two of them stand above the same row, each names its function.
+    pub fn users_say(&self, at: usize) -> Option<String> {
+        let user = |k: usize| if let Some(DiffLine::Users(u)) = self.lines.get(k) { self.users.get(*u) } else { None };
+        let u = user(at)?;
+        let two = user(at + 1).is_some() || at.checked_sub(1).and_then(user).is_some();
+        Some(if two { format!("{}: {}", hexcomb_text::clean(&u.name), u.says().replacen("Gone", "gone", 1)) } else { u.says() })
+    }
     /// Different for every text that is compared here, as the version of a file is.
     pub(crate) fn version(&self) -> u64 {
         self.data.prints.iter().fold(0, |n, p| n.rotate_left(5) ^ p.short())
     }
     /// The change under the cursor.
     pub fn change(&self) -> Option<usize> {
+        if let Some(DiffLine::Users(_)) = self.lines.get(self.sel) {
+            // It belongs to what is below it.
+            return self.lines[self.sel..].iter().find_map(|l| if let DiffLine::Code(r) = l { r.change } else { None });
+        }
         self.lines[..(self.sel + 1).min(self.lines.len())]
             .iter()
             .rev()
@@ -404,6 +425,14 @@ impl App {
                 self.dialog = Some(Dialog::new("Not saved", format!("{path}\n\n{e}"), vec![("OK", Then::Close)]));
                 false
             }
+            Err(Unsaved::InUse) => {
+                let body = format!(
+                    "{path}\n\nAnother program is writing into this file right now. Usually that takes only a moment, so try again. If you save anyway, whatever it still writes is lost."
+                );
+                let buttons = vec![("Cancel", Then::Close), ("Save Anyway", Then::SaveAnyway(id))];
+                self.dialog = Some(Dialog::new("Not saved yet", body, buttons));
+                false
+            }
             Err(Unsaved::ChangedOnDisk) => {
                 self.dialog = Some(
                     Dialog::new(
@@ -539,6 +568,8 @@ impl App {
                 new_colours: Colours::default(),
                 mistakes: vec![],
                 problems: None,
+                users: vec![],
+                asked: None,
                 word: None,
                 wants: None,
                 wants_new: None,
@@ -584,7 +615,9 @@ impl App {
                 d.new_colours = Colours::default()
             }
             // What a tool said was about the text before.
-            (d.mistakes, d.problems, d.word) = (vec![], None, None)
+            (d.mistakes, d.problems, d.word) = (vec![], None, None);
+            // Who uses what is asked again soon. Until then, the lines go along with their functions.
+            crate::callers::moved_along(&mut d.users, (&d.data.old, &d.data.new), (&data.old, &data.new))
         }
         let needs_reader = data.needs_reader;
         if let Some(p) = &data.papers {
@@ -648,7 +681,19 @@ impl App {
             let last = parts.len() - 1;
             d.lines.extend(parts.into_iter().enumerate().map(|(k, text)| DiffLine::Note { id: c.id, text, last: k == last }))
         }
+        // The line on one of the two sides that each of them stands above.
+        let mut above: HashMap<(bool, usize), Vec<usize>> = HashMap::new();
+        for (k, u) in d.users.iter().enumerate() {
+            // In one column, the old version of the function's first line comes before the new one.
+            let both = |c: &Change| c.old.contains(&u.was) && c.new.contains(&u.line);
+            let old = u.gone || d.unified && d.data.changes.iter().any(both);
+            above.entry((old, if old { u.was } else { u.line })).or_default().push(k)
+        }
         for r in rows {
+            let here = [r.old.map(|n| (true, n)), r.new.map(|n| (false, n))];
+            for k in here.into_iter().flatten().flat_map(|h| above.remove(&h).unwrap_or_default()) {
+                d.lines.push(DiffLine::Users(k))
+            }
             d.lines.push(DiffLine::Code(r));
             for (_, _, c) in notes.iter().filter(|(old, l, _)| if *old { r.old == Some(*l) } else { r.new == Some(*l) }) {
                 let parts = wrap(&format!("{}{}", c.text.trim_end(), if c.sent { "  ✓ sent" } else { "" }), 90);

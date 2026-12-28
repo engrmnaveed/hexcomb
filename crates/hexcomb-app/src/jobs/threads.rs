@@ -19,7 +19,7 @@ pub struct Runner {
     lanes: Vec<Arc<Lane>>,
 }
 
-const LANES: usize = 10;
+const LANES: usize = 11;
 
 fn lane(j: &Job) -> usize {
     match j {
@@ -33,6 +33,7 @@ fn lane(j: &Job) -> usize {
         Job::Fetch { .. } | Job::Tool(Order::Get(..)) | Job::Hosts(..) | Job::Connect(..) => 7,
         Job::Tool(_) => 8,
         Job::Tables { .. } => 9,
+        Job::Users(_) => 10,
     }
 }
 /// Jobs with the same number replace each other. The rest all run.
@@ -47,6 +48,7 @@ fn replaces(j: &Job) -> Option<u8> {
         Job::Pulse { .. } => Some(6),
         Job::Merge { .. } => Some(7),
         Job::Ask(_) => Some(8),
+        Job::Users(_) => Some(9),
         Job::Ignored
         | Job::Colour { .. }
         | Job::Tables { .. }
@@ -100,6 +102,11 @@ fn without_answer(job: &Job) -> Box<dyn FnOnce(String) -> Vec<Event>> {
                     vec![Event::Answered(run, String::new(), Answer::Nowhere(why))]
                 }
             })
+        }
+        Job::Users(q) => {
+            // Without the line, everything else still works, so nobody has to hear about it.
+            let (tab, state) = (q.tab, q.state);
+            Box::new(move |_| vec![Event::Users(tab, state, vec![], Some(Duration::from_secs(3)))])
         }
         Job::Fetch { part, .. } => {
             let part = *part;

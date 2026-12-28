@@ -1,6 +1,6 @@
 # Hexcomb architecture
 
-*December 27, 2026. These pages describe what is built, as of version 0.9.0. Names in them are the names in the code.*
+*December 27, 2026. These pages describe what is built, as of version 0.9.1. Names in them are the names in the code.*
 
 ## The design in short
 
@@ -11,7 +11,7 @@ Hexcomb is one Rust core with a thin interface on top. The core, `hexcomb-app`, 
 flowchart LR
     tui["<b>hexcomb-tui</b><br/>keys in,<br/>picture out"]
     app["<b>hexcomb-app</b><br/>all state and actions,<br/>on one thread"]
-    jobs["<b>jobs</b><br/>10 threads for<br/>what is slow"]
+    jobs["<b>jobs</b><br/>11 threads for<br/>what is slow"]
     world["Git, files,<br/>grammars, tools,<br/>reader"]
 
     tui <-->|"press<br/>draw"| app
