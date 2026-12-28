@@ -97,13 +97,56 @@ fn moved(size: u16, by: i16, least: u16, most: u16) -> u16 {
 /// The narrow strip of icons on the left edge.
 pub const STRIP: u16 = 4;
 
-impl App {
-    /// Where each window sits. Small screens show fewer at once, but always the one in use.
-    pub fn layout(&self) -> Vec<(Pane, Rect)> {
-        self.layout_from(self.here())
+/// Which windows are open, and how large the user made them.
+///
+/// All of this is calculation. It doesn't know what is in the windows, and is told which one is in use.
+pub struct Windows {
+    /// The size of the screen.
+    pub size: (u16, u16),
+    pub left: Option<Left>,
+    /// The one that was there last, for bringing it back.
+    pub last_left: Left,
+    pub show_git: bool,
+    /// The area that has the screen for itself.
+    pub max: Option<Area>,
+    pub moved: Moved,
+}
+
+impl Windows {
+    pub(crate) fn new(moved: Moved) -> Self {
+        Windows { size: (120, 40), left: Some(Left::Project), last_left: Left::Project, show_git: true, max: None, moved }
+    }
+    pub(crate) fn show_left(&mut self, l: Left) {
+        (self.left, self.last_left) = (Some(l), l)
+    }
+    /// Brings a window onto the screen, even if another one has it for itself.
+    pub(crate) fn show(&mut self, p: Pane) {
+        self.max = self.max.filter(|m| *m == p.area());
+        match p.left() {
+            Some(l) => self.show_left(l),
+            None => self.show_git |= p.area() == Area::Git,
+        }
+    }
+    pub(crate) fn hide(&mut self, a: Area) {
+        match a {
+            Area::Left => self.left = None,
+            Area::Git => self.show_git = false,
+            Area::Editor => {}
+        }
+        self.max = None
+    }
+    /// Gives an area the screen for itself, or brings the others back.
+    pub(crate) fn maximise(&mut self, a: Area) {
+        self.max = if self.max.is_some() { None } else { Some(a) }
     }
 
-    fn layout_from(&self, here: Pane) -> Vec<(Pane, Rect)> {
+    /// Everything as at the start. Without a repository there is no Git window.
+    pub(crate) fn restore(&mut self, git: bool) {
+        *self = Windows { left: Some(self.last_left), show_git: git, max: None, moved: Moved::default(), ..*self }
+    }
+
+    /// Where each window sits. Small screens show fewer at once, but always `here`, the one in use.
+    pub(crate) fn layout(&self, here: Pane) -> Vec<(Pane, Rect)> {
         let (w, h) = self.size;
         if w < 20 || h < 8 {
             return vec![];
@@ -189,8 +232,8 @@ impl App {
     }
 
     /// The borders between windows, each two cells thick, which can be dragged.
-    pub fn edges(&self) -> Vec<(Rect, Edge)> {
-        let all = self.layout();
+    pub(crate) fn edges(&self, here: Pane) -> Vec<(Rect, Edge)> {
+        let all = self.layout(here);
         let find = |p: Pane| all.iter().find(|x| x.0 == p).map(|x| x.1);
         let side = |r: Rect, e| (Rect { x: r.x - 1, w: 2, ..r }, e);
         let above = |r: Rect, e| (Rect { y: r.y - 1, h: 2, ..r }, e);
@@ -230,29 +273,29 @@ impl App {
         };
         // On a small screen a window may have no border of its own. Then the whole area changes.
         let area = if p.area() == Area::Left { (Edge::Left, by) } else { (Edge::Git, -by) };
-        let edges = self.edges();
+        let edges = self.edges(p);
         let hit = [own, area].into_iter().find_map(|(e, by)| edges.iter().find(|x| x.1 == e).map(|x| (x.0, e, by)));
         if let Some((r, e, by)) = hit {
-            self.pull(e, if e.upright() { r.x } else { r.y } as i32 + by)
+            self.pull(p, e, if e.upright() { r.x } else { r.y } as i32 + by)
         }
     }
 
     /// Moves a border so that it starts at a column or row, as far as there is room.
-    pub(crate) fn pull(&mut self, e: Edge, to: i32) {
-        let at = |a: &App| a.edges().into_iter().find(|x| x.1 == e).map(|x| if e.upright() { x.0.x } else { x.0.y } as i32);
+    pub(crate) fn pull(&mut self, here: Pane, e: Edge, to: i32) {
+        let at = |w: &Windows| w.edges(here).into_iter().find(|x| x.1 == e).map(|x| if e.upright() { x.0.x } else { x.0.y } as i32);
         let Some(was) = at(self) else { return };
         // These windows are on the far side of their border, so they grow when it moves back.
         let sign = if matches!(e, Edge::Git | Edge::Files | Edge::Message) { -1 } else { 1 };
         let old = self.moved;
-        let set = |a: &mut App, by: i32| {
-            a.moved = old;
+        let set = |w: &mut Windows, by: i32| {
+            w.moved = old;
             let m = match e {
-                Edge::Left => &mut a.moved.left,
-                Edge::Git => &mut a.moved.git,
-                Edge::Branches => &mut a.moved.branches,
-                Edge::Files => &mut a.moved.files,
-                Edge::Message => &mut a.moved.message,
-                Edge::Details => &mut a.moved.details,
+                Edge::Left => &mut w.moved.left,
+                Edge::Git => &mut w.moved.git,
+                Edge::Branches => &mut w.moved.branches,
+                Edge::Files => &mut w.moved.files,
+                Edge::Message => &mut w.moved.message,
+                Edge::Details => &mut w.moved.details,
             };
             *m = (*m as i32 + sign * by).clamp(-1000, 1000) as i16
         };
@@ -263,8 +306,8 @@ impl App {
     }
 
     /// The nearest window in a direction, preferring the one that shares the longest edge.
-    pub fn neighbour(&self, from: Pane, dir: Key) -> Option<Pane> {
-        let all = self.layout_from(from);
+    pub(crate) fn neighbour(&self, from: Pane, dir: Key) -> Option<Pane> {
+        let all = self.layout(from);
         let a = all.iter().find(|p| p.0 == from)?.1;
         // Two halves of one window share a place when there is no room for both. Up and Down go between them first.
         let folded = |p: Pane| all.iter().all(|x| x.0 != p);
@@ -314,7 +357,17 @@ impl App {
             _ => None,
         })
     }
+}
 
+impl App {
+    /// Where each window sits now.
+    pub fn layout(&self) -> Vec<(Pane, Rect)> {
+        self.windows.layout(self.here())
+    }
+    /// The borders between them, which can be dragged.
+    pub fn edges(&self) -> Vec<(Rect, Edge)> {
+        self.windows.edges(self.here())
+    }
     /// How many rows of a window fit on screen.
     pub fn page(&self, p: Pane) -> usize {
         self.layout().iter().find(|x| x.0 == p).map_or(10, |x| x.1.h.saturating_sub(3).max(1) as usize)

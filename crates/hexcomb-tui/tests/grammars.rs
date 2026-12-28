@@ -8,7 +8,7 @@ use desk::{Desk, Folder, How, put};
 use server::Server;
 
 use hexcomb_app::{
-    App, Body, Mode, Target,
+    App, Body, Mode, Part, Target,
     fetch::Shop,
     keys::{Cmd, Key},
     text::{Class, Pack},
@@ -58,7 +58,7 @@ impl Desk {
         Desk::again(&top, shop)
     }
     fn again(top: &Arc<Folder>, shop: Arc<Shop>) -> Desk {
-        Desk::at(top, &top.join("project"), How::Threads, |a| (a.size, a.shop) = ((160, 40), shop))
+        Desk::at(top, &top.join("project"), How::Threads, |a| (a.windows.size, a.shop) = ((160, 40), shop))
     }
     fn rest(&mut self) {
         self.until("everything", |a| a.jobs.is_empty() && a.names_ready && a.tasks.iter().all(|t| t.failed.is_some()));
@@ -81,8 +81,7 @@ fn the_list_that_hexcomb_is_made_with_can_be_read() {
         assert_eq!(v["from"], release);
         serde_json::from_str::<Shop>(&text).unwrap();
     }
-    assert!(Shop::ours().size(Pack::Kotlin).is_some() && Shop::ours().size(Pack::Reader).is_some());
-    assert_eq!(Pack::Reader.file(), format!("reader-{}", hexcomb_app::reader::VERSION));
+    assert!([Part::Grammar(Pack::Kotlin), Part::Reader].iter().all(|p| Shop::ours().size(*p).is_some()));
 }
 
 #[test]
@@ -133,7 +132,7 @@ fn nothing_is_fetched_without_need_or_against_the_users_will() {
     d.rest();
     assert_eq!(s.asked.load(Relaxed), 0);
     let mut d = Desk::open(shop, &[("a.kt", FARM), ("b.sql", "SELECT 1;\n")]);
-    d.app.downloads = false;
+    d.app.settings.downloads = false;
     d.rest();
     assert_eq!((s.asked.load(Relaxed), d.app.tasks.len()), (0, 0));
     d.app.open_file("a.kt", None);

@@ -45,7 +45,7 @@ fn main() {
         app.shop = std::sync::Arc::new(serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap())
     }
     let mut bench = Bench::new(repo.root().into(), Some(repo), app.grammars.clone(), app.toolbox.clone());
-    app.size = (w, h);
+    app.windows.size = (w, h);
     if !a[1].contains("asktrust") {
         app.press(Press::parse("Enter").unwrap())
     }

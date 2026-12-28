@@ -4,7 +4,7 @@
 
 The main thread never waits for a file, for Git or for another program. All of that is a `Job`, and one of ten threads runs it. Each thread, called a lane, takes one kind of work, so a slow search can't hold up a commit.
 
-If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
+If a job breaks off because of a mistake in Hexcomb, its lane goes on with the next one. The app gets the job's usual answer for a failure (`without_answer` in `jobs/threads.rs`), so no window waits forever, and the message names the place in the code. Only a mistake on the main thread ends Hexcomb.
 
 ## The ten lanes
 
@@ -46,12 +46,13 @@ flowchart LR
 | 3 | `Find` | Text in files | Replaces it |
 | 4 | `Colour` | Colours, outline and syntax errors of an open file | Both run, but each tab asks only once at a time |
 | 5 | `Act` | Every change to the repository | Both run, one after the other |
+| 5 | `Change` | Deleting, replacing in many files, and putting back what these did | Only one at a time, and none beside an `Act` that takes a while |
 | 6 | `Ask` | Where a name leads | Replaces it |
 | 7 | `Fetch`, `Tool(Get)`, `Hosts`, `Connect` | Downloads, and adding the plugin | Both run |
 | 8 | `Tool(…)` | Looks for, starts, asks and stops the languages' own tools | Both run |
 | 9 | `Tables` | Asks the reader about a database or a spreadsheet | Both run, but each tab asks only once at a time |
 
-Two functions in [`jobs.rs`](../../crates/hexcomb-app/src/jobs.rs) hold this: `lane` and `replaces`.
+Two functions in [`jobs/threads.rs`](../../crates/hexcomb-app/src/jobs/threads.rs) hold this: `lane` and `replaces`. What each job does is in [`jobs/run.rs`](../../crates/hexcomb-app/src/jobs/run.rs).
 
 ## How a newer question replaces an older one
 
@@ -97,7 +98,8 @@ Without a key or an answer, the main thread sleeps until `App::next_tick`. Then 
 
 | What | How often | Why it can't become too much |
 |---|---|---|
-| Changes made by others: open files, notes, `Pulse` | Every 3 seconds, and at once after an action | If a look takes `t`, the next one comes after 20 times `t` at the earliest, so it never takes more than about 5% of the time |
+| Changes made by others: open files, notes, `Pulse` | Every 3 seconds, and at once after an action. What everybody works on is part of that only if someone sees it, and otherwise every 30 seconds, for the dot on the icon | If a look takes `t`, the next one comes after 20 times `t` at the earliest, so it never takes more than about 5% of the time |
+| Folders that are open in the Project window | With each look for changes | One question to the system for each folder. The names of all files are read again at most every 10 seconds, and at once when someone looks for a file |
 | What agents say they are doing | Every 2 seconds | A few small files |
 | The open file, again with the language's tool | With each look for changes | The tool's thread looks at the folder at most once a second, and less often if that takes long |
 | Tools without anyone there | After 15 minutes without a key | They stop, and give their memory back |

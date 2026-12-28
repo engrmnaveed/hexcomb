@@ -26,6 +26,8 @@ Someone who knows a JetBrains IDE should feel at home in Hexcomb within a minute
 | Main menu behind the ☰ button | The same. Opening it replaces the top bar with the menus |
 | Path and position along the bottom | The same, plus the keys that are useful right now |
 
+**Hexcomb starts with the project's files.** If your agents have work waiting, the bottom line says so, and the Review window's icon has a dot.
+
 **On a smaller terminal,** Hexcomb shows fewer windows at once instead of squeezing them all in. The one you are using is always visible, and moving towards a hidden one brings it back.
 
 ## Navigation mode
@@ -61,6 +63,41 @@ Press **Ctrl+N, then M**, which works everywhere. **Ctrl+M**, **F10** and **Alt+
 Left and Right move between menus, Up and Down between items. Right opens a submenu and Left closes it. A letter jumps to the next item that starts with it. A newly opened menu has nothing highlighted, so Left and Right move freely without falling into a submenu.
 
 Every action is in the menu with its shortcut beside it, so the menu also teaches the shortcuts. Dimmed items can't be used right now, and choosing one says why.
+
+## Files and folders
+
+In the Project window:
+
+| Key | What it does |
+|---|---|
+| Enter | Opens a file, or a folder |
+| + | Makes a file or a folder, inside the selected folder or beside the selected file. The name can have new folders in it, as in `water/plan.rs` |
+| Shift+F6 | Renames it. With another folder in front of the name, it moves there |
+| Delete, or Backspace | Deletes it, after a question |
+| Ctrl+Z | Takes back the last of these steps, or a replacement in the project |
+
+- **Nothing is simply gone.** What you delete moves to Hexcomb's own folder and stays there for 30 days. Ctrl+Z brings it back until you quit. After that, it is still in the folder `deleted`. [Where that is](architecture/data.md)
+- **What others do shows by itself.** Files that your agents make or remove come and go within a few seconds.
+- **Open files go along.** If you rename or move a file, its tab stays open, with everything you haven't saved.
+- **Nothing is ever covered.** If a name is taken, Hexcomb says so, and you can type another one. If something else is in the place of a file that you bring back, it can go beside it. New files stay inside the project.
+- **Code that uses a renamed file** isn't changed. With the language's own tool, it shows the errors at once.
+
+## Finding and replacing
+
+**Ctrl+F** finds in the open file, and **Ctrl+Shift+F** in all files. In navigation mode, F does that too.
+
+**To replace something,** use **Ctrl+Shift+R** for the whole project and **Ctrl+Alt+R** for the open file. Both are also in the Edit menu, for terminals that don't pass these keys on. From Find in Files, **Ctrl+R** leads there too.
+
+![Replacing a word in the project, with a preview for each line](images/replace.png)
+
+- **You see every line before anything changes:** what goes, and right behind it what comes instead.
+- **Tab goes from place to place:** what to find, what comes instead, the list, and the switches for capital letters, whole words and patterns.
+- **In the list, Space leaves a line out,** and A all of them.
+- **In a pattern,** `$1` stands for what the first pair of brackets found. Write `${1}` if a letter or a number follows.
+- **In the open file,** it is one step that Ctrl+Z takes back, and nothing is saved yet.
+- **In the project,** Hexcomb first copies every file that changes. Ctrl+Z in the Project window takes all of it back.
+- **Some files are left alone,** and Hexcomb says which: those that have changed since the search, for example because an agent works on them, those that are only for reading, and those that aren't UTF-8 text.
+- **If an agent works in a folder inside your project,** its lines are in the list, but not chosen. Space or A chooses them.
 
 ## Reviewing
 
@@ -293,7 +330,7 @@ Hexcomb checks the terminal when it starts. **F1** lists the keys that will arri
 
 ### Choosing your own keys
 
-Create `~/.config/hexcomb/keys.json` and give any action a list of keys. Actions have the same names as in the menu:
+Create `~/.config/hexcomb/keys.json`, or on Windows `%APPDATA%\hexcomb\keys.json`, and give any action a list of keys. Actions have the same names as in the menu:
 
 ```json
 {

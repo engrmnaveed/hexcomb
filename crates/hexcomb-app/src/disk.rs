@@ -1,8 +1,11 @@
 //! Reading and saving the files people edit.
+use crate::{atomic, moving};
 use std::{
+    collections::hash_map::RandomState,
     fs,
+    hash::{BuildHasher, Hasher},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -60,32 +63,127 @@ pub enum Unsaved {
     Failed(io::Error),
 }
 
-/// Saves a file completely or not at all, and never over changes it doesn't know about.
+/// Saves a file completely or not at all, and never over changes it doesn't know about. Returns the state in which it was saved. If
+/// somebody writes into it right afterwards, its state is another one by then.
 pub fn save(p: &Path, text: &str, known: Option<Stamp>, force: bool) -> Result<Option<Stamp>, Unsaved> {
-    if !force && stamp(p) != known {
-        return Err(Unsaved::ChangedOnDisk);
-    }
-    write(p, text.as_bytes()).map(|()| stamp(p)).map_err(Unsaved::Failed)
+    if force { write(p, text.as_bytes()).map_err(Unsaved::Failed) } else { write_over(p, text.as_bytes(), known, None) }
 }
 
-pub(crate) fn write(p: &Path, text: &[u8]) -> io::Result<()> {
-    // Save through a link to the real file, instead of replacing the link.
+/// Writes a file completely or not at all, whatever is in it.
+pub(crate) fn write(p: &Path, text: &[u8]) -> io::Result<Option<Stamp>> {
     let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
-    let temp = p.with_file_name(format!(".{name}.hexcomb-{}", std::process::id()));
+    let temp = prepare(&p, text)?;
+    let ours = stamp(&temp);
+    fs::rename(&temp, &p).inspect_err(|_| drop(fs::remove_file(&temp))).map(|()| ours)
+}
+
+/// The same, but only over the state that is known. Whatever somebody else writes up to the last moment stays. `copy` is where a
+/// copy of the old version lies already, if there is one.
+pub(crate) fn write_over(p: &Path, text: &[u8], known: Option<Stamp>, copy: Option<&Path>) -> Result<Option<Stamp>, Unsaved> {
+    // Save through a link to the real file, instead of replacing the link.
+    let p = &p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    if stamp(p) != known {
+        return Err(Unsaved::ChangedOnDisk);
+    }
+    let temp = &prepare(p, text).map_err(Unsaved::Failed)?;
+    let drop_ours = |e: Unsaved| {
+        let _ = fs::remove_file(temp);
+        Err(e)
+    };
+    // Until now the text went to the disk, and that takes a while.
+    if stamp(p) != known {
+        return drop_ours(Unsaved::ChangedOnDisk);
+    }
+    let ours = stamp(temp);
+    if known.is_none() {
+        return match atomic::rename_new(temp, p) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => drop_ours(Unsaved::ChangedOnDisk),
+            r => r.map(|()| ours).map_err(Unsaved::Failed).or_else(drop_ours),
+        };
+    }
+    match atomic::exchange(temp, p) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            return fs::rename(temp, p).map(|()| ours).map_err(Unsaved::Failed).or_else(drop_ours);
+        }
+        Err(e) => return drop_ours(Unsaved::Failed(e)),
+    }
+    // The old version has the other name now, so there is still time to see what came into it at the very last moment.
+    if stamp(temp) == known {
+        // A program that has it open can still write into it. As the copy, it keeps that too.
+        if copy.is_none_or(|c| fs::rename(temp, c).is_err()) {
+            let _ = fs::remove_file(temp);
+        }
+        return Ok(ours);
+    }
+    atomic::exchange(temp, p).map_err(|e| Unsaved::Failed(kept_at(temp, e)))?;
+    if stamp(temp) != ours {
+        // And something came into ours in the meantime, too.
+        return Err(Unsaved::Failed(kept_at(temp, io::Error::other("somebody else wrote into it at the same moment"))));
+    }
+    drop_ours(Unsaved::ChangedOnDisk)
+}
+fn kept_at(p: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{e}. One version of it is in {}", p.display()))
+}
+
+/// Writes a text beside its file, with the same rights, and makes sure that it is really on the disk.
+fn prepare(p: &Path, text: &[u8]) -> io::Result<PathBuf> {
+    let temp = aside(p)?;
     let done = (|| {
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
         f.write_all(text)?;
-        if let Ok(m) = fs::metadata(&p) {
+        if let Ok(m) = fs::metadata(p) {
             f.set_permissions(m.permissions())?
         }
-        f.sync_all()?;
-        fs::rename(&temp, &p)
+        f.sync_all()
     })();
-    if done.is_err() {
-        let _ = fs::remove_file(&temp);
+    done.map(|()| temp.clone()).inspect_err(|_| drop(fs::remove_file(&temp)))
+}
+/// A name in the same folder that nobody has, and that nobody gets again. Numbers of processes come back, in containers very soon.
+pub(crate) fn aside(p: &Path) -> io::Result<PathBuf> {
+    let folder = p.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = |_| folder.join(format!(".hexcomb-{}-{}", std::process::id(), RandomState::new().build_hasher().finish()));
+    (0..100).map(name).find(|t| fs::symlink_metadata(t).is_err()).ok_or(io::ErrorKind::AlreadyExists.into())
+}
+
+/// Removes copies that were kept for longer than anyone wants them back. Each folder has the time of its step as its name, and
+/// whatever is called something else is left alone.
+pub fn forget_old_copies(state: &Path) {
+    let old = |name: &str| {
+        let time = name.split(" (").next().unwrap_or("");
+        let time = chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H.%M.%S");
+        time.is_ok_and(|t| chrono::Local::now().naive_local() - t > chrono::TimeDelta::days(30))
+    };
+    let busy = moving::under_way(state);
+    for kind in ["deleted", "replaced"] {
+        for f in fs::read_dir(state.join(kind)).into_iter().flatten().flatten() {
+            if f.file_type().is_ok_and(|t| t.is_dir())
+                && f.file_name().to_str().is_some_and(old)
+                && !f.file_name().to_str().is_some_and(|n| busy.contains(n))
+            {
+                let _ = fs::remove_dir_all(f.path());
+            }
+        }
     }
-    done
+}
+
+/// How many files are in a folder and those inside it, up to a limit. Links are not followed.
+pub fn files_in(folder: &Path, most: usize) -> usize {
+    let (mut n, mut folders) = (0, vec![folder.to_path_buf()]);
+    while let Some(d) = folders.pop() {
+        for f in fs::read_dir(d).into_iter().flatten().flatten() {
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(f.path())
+            } else {
+                n += 1
+            }
+            if n >= most {
+                return most;
+            }
+        }
+    }
+    n
 }
 
 /// Moves or copies files aside before they are rolled back, so nothing is lost for good.
@@ -141,6 +239,27 @@ mod tests {
         keep_copies(&d, &d.join("kept"), &["a.sh".into(), "missing".into()], true).unwrap();
         assert!(!p.exists() && d.join("kept/a.sh").exists());
         assert!(matches!(decode(vec![0xff, 0xfe, b'a']), Content::Plain { .. }));
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn files_are_counted_up_to_a_limit() {
+        let d = std::env::temp_dir().join(format!("hexcomb-count-{}", std::process::id()));
+        fs::create_dir_all(d.join("deep/empty")).unwrap();
+        ["a", "deep/b"].iter().for_each(|f| fs::write(d.join(f), "").unwrap());
+        assert_eq!((files_in(&d, 99), files_in(&d, 1)), (2, 1));
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn only_old_copies_are_forgotten() {
+        let d = std::env::temp_dir().join(format!("hexcomb-forget-{}", std::process::id()));
+        let ago = |days| (chrono::Local::now() - chrono::TimeDelta::days(days)).format("%Y-%m-%d %H.%M.%S").to_string();
+        let names = [ago(0), ago(29), format!("{} (2)", ago(29)), ago(31), format!("{} (3)", ago(400)), "2020".into(), "mine".into()];
+        for kind in ["deleted", "replaced", "rolled-back"] {
+            names.iter().for_each(|n| fs::create_dir_all(d.join(kind).join(n)).unwrap())
+        }
+        forget_old_copies(&d);
+        let left = |kind: &str| names.iter().filter(|n| d.join(kind).join(n).exists()).count();
+        assert_eq!([left("deleted"), left("replaced"), left("rolled-back")], [5, 5, 7]);
         fs::remove_dir_all(&d).unwrap();
     }
 }

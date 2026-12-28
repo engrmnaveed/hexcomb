@@ -35,7 +35,7 @@ impl Desk {
         Desk::open(&top, &home, true)
     }
     pub fn open(top: &Arc<Folder>, home: &Path, trust: bool) -> Desk {
-        let mut d = Desk::at(top, home, How::AtOnce, |a| a.size = (200, 56));
+        let mut d = Desk::at(top, home, How::AtOnce, |a| a.windows.size = (200, 56));
         if trust && d.app.dialog.is_some() {
             d.keys("Enter")
         }
@@ -53,7 +53,7 @@ impl Desk {
     pub fn beside(of: &Desk, name: &str, who: Option<&str>) -> Desk {
         drop(Desk::open(&of.top, &of.agent(name), true));
         let mut d = Desk::at(&of.top, &of.agent(name), How::AtOnce, |a| {
-            a.size = (200, 56);
+            a.windows.size = (200, 56);
             a.start_with_review(who)
         });
         d.settle();
@@ -94,7 +94,7 @@ impl Desk {
         self.settle()
     }
     /// A cell that belongs to a target. Something smaller can lie on top of a part of it.
-    fn cell(&mut self, t: Target) -> (u16, u16) {
+    pub fn cell(&mut self, t: Target) -> (u16, u16) {
         let r = self.find(t);
         let all = (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y)));
         let free = all.into_iter().find(|(x, y)| self.app.pointer.under(*x, *y).is_some_and(|u| u.1 == t));

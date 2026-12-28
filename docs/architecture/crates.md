@@ -77,3 +77,5 @@ flowchart LR
 Eleven of them are on crates.io. `hexcomb-grammar` and `hexcomb-reader` are not, because they reach people as downloads.
 
 **Features.** `hexcomb-text` has its grammars behind features. `inside` is on by default and holds those that are part of Hexcomb. `csharp`, `dart`, `kotlin`, `queries`, `ruby` and `scala` are the packs. `hexcomb-code` leaves `inside` out, so a grammar program contains only its own pack.
+
+**Inside `hexcomb-code`,** each file answers one question. `items`: what does a file contain? `read`: where does it break the rules? `imports`: what does it bring in? `names`: what does a name here refer to? `search`: where else is it? `items` and `imports` have one function for each language, and `habits` is a table with the plain facts that set the languages apart.

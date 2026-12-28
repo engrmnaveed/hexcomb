@@ -1,6 +1,6 @@
 //! Databases and spreadsheets: asking the reader about them, and what the user can do with the answer.
 use crate::{
-    App, Body, DiffLine, DiffView, Mode, Pane, Tab,
+    App, Body, DiffLine, DiffView, Mode, Pane, Part, Tab,
     disk::{self, Stamp},
     jobs::Job,
     keys::{Key, Press},
@@ -8,7 +8,7 @@ use crate::{
 };
 use hexcomb_code::Grammars;
 use hexcomb_tables::{Answer, Cell, DATABASE, Input, Is, Kind, Question, Row};
-use hexcomb_text::{Buffer, Pack};
+use hexcomb_text::Buffer;
 use std::{
     fs,
     io::{Read, Write},
@@ -87,7 +87,7 @@ fn ask(program: &Path, q: &Question, files: Vec<Vec<u8>>, stop: &AtomicBool) -> 
 
 /// Reads a whole file, or as much of it as anyone wants to see.
 pub fn read(g: &Grammars, kind: Kind, full: &Path, more: &[(String, usize)], stop: &AtomicBool) -> Result<Paper, String> {
-    let program = g.program(Pack::Reader).filter(|p| p.is_file()).ok_or("The reader isn't here")?;
+    let program = Part::Reader.program(g).filter(|p| p.is_file()).ok_or("The reader isn't here")?;
     let q = Question::Look { kind, file: full.to_string_lossy().into_owned(), more: more.to_vec() };
     match ask(&program, &q, vec![], stop)? {
         Answer::Book(b) => Ok(book(&b, kind)),
@@ -101,7 +101,7 @@ pub enum Version {
     OnDisk(String),
 }
 pub fn compare(g: &Grammars, kind: Kind, path: &str, old: Version, new: Version, stop: &AtomicBool) -> Result<Papers, String> {
-    let program = g.program(Pack::Reader).filter(|p| p.is_file()).ok_or("The reader isn't here")?;
+    let program = Part::Reader.program(g).filter(|p| p.is_file()).ok_or("The reader isn't here")?;
     let mut files = vec![];
     let mut input = |v: Version| match v {
         Version::Nothing => Input::Nothing,
@@ -173,8 +173,8 @@ pub fn whole(c: &Cell, other: Option<&Cell>) -> String {
 impl App {
     /// Has a file with tables read, now or as soon as the reader is here.
     pub(crate) fn read_tables(&mut self, id: u64) {
-        self.need(Pack::Reader);
-        let here = self.grammars.has(Pack::Reader);
+        self.need(Part::Reader);
+        let here = Part::Reader.is_here(&self.grammars);
         let root = self.root.clone();
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
         let full = root.join(&t.path);
@@ -236,7 +236,7 @@ impl App {
     }
     /// Compares again what could not be compared before the reader was here, as soon as someone looks at it.
     pub(crate) fn mind_reader(&mut self) {
-        let here = self.grammars.has(Pack::Reader);
+        let here = Part::Reader.is_here(&self.grammars);
         let Some(d) = self.diff_mut().filter(|d| here && d.ready && d.data.needs_reader) else { return };
         (d.ready, d.data.needs_reader) = (false, false);
         let job = Job::Compare { source: d.source.clone(), file: d.file.clone() };
@@ -251,18 +251,18 @@ impl App {
         if let Some(t) = &v.trouble {
             return Some((t.clone(), String::new()));
         }
-        if self.grammars.has(Pack::Reader) {
+        if Part::Reader.is_here(&self.grammars) {
             return Some(("Reading…".into(), String::new()));
         }
         self.no_reader()
     }
     /// Why the reader isn't here, and what to do about it.
     pub fn no_reader(&self) -> Option<(String, String)> {
-        let Some(size) = self.shop.size(Pack::Reader).filter(|_| self.grammars.folder().is_some()) else {
+        let Some(size) = self.shop.size(Part::Reader).filter(|_| self.grammars.folder().is_some()) else {
             return Some(("There is no reader for databases and spreadsheets on this kind of computer.".into(), String::new()));
         };
         let size = format!("{:.1} MB", size as f64 / 1e6);
-        let task = self.doing(crate::Doing::Grammar(Pack::Reader));
+        let task = self.doing(crate::Doing::Get(Part::Reader));
         Some(match task {
             Some(t) if t.failed.is_none() => (format!("{}…", t.says()), "It is needed only once, for all projects.".into()),
             Some(t) => {
@@ -275,17 +275,17 @@ impl App {
         })
     }
     fn get_reader(&mut self) {
-        self.gave_up.remove(&Pack::Reader);
+        self.gave_up.remove(&Part::Reader);
         // The last try may still be listed as failed.
-        self.end(crate::Doing::Grammar(Pack::Reader));
-        let was = std::mem::replace(&mut self.downloads, true);
-        self.need(Pack::Reader);
-        self.downloads = was
+        self.end(crate::Doing::Get(Part::Reader));
+        let was = std::mem::replace(&mut self.settings.downloads, true);
+        self.need(Part::Reader);
+        self.settings.downloads = was
     }
 
     /// Enter on a line of a table. Returns false if the open tab has none.
     pub(crate) fn table_enter(&mut self) -> bool {
-        let here = self.grammars.has(Pack::Reader);
+        let here = Part::Reader.is_here(&self.grammars);
         let Some(t) = self.tab_mut() else { return false };
         let id = t.id;
         match &mut t.body {

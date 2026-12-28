@@ -10,11 +10,10 @@ mod server;
 use desk::{Desk, Folder, How, git, init, save};
 
 use hexcomb_app::{
-    App, Body, DiffView, Mode, Mouse,
+    App, Body, DiffView, Mode, Mouse, Part,
     fetch::Shop,
     jobs::Source,
     keys::{Cmd, Key, Press},
-    text::Pack,
 };
 use make::{sheet, workbook};
 use rusqlite::Connection;
@@ -43,9 +42,9 @@ impl Desk {
         fill(&home);
         save(&home, "Start");
         Desk::at(&top, &home, How::Threads, |a| {
-            a.size = (150, 40);
+            a.windows.size = (150, 40);
             if with_reader {
-                let p = a.grammars.program(Pack::Reader).unwrap();
+                let p = Part::Reader.program(&a.grammars).unwrap();
                 fs::create_dir_all(p.parent().unwrap()).unwrap();
                 fs::copy(PROGRAM, p).unwrap();
             }
@@ -54,7 +53,7 @@ impl Desk {
     }
     fn open(&mut self, path: &str) {
         self.app.open_file(path, None);
-        self.app.max = Some(hexcomb_app::Area::Editor);
+        self.app.windows.max = Some(hexcomb_app::Area::Editor);
         self.until(path, |a| a.tab().unwrap().file().unwrap().table.as_ref().is_some_and(|t| !t.paper.lines.is_empty()));
     }
     /// Opens a changed file from the Commit window.
@@ -64,7 +63,7 @@ impl Desk {
         let at = |a: &App| a.commit.rows.iter().position(|r| r.leaf && a.commit.status[r.files[0]].path == path);
         self.app.commit.list.sel = at(&self.app).unwrap();
         self.keys("Enter");
-        self.app.max = Some(hexcomb_app::Area::Editor);
+        self.app.windows.max = Some(hexcomb_app::Area::Editor);
         self.until("the comparison", |a| a.tab().and_then(|t| t.diff()).is_some_and(|d| d.ready));
     }
     fn diff(&self) -> &DiffView {
@@ -284,23 +283,24 @@ fn random_keys(part: u64) {
             }
         }
         let (w, h) = if next(3) == 0 { (40, 14) } else { (200, 60) };
-        d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
+        d.app.windows.size = (next(w) as u16 + 1, next(h) as u16 + 1);
         for _ in 0..200 {
             if next(4) == 0 {
                 let m =
                     [Mouse::Press, Mouse::Press, Mouse::Press, Mouse::Drag, Mouse::Release, Mouse::Menu, Mouse::Wheel(3), Mouse::Wheel(-3)];
-                let (m, x, y) = (m[next(m.len())], next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                let (m, x, y) = (m[next(m.len())], next(d.app.windows.size.0 as usize) as u16, next(d.app.windows.size.1 as usize) as u16);
                 d.app.mouse(m, x, y, next(6) == 0)
             } else {
                 d.app.press(keys[next(keys.len())])
             }
             d.app.quit = false;
             // Whatever would change the project waits for a yes that never comes.
-            d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_)));
+            d.app.jobs.retain(|j| !matches!(j, hexcomb_app::jobs::Job::Act(_) | hexcomb_app::jobs::Job::Change(_)));
             d.go_on();
             assert!(!d.screen().contains('\u{1b}'), "a value controls the terminal");
         }
-        if round % 3 == 0 {
+        // Renaming needs no yes, so the file may have another name by now.
+        if round % 3 == 0 && d.home.join("a.db").exists() {
             sql(&d.home.join("a.db"), &format!("insert into trees values ({}, 'new', {round}, null)", 100 + round))
         }
     }
@@ -359,7 +359,7 @@ fn nothing_comes_against_the_users_will() {
     let mut d = Desk::new("ask", false, |h| sql(&h.join("a.db"), TREES));
     let program = fs::read(PROGRAM).unwrap();
     d.app.shop = shop(&s, &program, Some(&"0".repeat(64)));
-    d.app.downloads = false;
+    d.app.settings.downloads = false;
     d.until("the files", |a| a.names_ready);
     d.app.open_file("a.db", None);
     let t = d.screen();
@@ -372,7 +372,7 @@ fn nothing_comes_against_the_users_will() {
     d.app.shop = shop(&s, &program, None);
     d.keys("Enter");
     d.until("the tables", |a| a.tab().unwrap().file().unwrap().buffer.lines().len() > 5);
-    assert!(!d.app.downloads, "this was only about the reader");
+    assert!(!d.app.settings.downloads, "this was only about the reader");
 }
 
 /// The program as it will be published for this computer.

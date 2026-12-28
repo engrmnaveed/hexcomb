@@ -91,7 +91,7 @@ fn a_double_click_cannot_answer_the_question_it_opened() {
 #[test]
 fn a_double_click_stays_with_what_it_first_hit() {
     let mut d = Desk::new();
-    d.app.size = (120, 30);
+    d.app.windows.size = (120, 30);
     // Going to the log makes it taller, which moves its rows away from under the pointer.
     d.app.go(Pane::Review);
     let first = d.find(Target::Row(Pane::Log, 0));
@@ -206,7 +206,7 @@ fn the_wheel_scrolls_without_choosing() {
     let sel = d.app.log.list.sel;
     (0..4).for_each(|_| d.mouse(Mouse::Wheel(3), r.x + 30, r.y));
     // Which commit that is depends on the clock, because an agent's commit may fall in the same second.
-    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.commit_at(12).unwrap().subject.clone());
+    let (top, first) = (d.find(Target::Row(Pane::Log, 12)), d.app.log.commit_at(12).unwrap().subject.clone());
     assert_eq!(top.y, r.y - 5, "row 12 is the first one now");
     assert!(d.text_at(top).contains(&first), "{first}");
     assert_eq!((d.app.log.list.sel, d.app.log.list.top), (sel, 12), "the same commit stays chosen");
@@ -299,17 +299,19 @@ fn windows_tabs_and_menus_answer_to_clicks() {
     assert_eq!(d.app.tabs.len(), 1);
 
     d.click(Target::Icon(Pane::Review));
-    assert_eq!(d.app.left, None, "a click on an open window's icon hides it");
+    assert_eq!(d.app.windows.left, Some(Left::Review));
+    d.click(Target::Icon(Pane::Review));
+    assert_eq!(d.app.windows.left, None, "a click on an open window's icon hides it");
     d.click(Target::Icon(Pane::Project));
-    assert_eq!((d.app.left, d.app.focus), (Some(Left::Project), Pane::Project));
+    assert_eq!((d.app.windows.left, d.app.focus), (Some(Left::Project), Pane::Project));
     d.click(Target::Hide(Area::Git));
-    assert!(!d.app.show_git);
+    assert!(!d.app.windows.show_git);
     d.click(Target::Icon(Pane::Log));
-    assert!(d.app.show_git);
+    assert!(d.app.windows.show_git);
     d.twice(Target::Title(Pane::Log));
-    assert_eq!(d.app.max, Some(Area::Git));
+    assert_eq!(d.app.windows.max, Some(Area::Git));
     d.twice(Target::Title(Pane::Log));
-    assert_eq!(d.app.max, None);
+    assert_eq!(d.app.windows.max, None);
 
     d.click(Target::Run(Cmd::Menu));
     for (i, (name, _)) in menu::MENUS.iter().enumerate().skip(1) {
@@ -331,8 +333,8 @@ fn windows_tabs_and_menus_answer_to_clicks() {
     assert_eq!(d.app.focus, Pane::Log, "a click also chooses in navigation mode");
 
     d.app.run(Cmd::Mouse);
-    assert!(!d.app.mouse && !d.screen().contains('×'));
-    assert!(!d.again().app.mouse, "the choice is remembered");
+    assert!(!d.app.settings.mouse && !d.screen().contains('×'));
+    assert!(!d.again().app.settings.mouse, "the choice is remembered");
 }
 
 // ---- Moving around -----------------------------------------------------------------------------------------------------
@@ -378,8 +380,8 @@ fn every_menu_key_opens_it_and_right_goes_all_the_way_round() {
     assert_eq!(seen, (0..menu::MENUS.len()).collect::<Vec<_>>());
     d.keys("Esc Ctrl+M Right Right Down Right");
     assert!(d.screen().contains("Review"));
-    d.keys("Enter");
-    assert_eq!(d.app.focus, Pane::Project);
+    d.keys("Down Enter");
+    assert_eq!(d.app.focus, Pane::Review);
 }
 
 #[test]
@@ -392,9 +394,9 @@ fn arrows_reach_every_window_from_every_other_at_every_size() {
                     if from.left().is_some_and(|l| l != left) {
                         continue;
                     }
-                    d.app.left = Some(left);
-                    d.app.last_left = left;
-                    d.app.size = (w, h);
+                    d.app.windows.left = Some(left);
+                    d.app.windows.last_left = left;
+                    d.app.windows.size = (w, h);
                     let (mut seen, mut todo) = (HashSet::from([from]), vec![from]);
                     while let Some(p) = todo.pop() {
                         for k in ARROWS {
@@ -419,7 +421,7 @@ fn escape_always_leads_out() {
     for p in Pane::ALL {
         let mut d = Desk::new();
         d.app.go(p);
-        d.app.max = Some(p.area());
+        d.app.windows.max = Some(p.area());
         if p != Pane::Editor && p != Pane::Message {
             d.app.find = "x".into()
         }
@@ -475,6 +477,7 @@ fn everything_works_with_only_the_keys_an_old_mac_terminal_can_send() {
 #[test]
 fn review_goes_change_by_change_and_only_edits_come_back() {
     let mut d = Desk::new();
+    d.keys("Alt+2");
     assert_eq!((d.app.focus, d.left("agent/a"), d.left("agent/b"), d.left("main")), (Pane::Review, 3, 1, 0));
     d.choose_work("agent/a");
     d.keys("F8");
@@ -629,14 +632,14 @@ fn the_review_window_shows_what_each_agent_is_doing() {
     assert!(d.app.note.is_none(), "{:?}", d.app.note);
     tell(&mut d, "b", "2", Some(State::Waiting), "");
     // In a narrow window, the name stays whole and the words get shorter.
-    d.app.size = (110, 40);
+    d.app.windows.size = (110, 40);
     d.app.go(Pane::Review);
     assert!(
         row(&mut d, "agent/b").contains("! agent/b") && d.screen().contains(" waits ") && d.screen().contains("agent/a"),
         "{}",
         d.screen()
     );
-    d.app.size = (200, 56);
+    d.app.windows.size = (200, 56);
     // A second session in the same folder doesn't hide the one that waits.
     tell(&mut d, "b", "3", Some(State::Working), "");
     assert!(d.app.is_awaited());
@@ -884,7 +887,7 @@ fn merging_warns_first_and_refuses_conflicts() {
     d.settle();
     assert!(d.asked().contains("conflicts with main") && d.asked().contains("README.md"));
     d.keys("Esc");
-    assert_eq!((main(&d), d.app.unfinished.is_none()), (before2.clone(), true), "looking changes nothing");
+    assert_eq!((main(&d), d.app.merging.unfinished.is_none()), (before2.clone(), true), "looking changes nothing");
     put(&d.agent("a"), "loose.txt", "x");
     d.look();
     d.choose_work("agent/a");
@@ -923,7 +926,7 @@ fn conflicts_are_resolved_with_single_keys() {
     assert!(d.asked().contains("Finish merging agent/a into main?"), "{}", d.asked());
     d.keys("Enter");
     assert!(d.note().contains("Merged agent/a into main"), "{}", d.note());
-    assert_eq!((d.app.unfinished.is_none(), d.app.tabs.iter().any(|t| t.merge().is_some())), (true, false));
+    assert_eq!((d.app.merging.unfinished.is_none(), d.app.tabs.iter().any(|t| t.merge().is_some())), (true, false));
     assert_eq!(git(&d.home, &["log", "-1", "--format=%s %P"]).split_whitespace().count(), 5, "a merge has two parents");
     assert_eq!(git(&d.home, &["status", "--porcelain"]), "");
     assert!(d.home.join("src/new.rs").exists(), "what had no conflict came along");
@@ -950,7 +953,7 @@ fn conflicts_are_resolved_with_the_mouse_alone() {
     d.button("Save the Result");
     assert_eq!(d.on_disk("src/tree.rs"), OURS.replace("plant(33)", "plant(30)"));
     d.button("Finish the Merge");
-    assert!(d.app.unfinished.is_none() && d.note().contains("Merged"), "{}", d.note());
+    assert!(d.app.merging.unfinished.is_none() && d.note().contains("Merged"), "{}", d.note());
 }
 
 #[test]
@@ -1000,13 +1003,13 @@ fn a_merge_can_be_cancelled_and_everything_is_as_before() {
     d.app.run(Cmd::CancelMerge);
     assert!(d.asked().contains("Cancel merging agent/a?") && d.asked().contains("copies of the 1 file"), "{}", d.asked());
     d.keys("Enter");
-    assert!(d.app.unfinished.is_some(), "a quick Enter goes on merging");
+    assert!(d.app.merging.unfinished.is_some(), "a quick Enter goes on merging");
     d.app.run(Cmd::CancelMerge);
     d.keys("Left Enter");
-    assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.unfinished.is_none()), (before, true));
+    assert_eq!((git(&d.home, &["rev-parse", "HEAD"]), d.app.merging.unfinished.is_none()), (before, true));
     assert_eq!((d.on_disk("notes.md"), d.on_disk("src/tree.rs")), ("ours\n".into(), OURS.into()));
     assert_eq!(d.on_disk("log.txt"), "loose\n", "work that had nothing to do with it stays");
-    assert_eq!(d.app.max, None, "the other windows are back");
+    assert_eq!(d.app.windows.max, None, "the other windows are back");
     assert!(!d.app.tabs.iter().any(|t| t.merge().is_some()));
     let kept = d.top.join("notes/rolled-back");
     assert_eq!(fs::read_dir(&kept).unwrap().count(), 1, "the resolved file was kept");
@@ -1031,7 +1034,7 @@ fn an_old_answer_does_not_lead_back_to_a_resolved_file() {
     d.app.press(Key::Enter.into());
     act(&mut d, vec![Event::Unfinished(None), Event::Status(Ok(before))]);
     assert_eq!((d.app.tab().unwrap().path.as_str(), d.merge().merge.open()), ("notes.md", 1));
-    let (during, merging) = (d.app.commit.status.clone(), d.app.unfinished.clone());
+    let (during, merging) = (d.app.commit.status.clone(), d.app.merging.unfinished.clone());
     d.app.press(Press::parse("Y").unwrap());
     d.app.press(Key::Enter.into());
     act(&mut d, vec![Event::Unfinished(merging), Event::Status(Ok(during))]);
@@ -1064,7 +1067,7 @@ fn a_merge_started_elsewhere_is_picked_up_and_handwork_is_kept() {
     let copy = fs::read_dir(&kept).unwrap().next().unwrap().unwrap().path().join("src/tree.rs");
     assert_eq!(fs::read_to_string(copy).unwrap(), by_hand);
     d.keys("Enter");
-    assert!(d.app.unfinished.is_none());
+    assert!(d.app.merging.unfinished.is_none());
 }
 
 #[test]
@@ -1103,13 +1106,13 @@ fn deleted_and_binary_files_are_kept_or_taken_whole() {
     assert_eq!(d.on_disk("README.md"), "# Trees and more\n");
     assert_eq!(fs::read(d.home.join("picture")).unwrap(), [0, 1, 2]);
     d.button("Finish the Merge");
-    assert!(d.app.unfinished.is_none(), "{}", d.asked());
+    assert!(d.app.merging.unfinished.is_none(), "{}", d.asked());
 }
 
 #[test]
 fn a_narrow_window_shows_both_versions_below_each_other() {
     let mut d = Desk::torn();
-    d.app.size = (80, 30);
+    d.app.windows.size = (80, 30);
     d.start_merge();
     let s = d.screen();
     let at = |t: &str| s.lines().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} is missing\n{s}"));
@@ -1121,7 +1124,7 @@ fn a_narrow_window_shows_both_versions_below_each_other() {
     let s = d.screen();
     assert!(s.contains("✓ Taken: agent/a · theirs"), "{s}");
     d.keys("U");
-    d.app.size = (200, 50);
+    d.app.windows.size = (200, 50);
     d.screen();
     assert!(d.merge().narrow, "one column stays when the user asked for it");
     d.keys("U");
@@ -1187,7 +1190,7 @@ fn commit_one_change_out_of_two() {
     assert_eq!(git(&d.home, &["show", "--format=%s", "--numstat"]), "Plant seven\n\n1\t1\tsrc/tree.rs\n");
     assert!(git(&d.home, &["show", "HEAD:src/tree.rs"]).contains("plant(7)"));
     assert!(fs::read_to_string(d.home.join("src/tree.rs")).unwrap().contains("plant(9)"), "the other change is still in the folder");
-    assert_eq!(d.app.commit_at(0).unwrap().subject, "Plant seven", "the log shows it at once");
+    assert_eq!(d.app.log.commit_at(0).unwrap().subject, "Plant seven", "the log shows it at once");
 }
 
 #[test]
@@ -1198,8 +1201,8 @@ fn your_own_commit_comes_first_when_an_agent_commits_in_the_same_second() {
     assert!(command(&d.agent("a")).args(amend).env("GIT_COMMITTER_DATE", same).status().unwrap().success());
     assert_eq!(git(&d.home, &["show", "-s", "--format=%ct", "main"]), git(&d.home, &["show", "-s", "--format=%ct", "agent/a"]));
     d.look();
-    assert_eq!(d.app.commit_at(0).unwrap().subject, "Add a log");
-    assert_eq!(d.app.commit_at(1).unwrap().subject, "Plant more");
+    assert_eq!(d.app.log.commit_at(0).unwrap().subject, "Add a log");
+    assert_eq!(d.app.log.commit_at(1).unwrap().subject, "Plant more");
 }
 
 /// With this setting, which is usual on Windows, files on disk have other line endings than in Git.
@@ -1298,10 +1301,10 @@ fn find_in_files_and_in_history() {
     d.keys("Enter");
     assert_eq!(d.app.log.graph.len(), 1);
     assert!(d.screen().contains("Text: plant more"));
-    let id = d.app.selected_commit().unwrap().id.to_string();
+    let id = d.app.log.selected_commit().unwrap().id.to_string();
     d.app.run(Cmd::FilterClear);
     assert_eq!(
-        (d.app.log.graph.len(), d.app.selected_commit().unwrap().id.to_string()),
+        (d.app.log.graph.len(), d.app.log.selected_commit().unwrap().id.to_string()),
         (all, id.clone()),
         "the same commit stays selected"
     );
@@ -1317,7 +1320,7 @@ fn find_in_files_and_in_history() {
     d.app.run(Cmd::FilterClear);
     d.keys("Home");
     d.write("start");
-    assert_eq!(d.app.selected_commit().unwrap().subject, "Start");
+    assert_eq!(d.app.log.selected_commit().unwrap().subject, "Start");
 }
 
 // ---- Finding the way in code -------------------------------------------------------------------------------------------
@@ -1686,7 +1689,7 @@ fn long_lines() -> Desk {
     git(&far, &["reset", "-q", "--hard"]);
     fs::remove_dir_all(d.top.join("notes")).unwrap();
     let mut d = Desk::open(&d.top, &far, true);
-    d.app.size = (160, 40);
+    d.app.windows.size = (160, 40);
     d.app.go(Pane::Log);
     d
 }
@@ -1694,7 +1697,7 @@ fn long_lines() -> Desk {
 #[test]
 fn long_lines_in_the_log_can_be_followed_with_keys() {
     let mut d = long_lines();
-    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    let here = |d: &Desk| d.app.log.selected_commit().unwrap().subject.clone();
     assert_eq!((d.app.log.graph.len(), here(&d).as_str()), (53, "Merge the map"));
     assert!(d.screen().contains("↓ Draw a map · Sam"), "the bottom line says where the arrow leads");
     d.keys("Shift+Right");
@@ -1733,7 +1736,7 @@ fn long_lines_in_the_log_can_be_followed_with_keys() {
 #[test]
 fn long_lines_in_the_log_can_be_followed_with_a_click() {
     let mut d = long_lines();
-    let here = |d: &Desk| d.app.selected_commit().unwrap().subject.clone();
+    let here = |d: &Desk| d.app.log.selected_commit().unwrap().subject.clone();
     let s = d.screen();
     assert!(s.contains('↓') && !s.contains('↑'), "{s}");
     let branch = d.app.log.graph.len() - 2;
@@ -1758,7 +1761,7 @@ fn from_a_commit_to_its_differences_with_enter_alone() {
     d.write("Plant more");
     d.keys("Enter");
     assert_eq!(d.app.focus, Pane::Files);
-    assert_eq!(d.app.file_rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["src", "new.rs", "tree.rs"]);
+    assert_eq!(d.app.log.file_rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["src", "new.rs", "tree.rs"]);
     d.keys("Down Enter");
     assert!(d.app.tab().unwrap().title.starts_with("tree.rs ("));
     d.keys("F7");
@@ -2099,11 +2102,11 @@ fn random_edits_in_a_comparison(part: u64) {
     let mut d = Desk::beds();
     let endings = if part.is_multiple_of(2) { "\n" } else { "\r\n" };
     for round in 0..5 {
-        d.app.size = (next(180) as u16 + 20, next(40) as u16 + 10);
+        d.app.windows.size = (next(180) as u16 + 20, next(40) as u16 + 10);
         for step in 0..160 {
             if next(5) == 0 {
                 let m = [Mouse::Press, Mouse::Press, Mouse::Press, Mouse::Drag, Mouse::Release, Mouse::Wheel(3), Mouse::Wheel(-3)][next(7)];
-                let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                let (x, y) = (next(d.app.windows.size.0 as usize) as u16, next(d.app.windows.size.1 as usize) as u16);
                 d.app.mouse(m, x, y, next(5) == 0);
                 d.settle()
             } else {
@@ -2245,7 +2248,7 @@ fn random_keys(part: u64, trust: bool) {
     let refs = git(&d.home, &["for-each-ref"]);
     'all: for _ in 0..12 {
         let (w, h) = if next(3) == 0 { (45, 16) } else { (240, 70) };
-        d.app.size = (next(w) as u16 + 1, next(h) as u16 + 1);
+        d.app.windows.size = (next(w) as u16 + 1, next(h) as u16 + 1);
         for _ in 0..350 {
             let key = if next(3) == 0 { Key::Char(chars[next(chars.len())]) } else { keys[next(keys.len())] };
             let p = Press { key, ctrl: next(7) == 0, alt: next(12) == 0, shift: next(6) == 0 };
@@ -2266,7 +2269,7 @@ fn random_keys(part: u64, trust: bool) {
                     Mouse::Wheel(by),
                     Mouse::Sideways(by),
                 ][next(10)];
-                let (x, y) = (next(d.app.size.0 as usize + 2) as u16, next(d.app.size.1 as usize + 2) as u16);
+                let (x, y) = (next(d.app.windows.size.0 as usize + 2) as u16, next(d.app.windows.size.1 as usize + 2) as u16);
                 d.app.mouse(m, x, y, p.shift);
                 d.settle()
             } else {
@@ -2346,12 +2349,12 @@ fn random_keys_in_a_merge(part: u64) {
     for _ in 0..3 {
         let mut d = Desk::torn();
         d.start_merge();
-        d.app.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
+        d.app.windows.size = [(200, 50), (100, 30), (60, 20), (24, 9)][next(4)];
         for _ in 0..250 {
             match next(5) {
                 0 => {
                     let m = [Mouse::Press, Mouse::Press, Mouse::Release, Mouse::Menu, Mouse::Wheel(3), Mouse::Wheel(-3)][next(6)];
-                    let (x, y) = (next(d.app.size.0 as usize) as u16, next(d.app.size.1 as usize) as u16);
+                    let (x, y) = (next(d.app.windows.size.0 as usize) as u16, next(d.app.windows.size.1 as usize) as u16);
                     d.app.mouse(m, x, y, false);
                     d.settle()
                 }
@@ -2421,7 +2424,7 @@ fn a_filtered_log_opens_at_once_and_keeps_its_place() {
     d.keys("Ctrl+F");
     d.write("Water");
     d.keys("Enter Down Down Down");
-    let here = |d: &Desk| d.app.selected_commit().map(|c| c.subject.clone());
+    let here = |d: &Desk| d.app.log.selected_commit().map(|c| c.subject.clone());
     assert_eq!((here(&d).as_deref(), d.app.log.graph.len()), (Some("Water 5"), 8), "{} {}", d.note(), d.asked());
     // An agent commits, once something that fits and once something that doesn't.
     for (n, more) in [("Water 9", 9), ("Weed", 9)] {
@@ -2468,7 +2471,7 @@ fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
     let d = Desk::new();
     let repo = Repo::open(&d.home).unwrap();
     let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
-    app.size = (200, 56);
+    app.windows.size = (200, 56);
     let (tx, rx) = channel();
     let broken = std::sync::Arc::new(Mutex::new(HashSet::new()));
     let seen = broken.clone();
@@ -2492,7 +2495,7 @@ fn a_job_that_breaks_off_is_answered_and_the_next_one_works() {
         all && log && a.review.works.len() == 3 && a.review.problem.is_none() && a.tasks.is_empty()
     };
     // Only then is the review asked for more than once.
-    app.left = Some(Left::Review);
+    app.windows.left = Some(Left::Review);
     let mut looked = false;
     // Everything is asked for again and again, as a person would.
     while !whole(&app) {
@@ -2522,7 +2525,7 @@ fn threads_deliver_everything_and_stop_when_asked() {
     let d = Desk::new();
     let repo = Repo::open(&d.home).unwrap();
     let mut app = start(&d.home, Some(repo.clone()), &d.top.join("notes"));
-    app.size = (200, 56);
+    app.windows.size = (200, 56);
     let (tx, rx) = channel();
     let runner = Runner::new(d.home.clone(), Some(repo), app.grammars.clone(), app.toolbox.clone(), move |e| drop(tx.send(e)));
     let started = Instant::now();

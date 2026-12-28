@@ -32,12 +32,12 @@ Free Macs are rare on GitHub, so the Mac of `test` also builds and tries the hel
 
 ## A release
 
-Pushing a tag such as `v0.8.7` starts [`release.yml`](../../.github/workflows/release.yml).
+Pushing a tag such as `v0.9.0` starts [`release.yml`](../../.github/workflows/release.yml).
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 28, "wrappingWidth": 320}}}%%
 flowchart TB
-    tag["Tag v0.8.7"]
+    tag["Tag v0.9.0"]
     ready["<b>ready</b><br/>tag, Cargo.toml and CHANGELOG.md agree"]
     package["<b>package.yml</b><br/>package.sh for each of 6 systems,<br/>then install, update and remove them"]
     publish["<b>publish</b><br/>checksums, proof of origin,<br/>gh release create"]
@@ -96,7 +96,7 @@ The list of the languages' own tools, `tools.json`, comes from `scripts/tools.py
 |---|---|---|
 | Hexcomb's version | `Cargo.toml` at the top, in the dependencies between our crates, the tag, `CHANGELOG.md` | `ready` in `release.yml`, and Cargo |
 | Grammars | `VERSION` in `hexcomb-code/src/grammars.rs`, the address in `grammars.json`, the tag | A test, and `release-grammars.yml` |
-| Reader | `VERSION` in `hexcomb-tables/src/lib.rs`, the address in `reader.json`, `Pack::file` in `hexcomb-text`, the tag | A test, and `release-grammars.yml` |
+| Reader | `VERSION` in `hexcomb-tables/src/lib.rs`, the address in `reader.json`, the tag | A test, and `release-grammars.yml` |
 | The order of the crates | `scripts/publish-crates.sh` | A test in `rules.rs` |
 
 ## Trying it on one computer

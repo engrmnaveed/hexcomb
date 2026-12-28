@@ -216,7 +216,12 @@ impl Buffer {
         if !self.typing || self.selection().is_some() || c == ' ' {
             self.new_group();
         }
-        let (a, b) = self.selection().unwrap_or((self.caret, self.caret));
+        let (mut a, b) = self.selection().unwrap_or((self.caret, self.caret));
+        // What closes a block belongs one level further out than what is in it.
+        let before = &self.lines[a.line][..a.at];
+        if matches!(c, '}' | ')' | ']') && a == b && !before.is_empty() && before.trim_matches([' ', '\t']).is_empty() {
+            a.at = before.strip_suffix(self.indent()).map_or(a.at, str::len)
+        }
         self.change(a, b, c.encode_utf8(&mut [0; 4]));
         self.typing = true;
     }
@@ -637,6 +642,27 @@ mod tests {
         assert_eq!(b.text(), "// \u{a0}one\n//   two\n// \u{3000}\u{3000}three");
         b.toggle_comment("//");
         assert_eq!(b.text(), "\u{a0}one\n  two\n\u{3000}\u{3000}three");
+    }
+
+    #[test]
+    fn what_closes_a_block_goes_one_level_out() {
+        let typed = |start: &str, keys: &str| {
+            let mut b = Buffer::new(start);
+            b.go(Move::Bottom, false);
+            keys.chars().for_each(|c| if c == '\n' { b.new_line() } else { b.type_char(c) });
+            b
+        };
+        let mut b = typed("", "fn a() {\nif x {\ny()\n}\n}");
+        assert_eq!(b.text(), "fn a() {\n    if x {\n        y()\n    }\n}");
+        b.undo();
+        assert_eq!(b.text(), "fn a() {\n    if x {\n        y()\n    }\n    ", "it is one step with the bracket");
+        assert_eq!(typed("if a\n\tb {", "\nc\n}").text(), "if a\n\tb {\n\t\tc\n\t}");
+        assert_eq!(typed("  a: [", "\n1\n]").text(), "  a: [\n    1\n  ]");
+        // Behind something else, or at the start of a line, it stays where it is typed.
+        assert_eq!(
+            (typed("    x", "}").text(), typed("", "}").text(), typed("  a\n ", "}").text()),
+            ("    x}".into(), "}".into(), "  a\n }".into())
+        );
     }
 
     #[test]

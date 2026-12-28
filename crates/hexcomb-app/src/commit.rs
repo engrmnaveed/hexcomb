@@ -55,12 +55,17 @@ impl App {
         if s == self.commit.status {
             return;
         }
+        // Files that came or went belong into the lists of all files, or out of them.
+        let some = |all: &[Status]| -> Vec<(String, Kind)> {
+            all.iter().filter(|s| s.kind != Kind::Changed).map(|s| (s.path.clone(), s.kind)).collect()
+        };
+        self.names_old |= some(&s) != some(&self.commit.status);
         let was = self.commit.rows.get(self.commit.list.sel).filter(|r| r.leaf).map(|r| self.commit.status[r.files[0]].path.clone());
         self.commit.rows = tree(s.iter().map(|s| s.path.as_str()));
         self.commit.status = s;
         let at = was.and_then(|w| self.commit.rows.iter().position(|r| r.leaf && self.commit.status[r.files[0]].path == w));
         self.commit.list.sel = at.unwrap_or(self.commit.list.sel).min(self.commit.rows.len().saturating_sub(1));
-        self.colours = self.commit.status.iter().map(|s| (s.path.clone(), s.kind)).collect();
+        self.project.colours = self.commit.status.iter().map(|s| (s.path.clone(), s.kind)).collect();
         let again: Vec<FileChange> = self
             .tabs
             .iter()
@@ -159,7 +164,7 @@ impl App {
         self.commit.amend = !self.commit.amend;
         if self.commit.amend
             && self.commit.message.text().trim().is_empty()
-            && let Some(c) = self.head_commit()
+            && let Some(c) = self.log.head_commit()
         {
             self.commit.message = Buffer::new(&if c.body.is_empty() { c.subject.clone() } else { format!("{}\n\n{}", c.subject, c.body) })
         }
@@ -179,7 +184,7 @@ impl App {
             self.commit.spot = Spot::Text;
             return self.say("Write a message first");
         }
-        if !amend && self.unfinished.is_none() && !self.commit.status.iter().any(|s| s.staged) {
+        if !amend && self.merging.unfinished.is_none() && !self.commit.status.iter().any(|s| s.staged) {
             return self.say("Tick at least one file first, with Space");
         }
         let push = if push {
@@ -198,7 +203,7 @@ impl App {
 
     pub(crate) fn roll_back(&mut self) {
         let files: Vec<Status> = match self.commit.rows.get(self.commit.list.sel) {
-            Some(r) if self.left == Some(crate::Left::Commit) => r.files.iter().map(|f| self.commit.status[*f].clone()).collect(),
+            Some(r) if self.windows.left == Some(crate::Left::Commit) => r.files.iter().map(|f| self.commit.status[*f].clone()).collect(),
             _ => return self.say("Choose files in the Commit window first"),
         };
         if files.is_empty() {
@@ -207,7 +212,7 @@ impl App {
         if files.iter().any(|s| s.kind == Kind::Conflict) {
             return self.say("Resolve the conflicts first, or cancel the merge");
         }
-        let Some(keep) = self.safe_place() else {
+        let Some(keep) = self.safe_place("rolled-back") else {
             return self.say("There is no place to keep safety copies, so nothing was rolled back");
         };
         let (mut tracked, mut new) = (vec![], vec![]);
@@ -228,8 +233,7 @@ impl App {
 
     pub(crate) fn push(&mut self) {
         let Some(branch) = self.log.head.branch.clone() else { return self.say("No branch is checked out, so there is nothing to push") };
-        let t = self.tracking.iter().find(|t| t.branch == branch);
-        let body = match t {
+        let body = match self.log.track(&branch) {
             Some(t) if t.ahead == 0 => return self.say(format!("{} already has everything", t.upstream)),
             Some(t) if t.behind > 0 => {
                 return self.say(format!("{} has {} you don't have. Update first", t.upstream, count(t.behind as usize, "commit")));

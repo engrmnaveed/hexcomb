@@ -106,7 +106,7 @@ fn the_log_is_filtered_by_person_time_and_branch() {
     put(&d.home, "log.txt", "two\n");
     git(&d.home, &["commit", "-qam", "Long ago", "--author", "Zoe Old <zoe@example.com>", "--date", "2001-01-01T12:00:00"]);
     d.look();
-    let shown = |d: &Desk| (0..d.app.log.graph.len()).map(|i| d.app.commit_at(i).unwrap().subject.clone()).collect::<Vec<_>>();
+    let shown = |d: &Desk| (0..d.app.log.graph.len()).map(|i| d.app.log.commit_at(i).unwrap().subject.clone()).collect::<Vec<_>>();
     let all = shown(&d);
     d.app.run(Cmd::FilterUser);
     d.write("zoe");
@@ -136,7 +136,7 @@ fn a_commit_can_be_read_copied_and_left_again() {
     let mut d = Desk::new();
     d.app.go(Pane::Log);
     d.keys("End");
-    assert_eq!(d.app.selected_commit().unwrap().subject, "Start");
+    assert_eq!(d.app.log.selected_commit().unwrap().subject, "Start");
     d.app.run(Cmd::CopyId);
     let id = head(&d.home, ":/Start");
     assert!(matches!(d.app.effects.last(), Some(Effect::Copy(t)) if *t == id));
@@ -147,14 +147,14 @@ fn a_commit_can_be_read_copied_and_left_again() {
     assert_eq!(d.app.focus, Pane::Details);
     d.app.run(Cmd::CurrentBranch);
     d.settle();
-    assert_eq!((d.app.focus, d.app.selected_commit().unwrap().id.to_string()), (Pane::Log, head(&d.home, "main")));
+    assert_eq!((d.app.focus, d.app.log.selected_commit().unwrap().id.to_string()), (Pane::Log, head(&d.home, "main")));
 }
 
 /// Chooses a branch in the list beside the log.
 fn choose_branch(d: &mut Desk, name: &str) {
     d.app.go(Pane::Branches);
     let at = |r: &BranchRow| matches!(r, BranchRow::Branch(b) if d.app.log.refs[*b].name == name);
-    d.app.branch_list.sel = d.app.branch_rows.iter().position(at).unwrap();
+    d.app.log.branch_list.sel = d.app.log.branch_rows.iter().position(at).unwrap();
 }
 
 #[test]

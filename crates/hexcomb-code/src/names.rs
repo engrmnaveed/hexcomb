@@ -1,5 +1,10 @@
 //! What a name in a file refers to, as far as that file can tell.
-use crate::{Item, parse, read, role, walk};
+use crate::{
+    Import, Item,
+    habits::habits,
+    imports::{brings_in, imports},
+    parse, read, role, walk,
+};
 use hexcomb_text::Language;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, ops::Range};
@@ -29,18 +34,6 @@ impl Form {
     pub fn member(self) -> bool {
         matches!(self, Form::Member | Form::MemberCall)
     }
-}
-
-/// Where a name was brought in from, as in `use std::fs` or `import { a } from "./b"`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Import {
-    /// The path as it was written, for showing.
-    pub says: String,
-    pub path: Vec<String>,
-    /// How many folders up it starts, if it starts from this file. 1 is the file's own folder.
-    pub up: usize,
-    /// The name it has where it comes from. Empty stands for the whole thing.
-    pub name: String,
 }
 
 /// Something that only a part of the file can see: a parameter, or a variable in a function.
@@ -244,21 +237,6 @@ fn name_of(i: &Item) -> Option<String> {
     if holds(i) { Some(i.name.rsplit([' ', ':']).next()?.split('<').next()?.to_string()) } else { i.owner.clone() }
 }
 
-pub(crate) fn brings_in(k: &str) -> bool {
-    matches!(
-        k,
-        "import_statement"
-            | "import_from_statement"
-            | "use_declaration"
-            | "import_declaration"
-            | "import_spec"
-            | "import_header"
-            | "library_import"
-            | "using_directive"
-            | "namespace_use_declaration"
-    )
-}
-
 fn is_path(n: Node, text: &str) -> bool {
     text[..n.start_byte()].trim_end().ends_with("::")
 }
@@ -273,8 +251,7 @@ pub(crate) fn form(n: Node, text: &str, language: Language) -> (Form, Vec<String
     let call = after.starts_with('(') || after.starts_with("::<") || n.kind() == "word";
     let mark = |b: &str| -> Option<usize> {
         let b = if language == Language::Php { b.strip_suffix('$').unwrap_or(b) } else { b };
-        // Elsewhere, an arrow stands before a result.
-        let arrows = matches!(language, Language::C | Language::Cpp | Language::Php);
+        let arrows = habits(language).arrows;
         let all = if arrows { &["?->", "->", "::", "."][..] } else { &["::", "?.", "!.", "."] };
         all.iter().find(|m| b.ends_with(**m)).map(|m| b.len() - m.len())
     };
@@ -474,7 +451,7 @@ fn encloses(k: &str, language: Language, whole: bool) -> bool {
                 | "generator_expression"
         );
     }
-    let function = crate::read::runs(k)
+    let function = crate::items::runs(k)
         || matches!(
             k,
             "function_signature_item"
@@ -588,7 +565,7 @@ fn declared_by<'a>(n: Node<'a>, text: &str, language: Language) -> Option<(Node<
     }
     // A function's own name can be seen around it, not only in it. The same goes for what `guard let` finds.
     let own = (role(at, by) == "name" || language == Language::Kotlin)
-        && (crate::read::runs(k) || matches!(k, "class_declaration" | "class_definition" | "struct_item" | "enum_item"));
+        && (crate::items::runs(k) || matches!(k, "class_declaration" | "class_definition" | "struct_item" | "enum_item"));
     // In Dart, what `catch` finds is used in the block after it.
     let after = k == "guard_statement" || k == "catch_clause" && language == Language::Dart;
     let mut s = if own || after { by.parent()? } else { by };
@@ -614,7 +591,7 @@ fn is_body(k: &str, language: Language) -> bool {
 
 /// The part of the file that can see what is declared here, if this isn't the whole file or a type.
 pub(crate) fn declared_scope(n: Node, text: &str, language: Language) -> Option<Range<usize>> {
-    if matches!(language, Language::Php | Language::Shell) {
+    if habits(language).first_use {
         let variable = n.kind() == "variable_name" || n.parent().is_some_and(|p| p.kind() == "variable_name");
         return (variable && language == Language::Php).then(|| n.byte_range());
     }
@@ -630,7 +607,7 @@ fn defines_function(n: Node) -> bool {
 
 /// Finds where a name used here is declared, if only a part of the file can see it.
 fn local(root: Node, n: Node, text: &str, language: Language) -> Option<Local> {
-    if matches!(language, Language::Php | Language::Shell) {
+    if habits(language).first_use {
         return first_use(root, n, text, language);
     }
     seen_from(n, &declarations(root, &text[n.byte_range()], text, language), text, language)
@@ -656,7 +633,7 @@ fn seen_from(n: Node, all: &[Declaration], text: &str, language: Language) -> Op
     for &(x, by, scope) in all.iter().filter(|d| d.2.byte_range().contains(&n.start_byte())) {
         // `let x = x + 1` uses the older `x`.
         let early = x.start_byte() > n.start_byte()
-            || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::read::runs(by.kind()) && is_value(by, n);
+            || x.id() != n.id() && by.byte_range().contains(&n.start_byte()) && !crate::items::runs(by.kind()) && is_value(by, n);
         // The smallest scope wins, then what was declared last before this place.
         let rank = |s: Node, early: bool| (usize::from(early), s.byte_range().len());
         if best.is_none_or(|b| {
@@ -749,7 +726,7 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
     let mut out = vec![];
     let Some(tree) = parse(text, language) else { return out };
     let root = tree.root_node();
-    let first = matches!(language, Language::Php | Language::Shell);
+    let first = habits(language).first_use;
     let all = if first { vec![] } else { declarations(root, &l.spot.name, text, language) };
     // In PHP and shell scripts, the answer is the same for all uses in one function.
     let mut firsts: HashMap<usize, Option<Local>> = HashMap::new();
@@ -774,232 +751,4 @@ pub fn uses_inside(text: &str, language: Language, l: &Local) -> Vec<Spot> {
         true
     });
     out
-}
-
-// ---- Names from other files --------------------------------------------------------------------------------------------
-
-/// The name something has here, and where it comes from.
-pub(crate) fn imports(root: Node, text: &str, language: Language) -> Vec<(String, Import)> {
-    let mut out = vec![];
-    let t = |n: Node| text[n.byte_range()].to_string();
-    let field = |n: Node, f: &str| n.child_by_field_name(f).map(t);
-    walk(root, &mut |n| {
-        match n.kind() {
-            "import_statement" if language == Language::Python => {
-                let mut c = n.walk();
-                for x in n.children_by_field_name("name", &mut c) {
-                    let (whole, here) = match x.child_by_field_name("alias") {
-                        Some(a) => (field(x, "name").unwrap_or_default(), t(a)),
-                        // `import a.b` brings in `a`, and `a.b.c` then spells out the rest.
-                        None => (t(x).split('.').next().unwrap_or("").to_string(), t(x).split('.').next().unwrap_or("").to_string()),
-                    };
-                    out.push((
-                        here,
-                        Import { says: whole.clone(), path: whole.split('.').map(String::from).collect(), up: 0, name: String::new() },
-                    ))
-                }
-                false
-            }
-            "import_statement" => {
-                let Some(from) = field(n, "source") else { return false };
-                let (path, up, says) = script_path(&from);
-                walk(n, &mut |x| {
-                    let import = |name: String| Import { says: says.clone(), path: path.clone(), up, name };
-                    match x.kind() {
-                        "import_specifier" => {
-                            let name = field(x, "name").unwrap_or_default();
-                            out.push((field(x, "alias").unwrap_or(name.clone()), import(name)));
-                            return false;
-                        }
-                        "namespace_import" => out.extend(x.named_child(0).map(|a| (t(a), import(String::new())))),
-                        "identifier" if x.parent().is_some_and(|p| p.kind() == "import_clause") => {
-                            out.push((t(x), import("default".into())))
-                        }
-                        _ => {}
-                    }
-                    true
-                });
-                false
-            }
-            "variable_declarator" if matches!(language, Language::JavaScript | Language::TypeScript | Language::Tsx) => {
-                if let (Some(name), Some(v)) = (n.child_by_field_name("name"), field(n, "value"))
-                    && let Some(from) = v.strip_prefix("require(").and_then(|v| v.strip_suffix(')'))
-                {
-                    let (path, up, says) = script_path(from);
-                    walk(name, &mut |x| {
-                        let whole = x.kind() == "identifier" && x.id() == name.id();
-                        if whole || x.kind() == "shorthand_property_identifier_pattern" {
-                            let name = if whole { String::new() } else { t(x) };
-                            out.push((t(x), Import { says: says.clone(), path: path.clone(), up, name }))
-                        }
-                        true
-                    })
-                }
-                true
-            }
-            "import_from_statement" => {
-                let from = field(n, "module_name").unwrap_or_default();
-                let up = from.len() - from.trim_start_matches('.').len();
-                let path: Vec<String> = from.trim_start_matches('.').split('.').filter(|p| !p.is_empty()).map(String::from).collect();
-                let mut c = n.walk();
-                for x in n.children_by_field_name("name", &mut c) {
-                    let name = field(x, "name").unwrap_or_else(|| t(x));
-                    let here = field(x, "alias").unwrap_or(name.clone());
-                    out.push((here, Import { says: from.clone(), path: path.clone(), up, name }))
-                }
-                false
-            }
-            "use_declaration" if language == Language::Rust => {
-                if let Some(a) = n.child_by_field_name("argument") {
-                    rust_use(a, &[], 0, text, &mut out)
-                }
-                false
-            }
-            "import_spec" => {
-                let says = field(n, "path").unwrap_or_default().trim_matches(['"', '`']).to_string();
-                let path: Vec<String> = says.split('/').map(String::from).collect();
-                // The last part may be a version, as in `chi/v5`.
-                let version = |p: &str| p.len() > 1 && p.starts_with('v') && p[1..].bytes().all(|b| b.is_ascii_digit());
-                let last = path.iter().rev().find(|p| !version(p)).cloned().unwrap_or_default();
-                out.push((field(n, "name").unwrap_or(last), Import { says, path, up: 0, name: String::new() }));
-                false
-            }
-            "import_declaration" if language == Language::Java => {
-                if let Some(x) = n.named_child(0) {
-                    let says = t(x);
-                    let mut path: Vec<String> = says.split('.').map(String::from).collect();
-                    let name = path.pop().unwrap_or_default();
-                    let whole = Import { says, path, up: 0, name: name.clone() };
-                    out.push((name, whole))
-                }
-                false
-            }
-            "import_declaration" if language == Language::Scala => {
-                let mut c = n.walk();
-                let path: Vec<String> = n.children_by_field_name("path", &mut c).filter(|x| x.is_named()).map(t).collect();
-                let mut c = n.walk();
-                let last = n.named_children(&mut c).last();
-                match last.map(|x| x.kind()) {
-                    Some("namespace_selectors") => walk(last.unwrap(), &mut |x| {
-                        let (name, here) = match x.kind() {
-                            "identifier" => (t(x), t(x)),
-                            "arrow_renamed_identifier" | "as_renamed_identifier" => {
-                                (field(x, "name").unwrap_or_default(), field(x, "alias").unwrap_or_default())
-                            }
-                            _ => return true,
-                        };
-                        out.push((here, Import { says: format!("{}.{name}", path.join(".")), path: path.clone(), up: 0, name }));
-                        false
-                    }),
-                    Some("identifier") => {
-                        let mut path = path;
-                        let says = path.join(".");
-                        let name = path.pop().unwrap_or_default();
-                        out.push((name.clone(), Import { says, path, up: 0, name }))
-                    }
-                    _ => {}
-                }
-                false
-            }
-            "import_specification" => {
-                if let (Some(says), Some(here)) = (field(n, "uri"), field(n, "alias")) {
-                    let says = says.trim_matches(['\'', '"']).to_string();
-                    let inside = says.split_once(':').is_none();
-                    let path = says.rsplit(':').next().unwrap_or("").trim_end_matches(".dart").split('/').map(String::from);
-                    let up = usize::from(inside) + says.matches("../").count();
-                    let path = path.filter(|p| !matches!(p.as_str(), "." | "..")).collect();
-                    out.push((here, Import { says, path, up, name: String::new() }))
-                }
-                false
-            }
-            "import_header" => {
-                let mut c = n.walk();
-                let parts: Vec<Node> = n.named_children(&mut c).collect();
-                let whole = parts.iter().find(|x| x.kind() == "identifier");
-                if let Some(whole) = whole.filter(|_| !parts.iter().any(|x| x.kind() == "wildcard_import")) {
-                    let says = t(*whole);
-                    let mut path: Vec<String> = says.split('.').map(|p| p.trim().to_string()).collect();
-                    let name = path.pop().unwrap_or_default();
-                    let alias = parts.iter().find(|x| x.kind() == "import_alias").and_then(|x| x.named_child(0));
-                    out.push((alias.map_or(name.clone(), t), Import { says, path, up: 0, name }))
-                }
-                false
-            }
-            "namespace_use_declaration" => {
-                let mut c = n.walk();
-                let group: String = n.named_children(&mut c).filter(|x| x.kind() == "namespace_name").map(|x| t(x) + "\\").collect();
-                walk(n, &mut |x| {
-                    if x.kind() != "namespace_use_clause" {
-                        return true;
-                    }
-                    let alias = field(x, "alias");
-                    let says = group.clone() + &x.named_child(0).map(t).unwrap_or_default();
-                    let mut path: Vec<String> = says.trim_start_matches('\\').split('\\').map(String::from).collect();
-                    let name = path.pop().unwrap_or_default();
-                    out.push((alias.unwrap_or(name.clone()), Import { says, path, up: 0, name }));
-                    false
-                });
-                false
-            }
-            // Imports stand at the top, or in functions in a few languages. Deep expressions never hold one.
-            _ => n.is_named(),
-        }
-    });
-    out
-}
-
-fn script_path(quoted: &str) -> (Vec<String>, usize, String) {
-    let says = quoted.trim_matches(['"', '\'', '`']).to_string();
-    let mut up = usize::from(says.starts_with('.'));
-    let mut path = vec![];
-    for p in says.split('/') {
-        match p {
-            "." | "" => {}
-            ".." => up += 1,
-            p => path.push(p.to_string()),
-        }
-    }
-    // Files are often named with the ending they will have later.
-    if let Some(l) = path.last_mut()
-        && let Some((stem, end)) = l.rsplit_once('.')
-        && ["js", "ts", "jsx", "tsx", "mjs", "cjs", "mts", "cts"].contains(&end)
-    {
-        *l = stem.to_string()
-    }
-    (path, up, says)
-}
-
-fn rust_use(n: Node, so_far: &[String], deep: usize, text: &str, out: &mut Vec<(String, Import)>) {
-    // Nobody writes this many braces inside each other, and without a limit they could end Hexcomb.
-    if deep > 100 {
-        return;
-    }
-    let parts = |n: Node| text[n.byte_range()].split("::").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect::<Vec<_>>();
-    let with = |more: Vec<String>| so_far.iter().cloned().chain(more).collect::<Vec<_>>();
-    let mut add = |mut path: Vec<String>, here: Option<String>| {
-        let says = path.join("::");
-        let name = path.pop().unwrap_or_default();
-        out.push((here.unwrap_or(name.clone()), Import { says, path, up: 0, name }))
-    };
-    match n.kind() {
-        "scoped_use_list" => {
-            let path = with(n.child_by_field_name("path").map(parts).unwrap_or_default());
-            if let Some(l) = n.child_by_field_name("list") {
-                rust_use(l, &path, deep + 1, text, out)
-            }
-        }
-        "use_list" => {
-            let mut c = n.walk();
-            for x in n.named_children(&mut c) {
-                rust_use(x, so_far, deep + 1, text, out)
-            }
-        }
-        "use_as_clause" => {
-            let here = n.child_by_field_name("alias").map(|a| text[a.byte_range()].to_string());
-            add(with(n.child_by_field_name("path").map(parts).unwrap_or_default()), here)
-        }
-        "self" => add(so_far.to_vec(), None),
-        "identifier" | "scoped_identifier" => add(with(parts(n)), None),
-        _ => {}
-    }
 }

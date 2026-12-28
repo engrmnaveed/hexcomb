@@ -44,7 +44,7 @@ The grammars that Hexcomb downloads by itself have releases of their own, such a
 3. Put the `grammars.json` from that release into `crates/hexcomb-app/`. It has the size and checksum of every file. Until it is there, Hexcomb downloads nothing.
 4. Release Hexcomb.
 
-**The reader** for databases and spreadsheets works the same way, with tags such as `reader-1` and 6 files. Its number is `VERSION` in `crates/hexcomb-tables/src/lib.rs`, and it also stands in `crates/hexcomb-app/reader.json` and in `Pack::file` in `crates/hexcomb-text/src/colours.rs`. A test checks that they agree. `scripts/reader.sh` builds it for one system.
+**The reader** for databases and spreadsheets works the same way, with tags such as `reader-1` and 6 files. Its number is `VERSION` in `crates/hexcomb-tables/src/lib.rs`, and it also stands in the address in `crates/hexcomb-app/reader.json`. A test checks that they agree. `scripts/reader.sh` builds it for one system.
 
 `scripts/grammars.sh` builds the grammars for one system. This tries them the way Hexcomb uses them:
 

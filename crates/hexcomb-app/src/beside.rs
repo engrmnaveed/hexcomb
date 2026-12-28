@@ -21,6 +21,16 @@ use std::{
 /// Nobody has pressed a key for this long when a question may come by itself.
 const QUIET: Duration = Duration::from_secs(2);
 
+/// What to open by itself once it is known who changed what. After that, only the user moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opens {
+    /// Nothing, but the user hears if agents have work waiting.
+    Waiting,
+    /// The first change of this folder to review. Hexcomb was opened for that.
+    FirstChange,
+    Nothing,
+}
+
 /// What waits for the user and for the agent in one folder. Other programs read this, so nothing in it may change its meaning.
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -245,9 +255,10 @@ impl App {
 
     /// Starts with what changed in this folder instead of the project. `who` is the program that the user came from.
     pub fn start_with_review(&mut self, who: Option<&str>) {
-        self.beside = true;
-        (self.left, self.last_left) = (Some(Left::Review), Left::Review);
-        (self.focus, self.show_git) = (Pane::Review, false);
+        self.opens = Opens::FirstChange;
+        self.windows.show_left(Left::Review);
+        self.windows.show_git = false;
+        self.focus = Pane::Review;
         if let Some(who) = who {
             let who = clean(who);
             self.say(format!("C writes a comment for {who}. You can send your comments from the chat"))
@@ -255,9 +266,6 @@ impl App {
     }
     /// Goes to the first change of this folder that nobody has looked at, once it is known what there is.
     pub(crate) fn begin_beside(&mut self) {
-        if !std::mem::take(&mut self.beside) {
-            return;
-        }
         let here = |w: &Work| w.folder.as_ref() == Some(&self.root);
         let Some(w) = self.review.works.iter().position(here) else { return };
         if self.work_todo(&self.review.works[w]).1 == 0 {
@@ -286,7 +294,7 @@ impl App {
         let silent = all.iter().find(|f| f.added && !f.allowed).map(|f| f.host);
         let without: Vec<Found> = all.into_iter().filter(|f| !f.added).collect();
         if !wanted {
-            self.ask_hosts = without.into_iter().filter(|f| !self.asked_hosts.iter().any(|a| a == f.host.name())).collect();
+            self.ask_hosts = without.into_iter().filter(|f| !self.settings.asked.iter().any(|a| a == f.host.name())).collect();
             return self.offer_hosts();
         }
         if there.is_empty() {
@@ -312,8 +320,8 @@ impl App {
     }
     fn ask_to_connect(&mut self, by_itself: bool) {
         let names = connect::names(&self.ask_hosts);
-        let new: Vec<String> = self.ask_hosts.iter().map(|f| f.host.name().into()).filter(|n| !self.asked_hosts.contains(n)).collect();
-        self.asked_hosts.extend(new);
+        let new: Vec<String> = self.ask_hosts.iter().map(|f| f.host.name().into()).filter(|n| !self.settings.asked.contains(n)).collect();
+        self.settings.asked.extend(new);
         self.keep_settings();
         let text = format!(
             "You have {names} on this computer, and Hexcomb can work right beside {}.\n\n{}\n\nIts plugin comes from Hexcomb's page on GitHub, for your user account only. You can remove it at any time. If you don't want it now, you'll find it under File later.",

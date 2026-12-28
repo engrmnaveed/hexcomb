@@ -317,6 +317,14 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
         Start::Review(who) => app.start_with_review(who.as_deref()),
     }
     let (tx, rx) = channel();
+    if let Some(s) = state_folder() {
+        // There may be a lot to finish or to remove, and nobody has to wait for that.
+        let sink = tx.clone();
+        thread::spawn(move || {
+            let _ = sink.send(Msg::Done(Answer::Recovered(hexcomb_app::moving::finish(&s))));
+            hexcomb_app::disk::forget_old_copies(&s)
+        });
+    }
     let sink = tx.clone();
     let runner = Runner::new(root, repo, app.grammars.clone(), app.toolbox.clone(), move |e| drop(sink.send(Msg::Done(e))));
     // If one key ends this thread, the next one starts it again. Without it, no key would do anything any more.
@@ -325,8 +333,8 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     let mut end = Ok(());
     let (mut listening, mut later) = (false, None);
     while !app.quit {
-        if listening != app.mouse {
-            listening = app.mouse;
+        if listening != app.settings.mouse {
+            listening = app.settings.mouse;
             listen(listening)
         }
         for j in app.jobs.drain(..) {
@@ -384,6 +392,7 @@ pub fn run(folder: &Path, start: Start) -> Result<(), String> {
     }
     restore();
     ratatui::restore();
+    hexcomb_app::moving::wind_down(Duration::from_secs(3));
     end
 }
 

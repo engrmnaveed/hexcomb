@@ -39,7 +39,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 3. **Send feedback.** Comment on lines and hand the comments to any agent as text.
 4. **Explore history.** A branch graph, a branch list, and a log you can filter by author, path, text and branch.
 5. **Find anything.** Fast search across file names and file contents.
-6. **Fix and land.** Open a file, make a small edit, commit whole files or single changes, merge, resolve conflicts, and push.
+6. **Fix and land.** Open a file, edit it, commit whole files or single changes, merge, resolve conflicts, and push.
 
 **Look and feel:** as close to a JetBrains IDE as a terminal allows, with the same windows in the same places. [The interface design](interface.md) shows it.
 
@@ -49,7 +49,7 @@ That is a harder bet than filling an empty gap. It only works if Hexcomb is clea
 
 **What it leaves out:** a plugin system and a built-in AI agent. Hexcomb works beside any agent and doesn't replace it. Building, running and debugging stay out for good, because agents do that work, and those tools are most of what makes an IDE heavy.
 
-**We call it an IDE since December 28, 2026.** Until language intelligence arrived, we didn't. It is here now, and calling Hexcomb a review tool described only a part of it. Two basics are still missing, and we say so: creating, renaming and deleting files, and find and replace.
+**We call it an IDE since December 28, 2026.** Until language intelligence arrived, we didn't. It is here now, and calling Hexcomb a review tool described only a part of it. The last basics that were missing, creating, renaming and deleting files and find and replace, came with 0.9.0.
 
 ## The roadmap
 

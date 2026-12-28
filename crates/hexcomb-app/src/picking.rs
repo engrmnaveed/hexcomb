@@ -11,6 +11,10 @@ use hexcomb_text::clean;
 
 impl App {
     pub(crate) fn pick(&mut self, what: Picking) {
+        // Whoever looks for a file wants the ones that are there now.
+        if what == Picking::File && self.names_old {
+            self.read_names()
+        }
         let hits = self.matches(what, "");
         let sel = usize::from(what == Picking::Recent && hits.len() > 1);
         self.mode = Mode::Pick { what, field: Field::new(""), sel, hits }
@@ -161,6 +165,15 @@ impl App {
 
     pub(crate) fn finder_key(&mut self, p: Press) {
         self.mode = Mode::Find;
+        if p.ctrl && p.key == Key::Char('r') {
+            let f = &mut self.finder;
+            f.replacing = !f.replacing;
+            f.stop = if f.replacing && !f.query.text.is_empty() { Stop::With } else { Stop::What };
+            return self.leave_agents_out();
+        }
+        if self.finder.replacing && self.replace_key(p) {
+            return;
+        }
         let f = &mut self.finder;
         let last = f.hits.len().saturating_sub(1);
         match p.key {
@@ -210,9 +223,13 @@ impl App {
         let f = &mut self.finder;
         f.run += 1;
         (f.hits, f.sel, f.problem, f.total) = (vec![], 0, None, Default::default());
+        f.off.clear();
+        f.old = false;
         f.query.text = f.field.value();
         f.busy = !f.query.text.is_empty();
-        if f.busy {
+        if let Some(id) = f.here.filter(|_| f.busy) {
+            self.search_here(id)
+        } else if f.busy {
             self.jobs.push(Job::Find { query: f.query.clone(), run: f.run })
         }
     }

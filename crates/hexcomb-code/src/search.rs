@@ -3,9 +3,13 @@
 //! There is no index. Only files that contain the name are read, at the moment someone asks. That costs nothing at the start,
 //! keeps nothing in memory, and is never out of date while agents are changing files.
 use crate::{
-    Form, Import, Item, Kind, LARGEST, Use, is_code,
-    names::{brings_in, declared_scope, form, is_name},
-    parse, read, walk,
+    Form, Import, Item, Kind, LARGEST, Use,
+    habits::habits,
+    imports::brings_in,
+    is_code,
+    items::items,
+    names::{declared_scope, form, is_name},
+    parse, walk,
 };
 use hexcomb_search::Names;
 use hexcomb_text::Language;
@@ -37,14 +41,8 @@ pub struct Place {
 
 /// Languages that use each other's names.
 pub fn related(a: Language, b: Language) -> bool {
-    use Language::*;
-    let group = |l| match l {
-        JavaScript | TypeScript | Tsx => 1,
-        C | Cpp => 2,
-        Java | Kotlin | Scala => 3,
-        _ => 0,
-    };
-    a == b || group(a) > 0 && group(a) == group(b)
+    let family = |l| habits(l).family;
+    a == b || family(a).is_some() && family(a) == family(b)
 }
 
 /// Finds a name in one file. Variables that only a part of the file can see are left out, because they are something else.
@@ -64,7 +62,7 @@ pub fn look_in(path: &str, text: &str, language: Language, name: &str, beside: &
     if found.is_empty() {
         return out;
     }
-    let items = read::items(tree.root_node(), text, language);
+    let items = items(tree.root_node(), text, language);
     let kin = |owner: &str| beside.iter().filter(|b| items.iter().any(|i| i.name == **b && i.owner.as_deref() == Some(owner))).count();
     let at: HashMap<usize, &Item> = items.iter().filter(|i| i.kind != Kind::Part).map(|i| (i.start, i)).collect();
     let scopes: Vec<Range<usize>> = found.iter().filter_map(|n| declared_scope(*n, text, language)).collect();
@@ -262,8 +260,7 @@ fn fits(i: &Import, from: &str, to: &str, language: Language) -> usize {
 
 /// Whether code can use the members of its own type without saying so, as in `grow()` instead of `this.grow()`.
 pub fn bare_members(l: Language) -> bool {
-    use Language::*;
-    matches!(l, Java | Cpp | Swift | Kotlin | Scala | CSharp | Ruby | Dart)
+    habits(l).bare_members
 }
 
 /// Names are written in different ways in code and in folders.
@@ -295,7 +292,7 @@ pub fn wanted(u: &Use) -> &str {
 fn file(i: &Import, from: &str, language: Language, files: &Names) -> Option<Place> {
     let all = files.iter().filter(|f| *f != from && Language::of(f).is_some_and(|l| related(l, language)));
     // In some languages, a name can be a file of its own: `use crate::tree`.
-    let whole = matches!(language, Language::Rust | Language::Python | Language::Java | Language::Kotlin).then(|| {
+    let whole = habits(language).files_are_names.then(|| {
         let path = i.path.iter().chain([&i.name]).filter(|p| !p.is_empty()).cloned().collect();
         Import { path, name: String::new(), ..i.clone() }
     });

@@ -2,11 +2,12 @@
 //!
 //! Hexcomb never writes into their settings. It runs their own commands for plugins, only after a yes, and never inside a project,
 //! because a project can have settings for these programs too.
+use crate::settings::{self, Settings};
 use hexcomb_text::clean;
 use hexcomb_tools::on_the_computer;
 use std::{
     env, fs,
-    io::Read,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -17,6 +18,8 @@ use std::{
 const SOURCE: &str = "engrmnaveed/hexcomb";
 pub const GUIDE: &str = "https://github.com/engrmnaveed/hexcomb#use-it-beside-claude-or-codex";
 const PLUGIN: &str = "hexcomb@hexcomb";
+/// What our list of plugins is called there.
+const MARKETPLACE: &str = "hexcomb";
 /// Getting the plugin takes seconds. Whoever has a slow line gets a few minutes.
 const PATIENCE: Duration = Duration::from_secs(180);
 
@@ -177,10 +180,27 @@ pub fn add(f: &Found, p: &Places) -> Result<(), String> {
     let done = run(&["plugin", if f.host == Host::Claude { "install" } else { "add" }, PLUGIN]);
     done.map_err(|e| known.err().unwrap_or(e))
 }
-/// Takes the plugin out again.
+/// Takes the plugin out again, and the place where it came from, unless something else of the user's comes from there too.
 pub fn remove(f: &Found, p: &Places) -> Result<(), String> {
     let program = f.program.as_ref().ok_or_else(|| format!("{}'s own command for plugins wasn't found", f.host.name()))?;
-    run(program, &["plugin", if f.host == Host::Claude { "uninstall" } else { "remove" }, PLUGIN], &p.home)
+    run(program, &["plugin", if f.host == Host::Claude { "uninstall" } else { "remove" }, PLUGIN], &p.home)?;
+    if !still_used(f.host, p) {
+        // The plugin is gone, and that is what counts. An address in a list does nothing.
+        let _ = run(program, &["plugin", "marketplace", "remove", MARKETPLACE], &p.home);
+    }
+    Ok(())
+}
+/// Whether any plugin from our marketplace is left, for the user or for a single project. With the marketplace, Claude would remove it
+/// too, and all that it had saved. So this looks for the bare name, and what can't be read counts as a yes.
+fn still_used(host: Host, p: &Places) -> bool {
+    let files: &[&str] = match host {
+        Host::Claude => &["settings.json", "plugins/installed_plugins.json"],
+        Host::Codex => &["config.toml"],
+    };
+    files.iter().any(|name| match fs::read_to_string(settings(host, p).join(name)) {
+        Ok(t) => ['"', '\''].iter().any(|q| t.contains(&format!("@{MARKETPLACE}{q}"))),
+        Err(e) => e.kind() != ErrorKind::NotFound,
+    })
 }
 fn run(program: &Path, args: &[&str], home: &Path) -> Result<(), String> {
     let mut c = Command::new(program);
@@ -221,24 +241,13 @@ fn run(program: &Path, args: &[&str], home: &Path) -> Result<(), String> {
     Err(last(&err).or_else(|| last(&out)).unwrap_or_else(|| format!("it ended with {status}")))
 }
 
-/// The programs that the user has been asked about already. It is kept with the other settings.
+/// The programs that the user has been asked about already.
 pub fn asked(state: &Path) -> Vec<String> {
-    let all = settings_of_hexcomb(state);
-    all["asked"].as_array().into_iter().flatten().filter_map(|a| Some(a.as_str()?.to_string())).collect()
+    Settings::read(Some(state)).asked
 }
 pub fn remember(state: &Path, all: &[Found]) {
-    let mut names = asked(state);
-    names.extend(all.iter().map(|f| f.host.name().to_string()));
-    names.sort();
-    names.dedup();
-    let mut s = settings_of_hexcomb(state);
-    s["asked"] = names.into();
     // If it can't be kept, the question comes once more. That is no reason to stop.
-    let _ = fs::create_dir_all(state).and_then(|()| crate::disk::write(&state.join("settings.json"), s.to_string().as_bytes()));
-}
-fn settings_of_hexcomb(state: &Path) -> serde_json::Value {
-    let s = fs::read(state.join("settings.json")).ok().and_then(|t| serde_json::from_slice(&t).ok());
-    s.filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}))
+    let _ = settings::remember(state, all.iter().map(|f| f.host.name().to_string()));
 }
 
 /// "Claude", "Codex", or "Claude and Codex".
@@ -332,7 +341,52 @@ mod tests {
         let e = add(&all[1], p).unwrap_err();
         assert!(e.starts_with("No network") && !e.contains('\x1b'), "{e}");
         assert!(add(&Found { program: None, ..all[0].clone() }, p).is_err());
-        assert_eq!(remove(&all[0], p), Ok(()));
-        assert!(fs::read_to_string(p.home.join("log")).unwrap().ends_with("|plugin uninstall hexcomb@hexcomb|0\n"));
+    }
+
+    /// Claude removes every plugin of a marketplace together with it.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_else_of_the_users_goes_with_the_plugin() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = desk("remove");
+        let p = &d.0;
+        let log = p.home.join("log");
+        for name in ["claude", "codex"] {
+            let f = put(p.home.join(".local/bin").join(name), &format!("#!/bin/sh\necho \"$*\" >>'{}'\n", log.display()));
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (settings, installed, config) =
+            (p.claude.join("settings.json"), p.claude.join("plugins/installed_plugins.json"), p.codex.join("config.toml"));
+        let gone = |host: Host| {
+            let _ = fs::remove_file(&log);
+            assert_eq!(remove(look(p).iter().find(|f| f.host == host).unwrap(), p), Ok(()));
+            let all: Vec<String> = fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
+            let first = if host == Host::Claude { "plugin uninstall hexcomb@hexcomb" } else { "plugin remove hexcomb@hexcomb" };
+            assert_eq!(all[0], first);
+            assert!(all[1..].iter().all(|l| l == "plugin marketplace remove hexcomb"), "{all:?}");
+            all.len() == 2
+        };
+        // Nothing else is there, or it comes from somewhere else.
+        assert!(gone(Host::Claude) && gone(Host::Codex));
+        put(settings.clone(), "{\"enabledPlugins\":{\"hexcomb@other\":true},\"extraKnownMarketplaces\":{\"hexcomb\":{}}}");
+        put(installed.clone(), "{\"plugins\":{\"hexcomb@other\":[]}}");
+        put(
+            config.clone(),
+            "[marketplaces.hexcomb]\n\n[plugins.\"x@other\"]\n[hooks.state.\"hexcomb@hexcomb:hooks/hooks.json:stop:0:0\"]\n",
+        );
+        assert!(gone(Host::Claude) && gone(Host::Codex));
+        // Another one from us, even one that is turned off, or that only one project has.
+        put(settings.clone(), "{\"enabledPlugins\":{\"other@hexcomb\":false}}");
+        put(config.clone(), "[plugins.\"other@hexcomb\"]\nenabled = false\n");
+        assert!(!gone(Host::Claude) && !gone(Host::Codex));
+        put(settings.clone(), "{}");
+        put(installed.clone(), "{\"plugins\":{\"other@hexcomb\":[{\"scope\":\"project\"}]}}");
+        put(config.clone(), "[plugins.'other@hexcomb']\n");
+        assert!(!gone(Host::Claude) && !gone(Host::Codex));
+        // Nobody can say.
+        fs::remove_file(&installed).unwrap();
+        fs::create_dir(&installed).unwrap();
+        fs::write(&config, [0xff, 0xfe]).unwrap();
+        assert!(!gone(Host::Claude) && !gone(Host::Codex));
     }
 }

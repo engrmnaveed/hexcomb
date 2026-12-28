@@ -2,7 +2,7 @@
 //!
 //! While drawing, the interface says what sits where. A click then looks up what is under the pointer.
 use crate::{
-    App, Area, Body, Mode, NONE, Pane, Rect, Root, Spot, Tab,
+    App, Area, Body, Mode, NONE, Pane, Rect, Root, Spot, Stop, Tab,
     jobs::Source,
     keys::{Cmd, Key},
     menu::{self, Item},
@@ -51,6 +51,10 @@ pub enum Target {
     Choice(usize),
     /// A switch in Find in Files: match case, whole words, pattern.
     Switch(u8),
+    /// The field for what to find, or for what to put there.
+    Typing(Stop),
+    /// Whether a line is among those that are replaced.
+    Tick(usize),
     Button(usize),
     Field,
     /// The rest of whatever is open over the windows.
@@ -163,7 +167,7 @@ impl App {
                 }
             }
             Mouse::Drag => match self.pointer.drag {
-                Some(Drag::Edge(e, grip)) => self.pull(e, if e.upright() { x } else { y } as i32 - grip),
+                Some(Drag::Edge(e, grip)) => self.windows.pull(self.here(), e, if e.upright() { x } else { y } as i32 - grip),
                 Some(Drag::Text(p, from)) => self.stretch_selection(p, from, x, y),
                 None => {}
             },
@@ -260,6 +264,15 @@ impl App {
             }
             Mode::Find => {
                 return match target {
+                    // While replacing, a click chooses a line and changes nothing yet.
+                    Some(Target::Choice(i)) if i < self.finder.hits.len() && self.finder.replacing => {
+                        (self.finder.sel, self.finder.stop) = (i, Stop::Hits)
+                    }
+                    Some(Target::Tick(i)) if i < self.finder.hits.len() => {
+                        (self.finder.sel, self.finder.stop) = (i, Stop::Hits);
+                        self.finder.toggle(i)
+                    }
+                    Some(Target::Typing(s)) => self.finder.stop = s,
                     Some(Target::Choice(i)) if i < self.finder.hits.len() => {
                         self.finder.sel = i;
                         self.press(Key::Enter.into())
@@ -272,7 +285,7 @@ impl App {
                         }
                         self.search()
                     }
-                    Some(Target::Popup | Target::Choice(_)) => {}
+                    Some(Target::Popup | Target::Choice(_) | Target::Tick(_)) => {}
                     _ => self.mode = Mode::Work,
                 };
             }
@@ -589,13 +602,13 @@ impl App {
         }
         let to = |top: &mut usize| *top = top.saturating_add_signed(by as isize);
         let list = match self.pane_at(x, y) {
-            Some(Pane::Project) => &mut self.tree_list,
+            Some(Pane::Project) => &mut self.project.list,
             Some(Pane::Review) => &mut self.review.list,
             Some(Pane::Commit) => &mut self.commit.list,
-            Some(Pane::Branches) => &mut self.branch_list,
+            Some(Pane::Branches) => &mut self.log.branch_list,
             Some(Pane::Log) => &mut self.log.list,
-            Some(Pane::Files) => &mut self.file_list,
-            Some(Pane::Details) => return to(&mut self.message_top),
+            Some(Pane::Files) => &mut self.log.file_list,
+            Some(Pane::Details) => return to(&mut self.log.message_top),
             Some(Pane::Editor) => {
                 if let Some(t) = self.tab_mut() {
                     t.loose = Some(t.at());
@@ -621,12 +634,12 @@ impl App {
     /// Back to following the selection, because the user went on with the keyboard.
     pub(crate) fn follow(&mut self) {
         match self.focus {
-            Pane::Project => self.tree_list.loose = None,
+            Pane::Project => self.project.list.loose = None,
             Pane::Review => self.review.list.loose = None,
             Pane::Commit => self.commit.list.loose = None,
-            Pane::Branches => self.branch_list.loose = None,
+            Pane::Branches => self.log.branch_list.loose = None,
             Pane::Log => self.log.list.loose = None,
-            Pane::Files => self.file_list.loose = None,
+            Pane::Files => self.log.file_list.loose = None,
             Pane::Editor => {
                 if let Some(t) = self.tab_mut() {
                     t.loose = None

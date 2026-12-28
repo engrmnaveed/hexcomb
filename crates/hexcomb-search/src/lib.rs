@@ -1,7 +1,7 @@
 //! Finds files by name and text inside files, without keeping an index.
 //!
 //! Ignored files stay out of the way, as Git's own rules say. This crate must never write anything.
-use grep_matcher::Matcher;
+use grep_matcher::{Captures, LineTerminator, Match, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::{WalkBuilder, WalkState};
@@ -10,6 +10,9 @@ use nucleo_matcher::{
     pattern::{CaseMatching, Normalization, Pattern},
 };
 use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
     path::Path,
     sync::{
         Mutex,
@@ -157,6 +160,23 @@ pub struct Hit {
     pub text: String,
     /// Which bytes of `text` matched.
     pub ranges: Vec<(u32, u32)>,
+    /// The whole line, unless it is a very long one, and where `text` starts in it.
+    pub whole: Option<String>,
+    pub from: u32,
+    /// How often the line has what is looked for. That can be more than `ranges` says.
+    pub places: u32,
+    /// Tells whether the line is still the same later on.
+    pub print: u64,
+}
+
+/// Longer lines are not kept as a whole. Thousands of them would take a lot of memory.
+const WHOLE: usize = 1000;
+
+/// A number for a line without its line break. Another line has another one.
+pub fn fingerprint(line: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    line.hash(&mut h);
+    h.finish()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,19 +187,110 @@ pub struct Total {
     pub more: bool,
 }
 
+fn matcher(q: &Query) -> Result<RegexMatcher, String> {
+    let mut b = RegexMatcherBuilder::new();
+    b.case_insensitive(!q.case).word(q.word).fixed_strings(!q.regex);
+    // `^` and `$` are about each line. On Windows a line ends with two signs, and neither belongs to what is in it.
+    b.multi_line(true).crlf(true);
+    b.build(&q.text).map_err(|e| first_line(&e.to_string()))
+}
+
+/// Works out what a line becomes if something else takes the place of what a search finds in it. It changes no file.
+pub struct Swap {
+    m: RegexMatcher,
+    with: String,
+    /// In a pattern, `$1` or `${name}` stands for a part of what was found.
+    parts: bool,
+}
+
+impl Swap {
+    pub fn new(q: &Query, with: &str) -> Result<Self, String> {
+        let m = matcher(q)?;
+        if let Some(n) = q.regex.then(|| unknown_part(&m, with)).flatten() {
+            let number = n.trim_end_matches(|c: char| !c.is_ascii_digit());
+            let meant = !number.is_empty() && number != n;
+            let mean = if meant { format!(". Did you mean ${{{number}}}{}", &n[number.len()..]) } else { String::new() };
+            return Err(format!("The pattern has no part called ${n}{mean}"));
+        }
+        Ok(Swap { m, with: with.into(), parts: q.regex })
+    }
+    /// What goes from a line, and what comes there instead, in order. The line is without its line break.
+    pub fn parts(&self, line: &[u8]) -> Vec<(Range<usize>, Vec<u8>)> {
+        let mut out = vec![];
+        let Ok(mut caps) = self.m.new_captures() else { return out };
+        let _ = self.m.captures_iter(line, &mut caps, |c| {
+            let Some(at) = c.get(0) else { return true };
+            let mut new = vec![];
+            if self.parts {
+                c.interpolate(|name| self.m.capture_index(name), line, self.with.as_bytes(), &mut new)
+            } else {
+                new.extend(self.with.as_bytes())
+            }
+            out.push((at.start()..at.end(), new));
+            true
+        });
+        out
+    }
+    /// The new line, and how many places in it are different. `None` if nothing in it was found.
+    pub fn line(&self, line: &[u8]) -> Option<(Vec<u8>, usize)> {
+        let parts = self.parts(line);
+        let (mut out, mut from) = (Vec::with_capacity(line.len()), 0);
+        for (at, new) in &parts {
+            out.extend(&line[from..at.start]);
+            out.extend(new);
+            from = at.end
+        }
+        out.extend(&line[from..]);
+        (!parts.is_empty()).then_some((out, parts.len()))
+    }
+}
+
+/// A part that a replacement asks for, but the pattern doesn't have. It would leave nothing behind, and nobody would notice.
+fn unknown_part(m: &RegexMatcher, with: &str) -> Option<String> {
+    /// Notes which numbers are asked for.
+    struct Asked(RefCell<Vec<usize>>);
+    impl Captures for Asked {
+        fn len(&self) -> usize {
+            0
+        }
+        fn get(&self, i: usize) -> Option<Match> {
+            self.0.borrow_mut().push(i);
+            None
+        }
+    }
+    let (asked, mut unknown) = (Asked(RefCell::default()), None);
+    let mut named = |n: &str| {
+        let i = m.capture_index(n);
+        if i.is_none() && unknown.is_none() {
+            unknown = Some(n.to_string())
+        }
+        i
+    };
+    asked.interpolate(&mut named, b"", with.as_bytes(), &mut vec![]);
+    unknown.or_else(|| asked.0.into_inner().into_iter().find(|i| *i >= m.capture_count()).map(|i| i.to_string()))
+}
+
+/// Searches a text that is open, which may be different from its file.
+pub fn lines(path: &str, text: &[String], q: &Query, limit: usize) -> Result<(Vec<Hit>, Total), String> {
+    let m = matcher(q)?;
+    let hits = text.iter().enumerate().filter(|(_, l)| m.is_match(l.as_bytes()).unwrap_or(false));
+    let mut all: Vec<Hit> = hits.take(limit + 1).map(|(i, l)| hit(&m, path, i as u32 + 1, l)).collect();
+    let more = all.len() > limit;
+    all.truncate(limit);
+    let total = Total { hits: all.len(), files: usize::from(!all.is_empty()), more };
+    Ok((all, total))
+}
+
 /// Searches the contents of every file that isn't ignored. Matches arrive file by file while the search runs.
 pub fn text(root: &Path, q: &Query, limit: usize, stop: &AtomicBool, found: impl Fn(Vec<Hit>) + Sync) -> Result<Total, String> {
-    let mut b = RegexMatcherBuilder::new();
-    let m = b
-        .case_insensitive(!q.case)
-        .word(q.word)
-        .fixed_strings(!q.regex)
-        .line_terminator(Some(b'\n'))
-        .build(&q.text)
-        .map_err(|e| first_line(&e.to_string()))?;
+    let m = matcher(q)?;
     let (hits, files, more) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
     walk(root).max_filesize(Some(LARGEST)).build_parallel().run(|| {
-        let mut s = SearcherBuilder::new().line_number(true).binary_detection(BinaryDetection::quit(0)).build();
+        let mut s = SearcherBuilder::new()
+            .line_terminator(LineTerminator::crlf())
+            .line_number(true)
+            .binary_detection(BinaryDetection::quit(0))
+            .build();
         let (m, hits, files, more, found) = (&m, &hits, &files, &more, &found);
         Box::new(move |e| {
             if stop.load(Relaxed) || more.load(Relaxed) {
@@ -254,6 +365,38 @@ fn first_line(e: &str) -> String {
         .to_string()
 }
 
+fn hit(m: &RegexMatcher, path: &str, number: u32, line: &str) -> Hit {
+    let (mut ranges, mut places) = (Vec::<(usize, usize)>::new(), 0);
+    let _ = m.find_iter(line.as_bytes(), |r| {
+        if ranges.len() < 50 {
+            ranges.push((r.start(), r.end()))
+        }
+        places += 1;
+        true
+    });
+    // Long lines are cut down to the part around the first match.
+    let first = ranges.first().map_or(0, |r| r.0);
+    let lead = line.len() - line.trim_start().len();
+    let from = line.floor_char_boundary(if first > 160 { first - 60 } else { lead.min(first) });
+    let to = line.ceil_char_boundary((from + 400).min(line.len()));
+    let ranges = ranges
+        .iter()
+        .filter(|r| r.0 >= from && r.0 < to)
+        .map(|r| ((r.0 - from) as u32, (r.1.min(to) - from) as u32))
+        .filter(|r| r.1 > r.0)
+        .collect();
+    Hit {
+        path: path.into(),
+        line: number,
+        text: line[from..to].into(),
+        ranges,
+        whole: (line.len() <= WHOLE).then(|| line.into()),
+        from: from as u32,
+        places,
+        print: fingerprint(line.as_bytes()),
+    }
+}
+
 struct Collect<'a> {
     m: &'a RegexMatcher,
     path: String,
@@ -266,24 +409,8 @@ impl Sink for Collect<'_> {
     type Error = std::io::Error;
     fn matched(&mut self, _: &Searcher, l: &SinkMatch) -> Result<bool, Self::Error> {
         let line = String::from_utf8_lossy(l.bytes());
-        let line = line.trim_end_matches(['\n', '\r']);
-        let mut ranges: Vec<(usize, usize)> = vec![];
-        let _ = self.m.find_iter(line.as_bytes(), |r| {
-            ranges.push((r.start(), r.end()));
-            ranges.len() < 50
-        });
-        // Long lines are cut down to the part around the first match.
-        let first = ranges.first().map_or(0, |r| r.0);
-        let lead = line.len() - line.trim_start().len();
-        let from = line.floor_char_boundary(if first > 160 { first - 60 } else { lead.min(first) });
-        let to = line.ceil_char_boundary((from + 400).min(line.len()));
-        let ranges = ranges
-            .iter()
-            .filter(|r| r.0 >= from && r.0 < to)
-            .map(|r| ((r.0 - from) as u32, (r.1.min(to) - from) as u32))
-            .filter(|r| r.1 > r.0)
-            .collect();
-        self.out.push(Hit { path: self.path.clone(), line: l.line_number().unwrap_or(0) as u32, text: line[from..to].to_string(), ranges });
+        let number = l.line_number().unwrap_or(0) as u32;
+        self.out.push(hit(self.m, &self.path, number, line.trim_end_matches(['\n', '\r'])));
         Ok(self.out.len() < self.left && !self.stop.load(Relaxed))
     }
 }
@@ -356,6 +483,67 @@ mod tests {
         assert_eq!(search(&d, q("tree() {"), 100).0.len(), 1, "special characters are plain text unless asked");
         assert!(search(&d, q("tree"), 2).1.more);
         assert!(text(&d.0, &Query { regex: true, ..q("(") }, 9, &AtomicBool::new(false), |_| {}).unwrap_err().contains("unclosed group"));
+    }
+
+    #[test]
+    fn an_open_text_is_searched_as_a_file_is() {
+        let text: Vec<String> = ["fn tree() {}", "    // A Tree, two trees", ""].map(String::from).into();
+        let (h, t) = lines("a.rs", &text, &q("tree"), 9).unwrap();
+        assert_eq!((h.len(), h[1].line, h[1].text.as_str(), h[1].from), (2, 2, "// A Tree, two trees", 4));
+        assert_eq!((h[1].whole.as_deref(), h[1].places, t.hits, t.more), (Some("    // A Tree, two trees"), 2, 2, false));
+        // Of a long line only a part is kept, and enough to know it again.
+        let long = "x".repeat(400) + &"tree ".repeat(200);
+        let (h, _) = lines("a.rs", std::slice::from_ref(&long), &q("tree"), 9).unwrap();
+        assert_eq!((h[0].whole.as_deref(), h[0].places, h[0].print), (None, 200, fingerprint(long.as_bytes())));
+        assert!(h[0].text.len() <= 400 && h[0].ranges.len() <= 50);
+        assert!(lines("a.rs", &text, &q("tree"), 1).unwrap().1.more);
+    }
+
+    #[test]
+    fn a_line_ends_before_its_line_break_on_windows_too() {
+        let d = project("crlf");
+        std::fs::write(d.0.join("w.txt"), "one  \r\ntwo;\r\nthree \n").unwrap();
+        let found = |t: &str| {
+            let (h, _) = search(&d, Query { regex: true, ..q(t) }, 100);
+            h.into_iter().filter(|h| h.path == "w.txt").map(|h| (h.line, h.places)).collect::<Vec<_>>()
+        };
+        assert_eq!((found(r"\s+$"), found(";$"), found("^two;$")), (vec![(1, 1), (3, 1)], vec![(2, 1)], vec![(2, 1)]));
+        let end = Swap::new(&Query { regex: true, ..q(r"\s+$") }, "").unwrap();
+        assert_eq!((end.line(b"one  "), end.line(b"two;")), (Some((b"one".to_vec(), 1)), None));
+    }
+
+    #[test]
+    fn something_else_takes_the_place_of_what_was_found() {
+        let swap = |q: Query, with: &str, line: &str| {
+            let new = Swap::new(&q, with).unwrap().line(line.as_bytes());
+            new.map(|(l, n)| (String::from_utf8(l).unwrap(), n))
+        };
+        let some = |l: &str, n: usize| Some((l.to_string(), n));
+        assert_eq!(swap(q("tree"), "bush", "A Tree, two trees"), some("A bush, two bushs", 2));
+        assert_eq!(swap(Query { case: true, ..q("tree") }, "bush", "A Tree"), None);
+        assert_eq!(swap(Query { word: true, ..q("tree") }, "bush", "tree trees (tree)"), some("bush trees (bush)", 2));
+        // In plain text, nothing has a second meaning. Neither what is looked for, nor what comes instead.
+        assert_eq!(swap(q("a.b("), "$1\\n", "a.b(c) axb("), some("$1\\nc) axb(", 1));
+        assert_eq!(swap(q("tree"), "", "tree house"), some(" house", 1));
+        // In a pattern, a part of what was found can be used again.
+        let pattern = |t: &str| Query { regex: true, case: true, ..q(t) };
+        assert_eq!(swap(pattern(r"(\w+)\((\w+)\)"), "$2.$1()", "go(tree) go(bush)"), some("tree.go() bush.go()", 2));
+        assert_eq!(swap(pattern(r"(?P<a>\w+)=1"), "${a}_x=2", "n=1"), some("n_x=2", 1));
+        assert_eq!(swap(Query { word: true, ..pattern("(t)ree") }, "${1}_", "tree xtree"), some("t_ xtree", 1));
+        assert_eq!(swap(pattern("(a)"), "$$1", "a"), some("$1", 1));
+        // A part that isn't there would silently leave nothing behind.
+        let wrong = |with: &str| Swap::new(&pattern("(a)(?P<b>b)"), with).err();
+        assert_eq!(wrong("$1_"), Some("The pattern has no part called $1_. Did you mean ${1}_".into()));
+        assert_eq!(
+            (wrong("$3"), wrong("$c$1")),
+            (Some("The pattern has no part called $3".into()), Some("The pattern has no part called $c".into()))
+        );
+        assert_eq!((wrong("$0 $1 $2 $b ${b}"), wrong("100 $")), (None, None));
+        assert_eq!(swap(pattern("^"), "// ", "let a"), some("// let a", 1));
+        assert_eq!(swap(pattern("ä+"), "ö", "bäär"), some("bör", 1));
+        assert!(Swap::new(&pattern("("), "").is_err());
+        // What isn't text stays as it is around the match.
+        assert_eq!(Swap::new(&q("b"), "c").unwrap().line(b"a\xffb\xfe").unwrap().0, b"a\xffc\xfe");
     }
 
     #[test]

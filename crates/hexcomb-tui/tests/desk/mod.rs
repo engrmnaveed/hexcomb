@@ -154,7 +154,7 @@ impl Desk {
             }
             How::Nobody => Work::Nobody,
         };
-        let view = Screen::new(TestBackend::new(app.size.0, app.size.1)).unwrap();
+        let view = Screen::new(TestBackend::new(app.windows.size.0, app.windows.size.1)).unwrap();
         Desk { app, home, work, patience: Duration::from_secs(40), draws: false, view, top: top.clone() }
     }
     /// Does all the work there is, until nothing is left to do now.
@@ -232,7 +232,7 @@ impl Desk {
         }
     }
     pub fn draw(&mut self) {
-        let (w, h) = self.app.size;
+        let (w, h) = self.app.windows.size;
         let now = self.view.backend().buffer().area;
         if (now.width, now.height) != (w, h) {
             self.view = Screen::new(TestBackend::new(w, h)).unwrap()
@@ -241,7 +241,7 @@ impl Desk {
     }
     pub fn screen(&mut self) -> String {
         self.draw();
-        let (w, h) = self.app.size;
+        let (w, h) = self.app.windows.size;
         let b = self.view.backend().buffer();
         (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect()
     }

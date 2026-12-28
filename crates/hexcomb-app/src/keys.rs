@@ -170,6 +170,8 @@ pub enum Scope {
     Merge,
     /// In the list of commits.
     Log,
+    /// Among the files of the project.
+    Tree,
 }
 
 macro_rules! commands {
@@ -208,6 +210,9 @@ commands! {
     Reload "Reload from Disk" Work ["Ctrl+Alt+Y" "F5"]
     Connect "Use Beside Claude or Codex…" Work []
     Trust "Trust This Project…" Work []
+    NewFile "New File or Folder…" Tree ["+" "Alt+Insert"]
+    Rename "Rename or Move…" Tree ["Shift+F6"]
+    Delete "Delete…" Tree ["Delete" "Backspace"]
     Save "Save" Work ["Ctrl+S"]
     Undo "Undo" Text ["Ctrl+Z"]
     Redo "Redo" Text ["Ctrl+Shift+Z" "Ctrl+R"]
@@ -221,6 +226,8 @@ commands! {
     Find "Find…" Work ["Ctrl+F"]
     FindNext "Find Next" Work ["F3"]
     FindPrev "Find Previous" Work ["Shift+F3"]
+    Replace "Replace…" Work ["Ctrl+Alt+R"]
+    ReplaceInFiles "Replace in Files…" Work ["Ctrl+Shift+R"]
     GoToLine "Go to Line…" Work ["Ctrl+G"]
     Definition "Go to Definition" Work ["Ctrl+B" "F12"]
     Usages "Find Usages" Work ["Alt+F7" "Ctrl+U"]
@@ -364,8 +371,8 @@ mod tests {
         for (p, cmds) in seen {
             for (i, a) in cmds.iter().enumerate() {
                 for b in &cmds[i + 1..] {
-                    // A tab shows one of these at a time.
-                    let one = |s: Scope| matches!(s, Scope::Text | Scope::Diff | Scope::Merge);
+                    // Only one of these is in use at a time.
+                    let one = |s: Scope| matches!(s, Scope::Text | Scope::Diff | Scope::Merge | Scope::Log | Scope::Tree);
                     let apart = a.scope() != b.scope() && one(a.scope()) && one(b.scope());
                     assert!(apart, "{p:?} runs both {a:?} and {b:?}");
                 }

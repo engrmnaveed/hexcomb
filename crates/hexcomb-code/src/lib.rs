@@ -4,12 +4,16 @@
 //! It goes by names and structure alone and never runs anything, so it works in every project and on every branch. The price is
 //! that it can't always tell two things with the same name apart. This crate must never write anything.
 mod grammars;
+mod habits;
+mod imports;
+mod items;
 mod names;
 mod read;
 mod search;
 
 pub use grammars::{Grammars, VERSION, serve, start};
-pub use names::{Form, Import, Local, Spot, Use, under, uses_inside};
+pub use imports::Import;
+pub use names::{Form, Local, Spot, Use, under, uses_inside};
 pub use read::{Item, Kind, Mistake, Read, mistakes, read};
 pub use search::{Answer, Place, bare_members, best, excerpt, look_in, related, wanted};
 
@@ -61,8 +65,7 @@ fn role<'a>(n: Node<'a>, parent: Node<'a>) -> &'a str {
 
 /// Whether this is code, where names lead somewhere. Data and prose have only an outline or errors.
 pub fn is_code(l: Language) -> bool {
-    use Language::*;
-    !matches!(l, Css | Html | Json | Toml | Yaml | Markdown | Cypher)
+    habits::habits(l).code
 }
 
 #[cfg(test)]
@@ -113,8 +116,18 @@ mod tests {
         ] {
             let r = read(&text, language).unwrap();
             assert!(r.items.iter().any(|i| i.name == "last"), "{language:?}: what follows is still found");
-            names::imports(parse(&text, language).unwrap().root_node(), &text, language);
+            imports::imports(parse(&text, language).unwrap().root_node(), &text, language);
         }
+    }
+
+    /// The grammar for Swift has no name for the place where a macro's name stands.
+    #[test]
+    fn macros_in_swift_are_found() {
+        let text = "@freestanding(expression) macro shout() -> Int = #externalMacro(module: \"M\", type: \"L\")\n";
+        let all = read(text, Swift).unwrap().items;
+        assert_eq!(all.iter().map(|i| (i.name.as_str(), i.kind)).collect::<Vec<_>>(), [("shout", Kind::Macro)]);
+        let places = look_in("a.swift", &format!("{text}let n = #shout()\n"), Swift, "shout", &[]);
+        assert_eq!(places.iter().map(|p| (p.line, p.defines)).collect::<Vec<_>>(), [(0, Some(Kind::Macro)), (1, None)]);
     }
 
     /// The quick look must never rule out what the thorough one finds.
