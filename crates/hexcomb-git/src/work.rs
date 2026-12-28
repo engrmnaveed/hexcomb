@@ -1,4 +1,4 @@
-use crate::{Error, Head, Id, Repo, Result, run::said};
+use crate::{Error, Head, Id, Repo, Result, leads_to, run::said};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -280,6 +280,10 @@ impl Repo {
             let gone = block.split('\0').any(|l| l == "bare" || l.starts_with("prunable"));
             let Some(path) = get("worktree ").filter(|_| !gone) else { continue };
             let path = PathBuf::from(path);
+            // Something else can lie in the place of a worktree that was removed without Git, with settings of its own.
+            if i > 0 && !leads_to(&path).is_some_and(|g| g.parent() == Some(&self.common.join("worktrees"))) {
+                continue;
+            }
             let head =
                 Head { branch: get("branch ").map(|b| b.trim_start_matches("refs/heads/").to_string()), commit: get("HEAD ").and_then(id) };
             out.push(Worktree { path: crate::real(&path).unwrap_or(path), head, main: i == 0 });

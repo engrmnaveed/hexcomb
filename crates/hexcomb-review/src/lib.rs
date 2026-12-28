@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 pub mod agents;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write as _,
     fs::{File, OpenOptions, TryLockError},
     io,
@@ -105,6 +105,9 @@ struct Saved {
     project: String,
     #[serde(default)]
     trusted: bool,
+    /// Folders that use this repository without belonging to it, and that the user trusts all the same.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    folders: BTreeSet<String>,
     /// Fingerprints and the day each was marked, counted from 1970.
     #[serde(default)]
     reviewed: BTreeMap<String, u32>,
@@ -213,6 +216,10 @@ impl Notes {
     pub fn trusted(&self) -> bool {
         self.saved.trusted
     }
+    /// Whether the user trusts this very folder, which doesn't belong to the repository that it uses.
+    pub fn trusts_folder(&self, folder: &Path) -> bool {
+        folder.to_str().is_some_and(|f| self.saved.folders.contains(f))
+    }
     /// Whether the user wants a language's tool in this project. `None` if nobody asked yet.
     pub fn tool(&self, id: &str) -> Option<bool> {
         self.saved.tools.get(id).copied()
@@ -225,6 +232,12 @@ impl Notes {
 
     pub fn trust(&mut self, yes: bool) -> io::Result<()> {
         self.update(|s| s.trusted = yes)
+    }
+    pub fn trust_folder(&mut self, folder: &Path) -> io::Result<()> {
+        let name = folder.to_str().ok_or_else(|| io::Error::other("its name has characters that can't be saved"))?.to_string();
+        self.update(|s| {
+            s.folders.insert(name);
+        })
     }
 
     pub fn reviewed(&self, p: &Print) -> bool {
