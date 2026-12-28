@@ -179,7 +179,7 @@ The size of the program is noted with each release:
 |---|---|
 | 0.8.3 | 24.8 MB |
 | 0.9.0 | 25.1 MB |
-| 0.10.0 | 25.3 MB |
+| 0.9.1 | 25.3 MB |
 
 ### Licensing
 

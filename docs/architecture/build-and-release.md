@@ -32,12 +32,12 @@ Free Macs are rare on GitHub, so the Mac of `test` also builds and tries the hel
 
 ## A release
 
-Pushing a tag such as `v0.10.0` starts [`release.yml`](../../.github/workflows/release.yml).
+Pushing a tag such as `v0.9.1` starts [`release.yml`](../../.github/workflows/release.yml).
 
 ```mermaid
 %%{init: {"flowchart": {"rankSpacing": 28, "wrappingWidth": 320}}}%%
 flowchart TB
-    tag["Tag v0.10.0"]
+    tag["Tag v0.9.1"]
     ready["<b>ready</b><br/>tag, Cargo.toml and CHANGELOG.md agree"]
     package["<b>package.yml</b><br/>package.sh for each of 6 systems,<br/>then install, update and remove them"]
     publish["<b>publish</b><br/>checksums, proof of origin,<br/>gh release create"]
@@ -98,6 +98,8 @@ The list of the languages' own tools, `tools.json`, comes from `scripts/tools.py
 | Grammars | `VERSION` in `hexcomb-code/src/grammars.rs`, the address in `grammars.json`, the tag | A test, and `release-grammars.yml` |
 | Reader | `VERSION` in `hexcomb-tables/src/lib.rs`, the address in `reader.json`, the tag | A test, and `release-grammars.yml` |
 | The order of the crates | `scripts/publish-crates.sh` | A test in `rules.rs` |
+
+**Which number comes next:** after 0.9.x comes 1.0, and there is no 0.10. Until then, every release only raises the last number, such as 0.9.1, 0.9.2 or 0.9.12, whether it is large or small. Cargo takes such versions for compatible, but our crates change with each one. So they ask for exactly each other's version, such as `=0.9.1`, and are never mixed.
 
 ## Trying it on one computer
 
