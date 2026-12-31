@@ -1,5 +1,7 @@
 name: Checks
 
+# A pull request gets everything. After the merge, Linux alone looks at main once more: GitHub often has no free Mac,
+# and then main would look broken although nothing is wrong. A release builds and tries every system again anyway.
 on:
   push:
     branches: [main]
@@ -19,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         # GitHub often has no free machine for macos-latest, and cancels the job.
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-15", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -47,6 +49,7 @@ jobs:
 
   plugin:
     name: Plugin for Claude Code
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,6 +64,7 @@ jobs:
 
   codex:
     name: Plugin for Codex
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -74,6 +78,7 @@ jobs:
 
   limits:
     name: Memory limits
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -87,6 +92,7 @@ jobs:
 
   scripts:
     name: Scripts
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -99,8 +105,10 @@ jobs:
 
   grammars:
     name: Grammars
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/grammars.yml
 
   package:
     name: Package
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/package.yml
