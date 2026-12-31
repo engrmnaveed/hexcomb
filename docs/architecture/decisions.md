@@ -183,7 +183,7 @@ The size of the program is noted with each release:
 
 ### Licensing
 
-Hexcomb is Apache-2.0. Some similar projects are not: Fresh is GPL-3.0 and Athas is AGPL-3.0. Agents may learn from their public documentation but **must never copy or adapt their code.** A test allows only compatible licenses among our dependencies. The one exception is the file-name matcher (`nucleo-matcher`), which is MPL-2.0. That is fine as an unmodified dependency.
+Hexcomb is Apache-2.0, and the copyright line is at the end of [`LICENSE`](../../LICENSE). Every crate that we publish has a copy. Some similar projects are not: Fresh is GPL-3.0 and Athas is AGPL-3.0. Agents may learn from their public documentation but **must never copy or adapt their code.** A test allows only compatible licenses among our dependencies. The one exception is the file-name matcher (`nucleo-matcher`), which is MPL-2.0. That is fine as an unmodified dependency.
 
 ## Known gaps
 

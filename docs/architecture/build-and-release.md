@@ -9,7 +9,7 @@
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 50, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 12}}}}%%
 flowchart LR
-    pr["A pull request,<br/>or a push to main"]
+    pr["A pull request"]
     subgraph checks["checks.yml"]
         test["<b>test</b> on Linux, macOS, Windows:<br/>format, lint, all tests,<br/>the languages' newest tools"]
         plugins["<b>plugin, codex</b>:<br/>with the newest Claude Code<br/>and the newest Codex"]
@@ -28,7 +28,7 @@ flowchart LR
     class checks group
 ```
 
-Free Macs are rare on GitHub, so the Mac of `test` also builds and tries the helper programs for macOS.
+Free Macs are rare on GitHub, so the Mac of `test` also builds and tries the helper programs for macOS. For the same reason, `main` itself gets only `test` on Linux after a merge. Everything else has just passed in the pull request.
 
 ## A release
 
@@ -63,7 +63,7 @@ flowchart TB
 | macOS, Apple silicon and Intel | For macOS 11 and newer | The oldest that Rust supports on Apple silicon |
 | Windows, Intel or AMD and ARM | With Microsoft's C library inside | Nothing has to be installed first |
 
-`package.sh` checks each of these, and puts the licences of all dependencies into the package (`notices.py`).
+`package.sh` checks each of these, and puts the licences of everything built in into the package (`notices.py`). Each licence is there once, with everyone it belongs to above it. A part without a licence text stops the build.
 
 ## Grammars, and the reader
 

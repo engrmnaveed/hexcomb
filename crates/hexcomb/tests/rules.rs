@@ -114,7 +114,9 @@ fn every_crate_is_published_after_those_it_needs() {
     listed.sort();
     assert_eq!(all, listed, "scripts/publish-crates.sh must name every crate");
     for (i, name) in order.iter().enumerate() {
-        let manifest = std::fs::read_to_string(top.join("crates").join(name).join("Cargo.toml")).unwrap();
+        let folder = top.join("crates").join(name);
+        assert!(folder.join("LICENSE").exists(), "{name} needs the licence too: ln -s ../../LICENSE crates/{name}/LICENSE");
+        let manifest = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap();
         let needs = manifest.split("[dev-dependencies]").next().unwrap();
         for need in needs.lines().filter_map(|l| l.split_once(" = {")).map(|l| l.0).filter(|n| n.starts_with("hexcomb")) {
             assert!(order[..i].iter().any(|o| o == need), "{need} must be published before {name}");

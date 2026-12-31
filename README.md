@@ -304,4 +304,10 @@ On Windows, in PowerShell:
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-Hexcomb is a 16xBrains project, built mainly by AI agents and licensed under [Apache-2.0](LICENSE).
+## Licence
+
+Hexcomb is free to use, change and share, at work too, under the [Apache License 2.0](LICENSE). The name and the logo are not part of that. What you contribute comes under the same licence.
+
+Parts by other people keep their own licences. Every download has them in `THIRD-PARTY-NOTICES.txt`.
+
+Hexcomb is a 16xBrains project, built mainly by AI agents.

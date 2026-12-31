@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- **Licences are complete, and much shorter to read.** `THIRD-PARTY-NOTICES.txt` in each download has every licence only once, which makes it five times shorter. It also has what was missing: the texts for some grammars, Rust's standard library and, on Linux, musl
+
 ## 0.9.1
 
 - **See who uses a changed function.** If your agent changes how a function is called, a line above it says how many places use it, and how many of them your agent didn't change. **Ctrl+U** lists them, and **C** comments on one. It also says if a function is gone and somebody still uses it. It is yellow only if a call certainly doesn't fit any more, and grey otherwise
