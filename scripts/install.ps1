@@ -71,50 +71,64 @@ function Install-Hexcomb {
 
     # ---- What it does ----
     # Gets a file, and shows how far it is if someone is watching.
-    function Get-File([string]$Url, [string]$Out, [bool]$Show) {
+    function Read-File([string]$Url, [string]$Out, [bool]$Show) {
         $safe = $Url -like 'https:*'
-        try {
-            for ($hop = 0; ; $hop++) {
-                $ask = [Net.WebRequest]::Create($Url)
-                $ask.UserAgent = 'hexcomb-installer'
-                $ask.Timeout = 30000
-                $ask.ReadWriteTimeout = 60000 # For a connection that falls silent halfway.
-                $ask.AllowAutoRedirect = $false # GitHub's address for the latest version names it, so it is worth a look.
-                $answer = $ask.GetResponse()
-                $next = $answer.Headers['Location']
-                if (-not $next) { break }
-                $answer.Close()
-                if ($next -match '/releases/download/v([0-9A-Za-z.-]+)/') { $state.Named = $Matches[1] }
-                $Url = (New-Object Uri ([Uri]$Url), $next).AbsoluteUri
-                if ($hop -ge 8 -or ($safe -and $Url -notlike 'https:*')) { throw 'the address leads nowhere' }
-            }
-            try {
-                $in = $answer.GetResponseStream()
-                $file = [IO.File]::Create($Out)
-                $some = New-Object byte[] 65536
-                $clock = [Diagnostics.Stopwatch]::StartNew()
-                $drawn = -1000
-                for ($turn = 0; ($n = $in.Read($some, 0, $some.Length)) -gt 0; ) {
-                    $file.Write($some, 0, $n)
-                    # Drawing takes longer than downloading, so this happens only now and then.
-                    if ($Show -and $clock.ElapsedMilliseconds - $drawn -ge 100) {
-                        $drawn = $clock.ElapsedMilliseconds
-                        Write-Progress-Line ($turn++) $file.Length $answer.ContentLength
-                    }
-                }
-                if ($answer.ContentLength -gt 0 -and $file.Length -ne $answer.ContentLength) { throw 'the connection broke off' }
-            }
-            finally {
-                if ($file) { $file.Dispose() }
-                $answer.Close()
-            }
+        for ($hop = 0; ; $hop++) {
+            $ask = [Net.WebRequest]::Create($Url)
+            $ask.UserAgent = 'hexcomb-installer'
+            $ask.Timeout = 30000
+            $ask.ReadWriteTimeout = 60000 # For a connection that falls silent halfway.
+            $ask.AllowAutoRedirect = $false # GitHub's address for the latest version names it, so it is worth a look.
+            $answer = $ask.GetResponse()
+            $next = $answer.Headers['Location']
+            if (-not $next) { break }
+            $answer.Close()
+            if ($next -match '/releases/download/v([0-9A-Za-z.-]+)/') { $state.Named = $Matches[1] }
+            $Url = (New-Object Uri ([Uri]$Url), $next).AbsoluteUri
+            if ($hop -ge 8 -or ($safe -and $Url -notlike 'https:*')) { throw 'the address leads nowhere' }
         }
-        catch {
-            # Did the server say no, or was there no answer at all?
-            for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [Net.WebException] -and $e.Response) { $no = $true } }
-            if (-not $no) { throw "it can't reach github.com. Are you connected to the internet?" }
-            if ($Version) { throw "version $Version could not be downloaded. All versions are at https://github.com/engrmnaveed/hexcomb/releases" }
-            throw 'the program could not be downloaded. Please try again in a few minutes.'
+        try {
+            $in = $answer.GetResponseStream()
+            $file = [IO.File]::Create($Out)
+            $some = New-Object byte[] 65536
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $drawn = -1000
+            for ($turn = 0; ($n = $in.Read($some, 0, $some.Length)) -gt 0; ) {
+                $file.Write($some, 0, $n)
+                # Drawing takes longer than downloading, so this happens only now and then.
+                if ($Show -and $clock.ElapsedMilliseconds - $drawn -ge 100) {
+                    $drawn = $clock.ElapsedMilliseconds
+                    Write-Progress-Line ($turn++) $file.Length $answer.ContentLength
+                }
+            }
+            if ($answer.ContentLength -gt 0 -and $file.Length -ne $answer.ContentLength) { throw 'the connection broke off' }
+        }
+        finally {
+            if ($file) { $file.Dispose() }
+            $answer.Close()
+        }
+    }
+    # The same with two more tries if the connection breaks off, or if the server has trouble for a moment.
+    function Get-File([string]$Url, [string]$Out, [bool]$Show) {
+        for ($try = 1; ; $try++) {
+            try { Read-File $Url $Out $Show; return }
+            catch {
+                # Did the server say no, or was there no answer at all?
+                $no = 0
+                for ($e = $_.Exception; $e; $e = $e.InnerException) {
+                    if ($e -is [Net.WebException] -and $e.Response) { $no = [int]$e.Response.StatusCode }
+                }
+                if ($try -lt 3 -and ($no -eq 0 -or $no -ge 500)) {
+                    $again = 'The download failed. Trying again'
+                    if ($rich) { Clear-Line; Write-Host "  $again" -ForegroundColor DarkGray -NoNewline } else { Write-Host $again }
+                    Start-Sleep -Seconds $try
+                    if ($rich) { Clear-Line }
+                    continue
+                }
+                if ($no -eq 0) { throw "it can't reach github.com. Are you connected to the internet?" }
+                if ($Version) { throw "version $Version could not be downloaded. All versions are at https://github.com/engrmnaveed/hexcomb/releases" }
+                throw 'the program could not be downloaded. Please try again in a few minutes.'
+            }
         }
     }
     function Invoke-Install {

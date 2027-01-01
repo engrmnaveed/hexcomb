@@ -19,4 +19,4 @@ done
 for f in "$site"/damaged/latest/download/*; do
     case "$f" in *.sha256) ;; *) printf 'x' >>"$f" ;; esac
 done
-exec "$(command -v python3 || command -v python)" -m http.server "$port" --directory "$site"
+exec "$(command -v python3 || command -v python)" scripts/serve.py "$port" "$site"

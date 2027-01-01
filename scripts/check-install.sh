@@ -3,7 +3,7 @@
 #
 #   scripts/check-install.sh http://127.0.0.1:8000 [curl or wget]
 #
-# The address must serve scripts/install.sh, latest/download/ and download/vVERSION/.
+# scripts/serve.sh serves the packages at that address.
 set -eu
 from=${1:?Where are the packages served?}
 with=${2:-curl}
@@ -194,6 +194,15 @@ ok "refuses a damaged download"
 source=$from/nowhere
 if out=$(run /bin/zsh); then bad "a missing version is refused"; fi
 ok "says so when a version doesn't exist"
+
+for show in '' always; do
+    fresh "breaks$show"
+    source=$from/breaks
+    out=$(run /bin/zsh) || bad "a download that breaks off gets another try${show:+, with the display too}"
+    "$home/.local/bin/hexcomb" --version >/dev/null || bad "the program is whole after a download that broke off"
+done
+show=
+ok "tries again when a download breaks off"
 
 rm "$work/bin/uname"
 # shellcheck disable=SC2016 # The new script expands it, not this one.

@@ -67,6 +67,8 @@ try {
     $said = Get-Failure { Invoke-Installer -Source "$From/nowhere" }
     Assert 'says so when a version does not exist' ($said -match 'could not be downloaded') $said
     Assert 'keeps the working program after a failure' ((& $exe --version) -eq $is) $said
+    $said = Invoke-Installer -Source "$From/breaks"
+    Assert 'tries again when a download breaks off' ($said -match 'Trying again' -and (& $exe --version) -eq $is) $said
 
     $env:HEXCOMB_SHOW = 'always'
     $said = Invoke-Installer

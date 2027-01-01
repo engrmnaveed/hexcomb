@@ -367,7 +367,7 @@ target() {
 }
 
 # Gets a file. What the server answers goes into a file too, because that says how large the download is.
-download() {
+fetch() {
     if has curl; then
         curl -fsSL --retry 2 --connect-timeout 20 -D "$temp/answer" -o "$2" "$1"
     elif has wget; then
@@ -379,6 +379,17 @@ download() {
     else
         fail "it needs curl or wget to download."
     fi
+}
+# The same with two more tries if it breaks off halfway. curl's own --retry leaves out that case, and Alpine's wget has none.
+download() {
+    for pause in 1 2 ''; do
+        : >"$2"
+        said=0
+        fetch "$1" "$2" || said=$?
+        # If nothing came at all, the server said no or there is no connection.
+        if [ "$said" = 0 ] || [ ! -s "$2" ] || [ -z "$pause" ]; then return "$said"; fi
+        sleep "$pause"
+    done
 }
 # The same with a display, if someone is watching.
 download_and_show() {
