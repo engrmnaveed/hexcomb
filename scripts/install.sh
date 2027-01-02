@@ -367,18 +367,31 @@ target() {
 }
 
 # Gets a file. What the server answers goes into a file too, because that says how large the download is.
-download() {
+fetch() {
     if has curl; then
         curl -fsSL --retry 2 --connect-timeout 20 -D "$temp/answer" -o "$2" "$1"
     elif has wget; then
+        # Fedora's wget is the newer Wget2. It tries again by itself, but says that it failed even if that worked.
+        case "$(wget --version 2>/dev/null)" in *Wget2*) once=--tries=1 ;; *) once= ;; esac
         if "$rich" && wget --help 2>&1 | grep -q -e --server-response; then
-            wget -S -o "$temp/answer" -O "$2" "$1"
+            wget ${once:+"$once"} -S -o "$temp/answer" -O "$2" "$1"
         else
-            wget -q -O "$2" "$1"
+            wget ${once:+"$once"} -q -O "$2" "$1"
         fi
     else
         fail "it needs curl or wget to download."
     fi
+}
+# The same with two more tries if it breaks off halfway. curl's own --retry leaves out that case, and Alpine's wget has none.
+download() {
+    for pause in 1 2 ''; do
+        : >"$2"
+        said=0
+        fetch "$1" "$2" || said=$?
+        # If nothing came at all, the server said no or there is no connection.
+        if [ "$said" = 0 ] || [ ! -s "$2" ] || [ -z "$pause" ]; then return "$said"; fi
+        sleep "$pause"
+    done
 }
 # The same with a display, if someone is watching.
 download_and_show() {
