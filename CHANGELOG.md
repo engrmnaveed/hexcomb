@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.9.2
 
 - **Licences are complete, and much shorter to read.** `THIRD-PARTY-NOTICES.txt` in each download has every licence only once, which makes it five times shorter. It also has what was missing: the texts for some grammars, Rust's standard library and, on Linux, musl
 - **Installing tries again if the download breaks off,** up to two more times, on all systems. Until now, you usually had to start over
