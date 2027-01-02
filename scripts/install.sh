@@ -371,10 +371,12 @@ fetch() {
     if has curl; then
         curl -fsSL --retry 2 --connect-timeout 20 -D "$temp/answer" -o "$2" "$1"
     elif has wget; then
+        # Fedora's wget is the newer Wget2. It tries again by itself, but says that it failed even if that worked.
+        case "$(wget --version 2>/dev/null)" in *Wget2*) once=--tries=1 ;; *) once= ;; esac
         if "$rich" && wget --help 2>&1 | grep -q -e --server-response; then
-            wget -S -o "$temp/answer" -O "$2" "$1"
+            wget ${once:+"$once"} -S -o "$temp/answer" -O "$2" "$1"
         else
-            wget -q -O "$2" "$1"
+            wget ${once:+"$once"} -q -O "$2" "$1"
         fi
     else
         fail "it needs curl or wget to download."
